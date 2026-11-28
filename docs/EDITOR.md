@@ -1030,6 +1030,8 @@ lower-case letters, digits, `_`):
 - taxi (0.398): `"districts": [{"name", "centre", "radius", "fares": [[x, y, z]...],
   "destinations": [...], "riders"?: [templates]}]` (two or more), `"max_fares"`,
   `"fare_distance"`, `"pay_per_metre"`, `"metres_per_second"`, `"top_speed"`.
+  Riders spawn as copies with retail's fare AI (`<rider>_fare`: aiType general,
+  held near their spot), so they come to the horn (0.402).
   Retail's taxi module (a copy, `<map>_foundry_taxi`, that takes the
   districts' names and any car) gives fares in the district the player is
   in; the district is set from its centre and radius, as the tour guide's

@@ -45,6 +45,12 @@ TYPE_SCRIPTS = {"race": "challenge_race", "destroy": "challenge_destroy", "deliv
                 "homerun": "challenge_homerun", "taxi": "challenge_taxi"}
 # 0.398: the taxi runs a copy of retail's challenge_taxi (taxi_script), whose
 # district labels and car speeds are its own table's, not retail's NW ones
+# retail's taxi fares (template_deliver_taxi01-03, nw_challenge_deliver_taxi)
+# are its civilians with the general AI, held near their spot: the horn
+# response (Ai_EnableHornResponse) is the general AI's, and a civilian-AI
+# rider (aiType civilian, anchored 2 km out) runs from the car instead. The
+# build gives each rider a copy with these (<rider>_fare).
+TAXI_FARE = {"aiType": "general", "anchorDistance": "10", "anchorStrength": ".9"}
 TAXI_RIDERS = ("template_gaza_civ_civilian01", "template_gaza_civ_civilian02", "template_gaza_civ_civilian03")
 
 

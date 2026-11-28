@@ -3959,6 +3959,31 @@ def _apply_maps(data, folder, result):
                     if str(k).lower() == "hudtexturename" and v:
                         data.map_hud_icons = getattr(data, "map_hud_icons", set())
                         data.map_hud_icons.add(str(v))
+        # 0.402: a taxi's riders as retail's fares (challenges.TAXI_FARE): a copy
+        # of each, <rider>_fare, of the game template it comes from (through
+        # this map's own copy, its changes kept), with the general AI
+        from . import challenges as _chal_f
+        fare_of = {}
+        own_defs = [t for t in templates_wanted if isinstance(t, dict) and t.get("as")]
+        if like_:
+            own_defs += [t for t in like_["doc"].get("templates") or [] if isinstance(t, dict) and t.get("as")]
+        for ch in getattr(data, "challenges", []):
+            if ch["type"] != "taxi" or str(ch["map"]).lower() != name.lower():
+                continue
+            for d in ch["districts"]:
+                for r in d["riders"]:
+                    if r.lower() in fare_of or r.lower().endswith("_fare"):
+                        continue
+                    as_ = f"{r}_fare"
+                    if as_.lower() not in own_copies:
+                        own = next((t for t in own_defs if str(t["as"]).lower() == r.lower()), None)
+                        fare_src, base_set = (str(own["template"]), dict(own.get("set") or {})) if own else (r, {})
+                        templates_wanted.append({"template": fare_src, "as": as_, "set": {**base_set, **_chal_f.TAXI_FARE}})
+                        own_copies.add(as_.lower())
+                    fare_of[r.lower()] = as_
+                d["riders"] = [fare_of.get(r.lower(), r) for r in d["riders"]]
+        if fare_of:
+            made.append(f"taxi fares as retail's (general AI, held at their spot): {', '.join(sorted(set(fare_of.values())))}")
         if templates_wanted or map_rules:
             tlayer, tnames, tshared, trecs, unused = _map_templates(data, name, templates_wanted, where,
                                                                      map_rules)
