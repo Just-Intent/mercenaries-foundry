@@ -82,6 +82,40 @@ class CollisionTests(unittest.TestCase):
         self.assertEqual([t for t, _ in items], [b"segm", b"cshp"])        # replaced, still last
         self.assertEqual(items[-1][1], body)
 
+    def test_simplify_mesh(self):
+        # 0.400: "collision": "mesh" keeps retail's size (404 triangles at
+        # most): a dense 40 x 40 m bumpy sheet (3,200 triangles) comes down
+        # under the limit, keeps its corners (points of its own) and extent
+        from mercfoundry.modbuild import simplify_mesh, MESH_TRIANGLES
+        n = 41
+        verts = [(x, 0.3 * ((x * 7 + z * 3) % 5), z) for z in range(n) for x in range(n)]
+        tris = []
+        for z in range(n - 1):
+            for x in range(n - 1):
+                a = z * n + x
+                tris += [(a, a + 1, a + n), (a + 1, a + n + 1, a + n)]
+        v2, t2 = simplify_mesh(verts, tris, MESH_TRIANGLES)
+        self.assertLessEqual(len(t2), MESH_TRIANGLES)
+        self.assertGreater(len(t2), MESH_TRIANGLES // 3)
+        for k in (0, 2):
+            self.assertEqual((min(v[k] for v in v2), max(v[k] for v in v2)), (0, 40))
+        self.assertTrue(set(v2) <= set(verts))
+        self.assertTrue(all(len(set(t)) == 3 and max(t) < len(v2) for t in t2))
+        self.assertEqual(simplify_mesh(verts, tris[:10], 400), (verts, tris[:10]))   # small: untouched
+        body = collision.mesh_block(v2, t2, name_hash("root"))
+        shape = collision.parse(body)[0]
+        self.assertEqual(len(shape.triangles), len(t2))
+        # a thin mast (0.2 x 30 x 0.2 m, 1,200 triangles) keeps a body
+        mast = [(x * 0.2, y * 0.5, z * 0.2) for y in range(61) for x in range(2) for z in range(2)]
+        mt = []
+        for y in range(60):
+            for k in range(4):
+                a, b = y * 4 + k, y * 4 + (k + 1) % 4
+                mt += [(a, b, a + 4), (b, b + 4, a + 4)] * 3
+        mv2, mt2 = simplify_mesh(mast, mt, 100)
+        self.assertTrue(0 < len(mt2) <= 100)
+        self.assertEqual((min(v[1] for v in mv2), max(v[1] for v in mv2)), (0, 30))
+
     def test_with_collision_of(self):
         # a new model keeping its base's collision ("collision": "base" in its
         # .new.json): its own fitted shapes go, the base's come in whole

@@ -30,7 +30,9 @@ Project layout (every part optional):
                           new model on the base's skeleton; "collision": "base"
                           keeps the base's own collision (an aircraft's tuned
                           boxes) instead of a box fitted to each new piece, and
-                          "mesh" the pieces' own triangles (rocks, rubble);
+                          "mesh" the pieces' own triangles (rocks, rubble),
+                          simplified to 400 at most as retail's
+                          ("mesh_triangles": n changes that);
                           "joints": {<joint>: [x, y, z]} moves joints (from
                           their parent; pieces bound to them follow): a
                           vehicle's seat, dock points and wheels;
@@ -4690,7 +4692,12 @@ def _new_models(data, folder, result):
             # a triangle mesh of the coarsest level of detail's pieces (rocks,
             # rubble, landmarks: boxes square off round shapes and stand over
             # low ones as walls)
-            ns = collision.segments_with_block(ns, _mesh_collision(nm, ns, where))
+            block, simplified = _mesh_collision(nm, ns, where, spec_doc.get("mesh_triangles"))
+            ns = collision.segments_with_block(ns, block)
+            if simplified:
+                result.changes.append(f"model {name}: collision mesh simplified from {simplified[0]} to "
+                                      f"{simplified[1]} triangles (retail's largest has 404; set "
+                                      f"\"mesh_triangles\" to change the limit)")
         elif keep_base_collision:
             # the base's own shapes: an aircraft's tuned fuselage boxes, not one
             # box per piece (a rotor's box held the extraction Black Hawk off
@@ -4737,10 +4744,75 @@ def _texture_names(data):
     return data.texture_names
 
 
-def _mesh_collision(mr, sr, where):
+# Retail's triangle-mesh collision stays at 404 triangles or fewer (226
+# shapes; craters, rocks, vehicles). Gaza's two physics failures, a freeze
+# (0.291) and a crash (0.400) in the same collision routine (0x1AA640), came
+# beside its largest meshes (gaza_rubble_b 1,440, gaza_rubble_c 1,210).
+MESH_TRIANGLES = 400
+
+
+def simplify_mesh(verts, tris, most):
+    """Fewer triangles by merging points on a grid (vertex clustering): the
+    finest grid of cubes (m along the longest side; at least two across a
+    thin side, so a mast keeps its width) that leaves at most `most`
+    triangles. Each cell keeps its point farthest from the model's middle,
+    so outer walls and corners stay where they were; triangles that
+    collapse, or repeat another's corners, go. Returns (verts, tris)."""
+    if len(tris) <= most:
+        return verts, tris
+    lo = [min(v[k] for v in verts) for k in range(3)]
+    hi = [max(v[k] for v in verts) for k in range(3)]
+    mid = [(lo[k] + hi[k]) / 2 for k in range(3)]
+    size = max(hi[k] - lo[k] for k in range(3)) or 1.0
+    far = [sum((v[k] - mid[k]) ** 2 for k in range(3)) for v in verts]
+
+    def cluster(m):
+        h = [min(size / m, (hi[k] - lo[k]) / 2 or size / m) for k in range(3)]
+        cell_of, pick = {}, {}
+        for i, v in enumerate(verts):
+            c = tuple(int((v[k] - lo[k]) / h[k]) for k in range(3))
+            cell_of[i] = c
+            if c not in pick or far[i] > far[pick[c]]:
+                pick[c] = i
+        index, out_v = {}, []
+        for c, i in pick.items():
+            index[c] = len(out_v)
+            out_v.append(verts[i])
+        out_t, seen = [], set()
+        for t in tris:
+            a, b, c = (index[cell_of[i]] for i in t)
+            if a == b or b == c or a == c:
+                continue
+            key = tuple(sorted((a, b, c)))
+            if key in seen:
+                continue
+            seen.add(key)
+            out_t.append((a, b, c))
+        return out_v, out_t
+
+    # the most cells per axis that stays under the limit (fewer cells, fewer
+    # triangles, nearly always)
+    lo_m, hi_m, best = 1, 4096, None
+    while lo_m <= hi_m:
+        m = (lo_m + hi_m) // 2
+        got = cluster(m)
+        if len(got[1]) <= most:
+            if got[1]:
+                best = got
+            lo_m = m + 1
+        else:
+            hi_m = m - 1
+    if best is None:
+        raise ValueError(f"can't bring the collision mesh's {len(tris)} triangles down to {most}")
+    return best
+
+
+def _mesh_collision(mr, sr, where, most=None):
     """A triangle-mesh collision block from a model's own pieces: those drawn
     at its coarsest level of detail, in its root joint's space (its rest
-    pose undone), wound as retail's (cross product into the solid)."""
+    pose undone), wound as retail's (cross product into the solid). Over
+    `most` triangles (MESH_TRIANGLES by default) the mesh is simplified.
+    Returns (block, (triangles before, after) or None)."""
     from . import collision
     m = model.decode(mr, sr)
     pieces = [p for p in m.pieces if p.triangles]
@@ -4776,7 +4848,16 @@ def _mesh_collision(mr, sr, where):
             a, b, c = local[a], local[b], local[c]
             if a != b and b != c and a != c:
                 tris.append((a, c, b))
-    return collision.mesh_block(verts, tris, name_hash(root.name))
+    if most is None:
+        most = MESH_TRIANGLES
+    if not isinstance(most, int) or isinstance(most, bool) or most < 1:
+        raise ValueError(f"{where}: \"mesh_triangles\" is a whole number of triangles (default {MESH_TRIANGLES})")
+    simplified = None
+    if len(tris) > most:
+        before = len(tris)
+        verts, tris = simplify_mesh(verts, tris, most)
+        simplified = (before, len(tris))
+    return collision.mesh_block(verts, tris, name_hash(root.name)), simplified
 
 
 def _move_joints(mr, sr, spec_doc, where):

@@ -287,7 +287,11 @@ def _helpers(c):
     stat = {"race": "BestTime", "deliver": "BestTime", "destroy": "BestTime", "taxi": "BestTime",
             "homerun": "ClosestDistance" if c.get("closest") else "FarthestDistance"}[c["type"]]
     default = "nil" if c["type"] == "homerun" else f"{c['time']:g}"
-    return f"""{P}tLevels = {{ {lv} }}
+    return f"""-- steps to plugins.log (Foundry Console), as contracts' notes
+function {P}Note(s)
+if Foundry_Log then Foundry_Log('side contract {c["id"]}: ' .. tostring(s)) end
+end
+{P}tLevels = {{ {lv} }}
 function {P}Level()
 local i = Utility_ReadNumberFromScribbleMemory('{N}_Level')
 if not i then i = 1 Utility_WriteNumberToScribbleMemory('{N}_Level', i) end
@@ -354,9 +358,13 @@ bHonorFactionAttitude = {'true' if c['honor'] else 'false'},
 {spawns}{dep}sFuncNamePrefix = {_lua(P)}
 }}
 function {P}_Reinit() challenge_Recycler_Reinit(t{P}) end
-function {P}_QuestionBox(a, b, c) challenge_Recycler_QuestionBox(t{P}, a, b, c) end
-function {P}_Start() challenge_Recycler_Start(t{P}) end
-function {P}_End() challenge_Recycler_End(t{P}) end
+function {P}_QuestionBox(a, b, c) {P}Note('offered (level ' .. tostring({P}Level()) .. ')') challenge_Recycler_QuestionBox(t{P}, a, b, c) end
+function {P}_Start() {P}Note('accepted; starting ' .. {_lua(c['name'])}) challenge_Recycler_Start(t{P}) {P}Note('started') end
+function {P}_End()
+{P}Note('ending: completed ' .. tostring(challenge_CompleteStateCompletedGet()) .. ', paid ' .. tostring(challenge_CompleteStateRewardGet()) .. ', value ' .. tostring(Global_GetValue('nChallenge_Value')))
+challenge_Recycler_End(t{P})
+{P}Note('ended (reward and faction done)')
+end
 function {P}_WaitForReinitOpportunity() challenge_Recycler_WaitForReinitOpportunity(t{P}) end
 function {P}_SetupAiInNamedVehicle(a, b, c) challenge_Recycler_Vehicle_Setup(t{P}, a, b) end
 function {P}_Show(a, b, c) challenge_Recycler_Show(t{P}, a, b) end
@@ -412,6 +420,7 @@ def challenge_script(c):
             + f"""-- won: the level's goal beaten moves it on; past the levels, a record pays
 function {P}Won(bRecord)
 local i = {P}Level()
+{P}Note('won at level ' .. tostring(i) .. (bRecord and ', a record' or ''))
 if {P}tLevels[i] then
 Utility_WriteNumberToScribbleMemory('{N}_Level', i + 1)
 challenge_CompleteStateSet(true, true)
@@ -420,9 +429,11 @@ challenge_CompleteStateSet(true, bRecord)
 end
 end
 function OnFail()
+{P}Note('failed')
 challenge_CompleteStateSet(false, false)
 end
 function OnQuit()
+{P}Note('quit')
 end
 """)
     common = (f"funcOnComplete = OnComplete, funcOnFail = OnFail, funcOnQuit = OnQuit,\n"
@@ -622,6 +633,9 @@ end
         body += "function ScriptDeinit()\nif g_sObject and Utility_DoesActorExist(g_sObject) then Actor_Remove(g_sObject) end\nUtility_CloseThisScript()\nend\n"
     if "function ScriptDeinit()" not in body:
         body += "function ScriptDeinit()\nUtility_CloseThisScript()\nend\n"
+    # notes: the script starting (after the type's init: it ran) and closing
+    body = body.replace("function ScriptInit()\n", f"function ScriptInit()\n{P}Note('script starts')\n", 1)
+    body = body.replace("function ScriptDeinit()\n", f"function ScriptDeinit()\n{P}Note('script closes')\n", 1)
     return head + body
 
 

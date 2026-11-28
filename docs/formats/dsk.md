@@ -209,7 +209,7 @@ cshp
 | Box rotations orthonormal | 28,294 of 28,294 |
 | `sinf` joint is one of the model's joints | 2,392 of 2,392 shapes |
 
-Kinds: boxes 0 and 2 (plain), 3 (with `CMOP`); triangle meshes 4 (with `CMOP`); convex hulls 5. Drivable vehicles use kind 2 for boxes (with a kind-4 hull mesh, or alone on cargo trucks); kind 0 appears only on static objects such as train cars and props. In-game, kind-0 boxes added to a vehicle had no effect; kind-2 boxes collided. Material codes (3, 6, 7, 9, 11, 15, ...) are not yet mapped to surfaces. Vehicles typically use a simplified hull mesh; buildings use rotated boxes.
+Kinds: boxes 0 and 2 (plain), 3 (with `CMOP`); triangle meshes 4 (with `CMOP`); convex hulls 5. Retail's triangle meshes have 404 triangles at most (226 shapes); a new model's `"collision": "mesh"` is simplified to 400 (`"mesh_triangles"` in its .new.json sets the limit), since Gaza's two physics failures in the mesh routine 0x1AA640 came beside meshes of 1,210 and 1,440. Drivable vehicles use kind 2 for boxes (with a kind-4 hull mesh, or alone on cargo trucks); kind 0 appears only on static objects such as train cars and props. In-game, kind-0 boxes added to a vehicle had no effect; kind-2 boxes collided. Material codes (3, 6, 7, 9, 11, 15, ...) are not yet mapped to surfaces. Vehicles typically use a simplified hull mesh; buildings use rotated boxes.
 
 `model --collision` writes a preview of a model's collision. Shape limits: no vehicle in the game has more than two collision shapes, and giving the Humvee a third (even a 5 cm box) made it sink into the ground after impacts (tested in-game). On vehicles the hull mesh uses material 6 and the second shape 9.
 
