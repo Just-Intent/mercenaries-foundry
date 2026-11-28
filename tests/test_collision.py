@@ -116,6 +116,33 @@ class CollisionTests(unittest.TestCase):
         self.assertTrue(0 < len(mt2) <= 100)
         self.assertEqual((min(v[1] for v in mv2), max(v[1] for v in mv2)), (0, 30))
 
+    def test_rotor_warnings(self):
+        # 0.401: a rotor drawn flat while its joint spins it on a canted axis
+        # (Gaza's UH-60 tail rotor) is warned; one square to its axis isn't
+        import math as _m
+        from types import SimpleNamespace as NS
+        from mercfoundry.modbuild import rotor_warnings
+        a = _m.radians(12.4) / 2
+        q = (0.0, 0.0, _m.sin(a - _m.pi / 4), _m.cos(a - _m.pi / 4))     # local y -> about (0.98, 0.21, 0)
+        joints = [NS(name="root", parent="", rotation=(0, 0, 0, 1), translation=(0, 0, 0)),
+                  NS(name="Tailrotor", parent="root", rotation=q, translation=(0, 4, 8))]
+
+        def disc(normal):
+            u = (0.0, 0.0, 1.0)
+            v = (normal[1] * u[2] - normal[2] * u[1], normal[2] * u[0] - normal[0] * u[2], normal[0] * u[1] - normal[1] * u[0])
+            return [(0 + 1.6 * (_m.cos(t) * u[0] + _m.sin(t) * v[0]), 4 + 1.6 * (_m.cos(t) * u[1] + _m.sin(t) * v[1]),
+                     8 + 1.6 * (_m.cos(t) * u[2] + _m.sin(t) * v[2])) for t in [k * _m.tau / 12 for k in range(12)]]
+
+        from mercfoundry import model as _model
+        xf = _model.joint_transforms(joints)
+        ax = _model._qrot(xf[name_hash("Tailrotor")][0], (0.0, 1.0, 0.0))
+        self.assertAlmostEqual(ax[1], _m.sin(_m.radians(12.4)), places=3)
+        flat = NS(joints=joints, pieces=[NS(joint=name_hash("Tailrotor"), positions=disc((1.0, 0.0, 0.0)))])
+        square = NS(joints=joints, pieces=[NS(joint=name_hash("Tailrotor"), positions=disc(ax))])
+        self.assertEqual(len(rotor_warnings(flat)), 1)
+        self.assertIn("wobble", rotor_warnings(flat)[0])
+        self.assertEqual(rotor_warnings(square), [])
+
     def test_with_collision_of(self):
         # a new model keeping its base's collision ("collision": "base" in its
         # .new.json): its own fitted shapes go, the base's come in whole

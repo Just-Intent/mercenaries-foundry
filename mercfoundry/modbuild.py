@@ -4708,6 +4708,7 @@ def _new_models(data, folder, result):
             # driving body and bullets pass through (collision.VEHICLE_BODY)
             ns = collision.split_segments_vehicle_boxes(ns)
         nm, moved = _move_joints(nm, ns, spec_doc, where)
+        result.warnings += [f"model {name}: {w}" for w in rotor_warnings(model.decode(nm, ns))]
         data.new("streamed.dsk", key, model.MODEL, nm)
         data.new("streamed.dsk", key, model.SEGMENTS, ns)
         _also_locked(data, key, nm, ns, spec_doc, where, result, name)
@@ -4805,6 +4806,44 @@ def simplify_mesh(verts, tris, most):
     if best is None:
         raise ValueError(f"can't bring the collision mesh's {len(tris)} triangles down to {most}")
     return best
+
+
+# a spinning rotor's pieces: thicker along the spin axis than this share of
+# their reach wobble as they turn (retail's are at most 0.21: the Black Hawk's
+# drooping main blades; Gaza's flat UH-60 tail rotor on its 12-degree canted
+# axis was 0.43, "like a broken fan")
+ROTOR_WOBBLE = 0.3
+
+
+def rotor_warnings(m):
+    """Rotor pieces not square to the axis the game spins them on: a piece on
+    a joint named *rotor* (not *_stop*) turns about that joint's local y axis,
+    through the joint."""
+    xf = model.joint_transforms(m.joints)
+    names = {name_hash(j.name): j.name for j in m.joints}
+    worst = {}
+    for p in m.pieces:
+        nm = names.get(p.joint, "")
+        if "rotor" not in nm.lower() or "stop" in nm.lower() or p.joint not in xf or not p.positions:
+            continue
+        rot, pos = xf[p.joint]
+        ax = model._qrot(rot, (0.0, 1.0, 0.0))
+        along = [sum((v[i] - pos[i]) * ax[i] for i in range(3)) for v in p.positions]
+        reach = max(math.sqrt(max(0.0, sum((v[i] - pos[i]) ** 2 for i in range(3)) - a * a))
+                    for v, a in zip(p.positions, along))
+        if reach < 1.0:
+            continue
+        r = (max(along) - min(along)) / reach
+        if r > ROTOR_WOBBLE and r > worst.get(nm, (0,))[0]:
+            worst[nm] = (r, ax, pos, reach)
+    out = []
+    for nm, (r, ax, pos, reach) in sorted(worst.items()):
+        out.append(f"{nm}'s pieces aren't square to the axis the game spins them on: "
+                   f"{r * reach:.2f} m deep along it over a {reach:.1f} m reach, so they wobble like a bent fan. "
+                   f"The axis runs through the joint at ({pos[0]:.2f}, {pos[1]:.2f}, {pos[2]:.2f}) along "
+                   f"({ax[0]:.3f}, {ax[1]:.3f}, {ax[2]:.3f}) (the joint's local y; in a glb, x and z are flipped); "
+                   f"draw the rotor square to it, its hub on it")
+    return out
 
 
 def _mesh_collision(mr, sr, where, most=None):
