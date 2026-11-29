@@ -269,6 +269,17 @@ class ImportCollisionTests(unittest.TestCase):
                  P(texture=5, material=(9, 102, 102, 5, 0, 0x101, 0x21))]
         self.assertEqual(mi.template_piece(panes, 5).material[5], 0x101)
 
+    def test_template_skips_far_panes_and_ties_go_translucent(self):
+        # 0.405: civ_veh_unaidtruck: an opaque pane drawn far (lod_mask 2)
+        # first, a translucent one near (1): the near one's material
+        from types import SimpleNamespace as P
+        far = P(texture=5, lod_mask=2, material=(9, 100, 100, 5, 0, 0x100, 0x21))
+        near = P(texture=5, lod_mask=1, material=(9, 101, 101, 5, 0, 0x101, 0x21))
+        self.assertIs(mi.template_piece([far, near], 5), near)
+        # a tie among near pieces goes to the translucent one
+        opaque = P(texture=5, lod_mask=1, material=(9, 102, 102, 5, 0, 0x100, 0x21))
+        self.assertIs(mi.template_piece([opaque, near], 5), near)
+
     def test_collision_can_be_turned_off(self):
         nm, ns, rep = mi.import_obj(self.mr, self.sr, self.obj_with(["new_arm"]), collision=False)
         self.assertEqual(rep.collision_boxes, 0)

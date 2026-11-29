@@ -65,11 +65,17 @@ def template_piece(pieces, texture):
     # pane, so Gaza's bus glass was opaque)
     def how(p):
         return tuple(w for i, w in enumerate(p.material) if i not in (1, 2))
+    # 0.405: only the pieces drawn up close (lod_mask bit 1) when there are
+    # any, and a tie goes to translucent: civ_veh_unaidtruck has one pane of
+    # each, the opaque one its far level's, so Gaza's aid truck glass was opaque
+    near = [p for p in same if getattr(p, "lod_mask", 1) & 1] or same
     counts = {}
-    for p in same:
+    for p in near:
         counts[how(p)] = counts.get(how(p), 0) + 1
     best = max(counts.values())
-    return next(p for p in same if counts[how(p)] == best)
+    tied = [p for p in near if counts[how(p)] == best]
+    clear = [p for p in tied if len(p.material) > 5 and p.material[5] & TRANSLUCENT]
+    return (clear or tied)[0]
 
 
 SHINE = 0x20       # MTRL word 6: word 4 names a second (reflection) texture over the piece's own
