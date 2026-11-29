@@ -571,8 +571,18 @@ class MissionTests(unittest.TestCase):
                                "deliver": "home", "bonus": 30000},
                               {"type": "subdue", "text": "Bring her", "targets": ["clerk"], "deliver": "home"}]}
         lua = missions.objectives_script("sw_sk20", doc, lambda squad: [])
-        self.assertIn("extract = true, dzone = 'home' }", lua)
+        self.assertIn("extract = true, dzone = 'home', bring = 'sw.sk20.obj.foundry1.bring' }", lua)
         self.assertIn("if o.dzone then fDown = foundry_CaptiveTaken end", lua)
+        # 0.404: once he's down, the captive marked again, the zone pointed at
+        # (its centre: dx, dy, dz when known) and a line saying where to go
+        lua2 = missions.objectives_script("sw_sk20", doc, lambda squad: [], zone_centre=lambda z: (1.0, 2.0, 3.0))
+        self.assertIn("dzone = 'home', dx = 1.00, dy = 2.00, dz = 3.00, bring = 'sw.sk20.obj.foundry2.bring' }", lua2)
+        self.assertIn("Objective_SetTargetActor(o.name, sActor, sBring, sTargetType, 'blip', true, true, true)", lua)
+        self.assertIn("Objective_SetTargetVector(o.name, o.dzone, sBring, sTargetType, 'location', o.dx, o.dy, o.dz, true, true, false)", lua)
+        self.assertIn("util_ObjMsgPrint{ sMsg = sBring, sType = sMsg .. 'UPD_POS', vIdx = iIdx, sObjective = o.name }", lua)
+        strings, _, _ = missions.text_plan("sw_sk20", dict(doc, objectives=[doc["objectives"][0], dict(doc["objectives"][1], deliver_text="Bring her to the PA HQ.")]), "SW_SK20")
+        self.assertEqual(strings["sw.sk20.obj.foundry1.bring"], missions.BRING_TEXT)
+        self.assertEqual(strings["sw.sk20.obj.foundry2.bring"], "Bring her to the PA HQ.")
         self.assertIn("and (Actor_IsSubdued(a) or Ai_IsPassenger(a)) and foundry_InZone(a, o.dzone) then", lua)
         self.assertIn("if o.got[sActor] then return end", lua)
         self.assertIn("if bFoundryOver then return end\nfoundry_DeliverSweep()", lua)

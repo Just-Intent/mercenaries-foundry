@@ -149,6 +149,9 @@ def text_plan(asset_id, doc, section):
             strings[escort_lost_key(asset_id, i)] = o.get("lost") or FAIL_TEXT[o["type"]]
         if o.get("type") == "use":
             strings[use_prompt_key(asset_id, i)] = o.get("prompt") or "Use"
+        if o.get("type") == "subdue" and o.get("deliver"):
+            # 0.404: shown once the captive is down ("deliver_text")
+            strings[bring_key(asset_id, i)] = o.get("deliver_text") or BRING_TEXT
     for k, c in enumerate(doc.get("fail") or [], 1):
         strings[fail_key(asset_id, k)] = c.get("text") or FAIL_TEXT.get(c.get("type"), "The mission failed.")
     for k, line in enumerate(doc.get("radio") or [], 1):
@@ -182,6 +185,14 @@ def use_prompt_key(asset_id, i):
     in the mission's text, as nw_allies8's 'nw_allies8.act.missile')."""
     map_, faction, number = parse_id(asset_id)
     return f"{map_}.{faction}{number}.act.foundry{i}"
+
+
+BRING_TEXT = "Bring the prisoner to the marked area."
+
+
+def bring_key(asset_id, i):
+    """A subdue-and-deliver objective's line once the captive is down."""
+    return objective_key(asset_id, i) + ".bring"
 
 
 def escort_lost_key(asset_id, i):
@@ -468,9 +479,9 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 zone = o["deliver"]
                 if not isinstance(zone, str) or not re.fullmatch(r"[A-Za-z0-9_\-]+", zone):
                     raise ValueError(f"objective {i}: \"deliver\" names the zone to bring the captive into")
-                if zone_centre:
-                    zone_centre(zone)                    # checks the zone (its layer loads with the script)
-                row += f", dzone = {_lua_str(zone)}"
+                at = zone_centre(zone) if zone_centre else None   # (checks the zone too)
+                mark = f", dx = {at[0]:.2f}, dy = {at[1]:.2f}, dz = {at[2]:.2f}" if at else ""
+                row += f", dzone = {_lua_str(zone)}{mark}, bring = {_lua_str(bring_key(asset_id, i))}"
             if kind == "use":
                 row += f", act = {_lua_str(use_prompt_key(asset_id, i))}"      # the prompt on the object
                 if not o.get("breakable"):
@@ -1722,8 +1733,24 @@ bFoundryDeliverTick = true
 Event_RelativeTimer('foundry_DeliverTick', 'b', 1.0)
 end
 end
+-- 0.404: the captive's down. Retail's subdue drops his ring, so mark him
+-- again and the zone (the deliver objective's way), and say where to go.
 function foundry_CaptiveTaken(sActor, bComplete, sObjName)
 foundry_Note(sObjName .. ': ' .. sActor .. ' subdued; bring them into the zone')
+local o = tFoundryActive[sObjName]
+if not o or o.done or not o.dzone then return end
+local sMsg, iIdx, sObjType, sTargetType = foundry_Kind(o)
+local sBring = o.bring and Utility_GetStringById(o.bring) or o.text
+Objective_SetShortDescription(o.name, sBring)
+Objective_SetType(o.name, sObjType)
+if Utility_DoesActorExist(sActor) then
+Objective_SetTargetActor(o.name, sActor, sBring, sTargetType, 'blip', true, true, true)
+end
+if o.dx and not o.marked then
+o.marked = true
+Objective_SetTargetVector(o.name, o.dzone, sBring, sTargetType, 'location', o.dx, o.dy, o.dz, true, true, false)
+end
+util_ObjMsgPrint{{ sMsg = sBring, sType = sMsg .. 'UPD_POS', vIdx = iIdx, sObjective = o.name }}
 end
 function foundry_InZone(sActor, sZone)
 local t = Boundary_GetEnclosingBoundaries(sActor)
