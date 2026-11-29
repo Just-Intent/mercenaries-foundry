@@ -116,6 +116,20 @@ class CollisionTests(unittest.TestCase):
         self.assertTrue(0 < len(mt2) <= 100)
         self.assertEqual((min(v[1] for v in mv2), max(v[1] for v in mv2)), (0, 30))
 
+    def test_mesh_skips_nocoll_pieces(self):
+        # 0.403: "collision": "mesh" leaves out the pieces "nocoll" names (the
+        # import reports them by point count and bounds), so drawn detail
+        # beside collision pieces of its own doesn't go into the mesh
+        from types import SimpleNamespace as NS
+        from mercfoundry.modbuild import _is_skipped
+        detail = NS(positions=[(0, 0, 0), (2, 0, 0), (0, 3, 1)])
+        wall = NS(positions=[(0, 0, 0), (2, 0, 0), (0, 3, 1.5)])
+        skip = [(3, (0.005, 0, 0, 2, 3, 1.01))]
+        self.assertTrue(_is_skipped(detail, skip))
+        self.assertFalse(_is_skipped(wall, skip))                 # other bounds
+        self.assertFalse(_is_skipped(NS(positions=detail.positions[:2]), skip))   # other point count
+        self.assertFalse(_is_skipped(detail, ()))
+
     def test_rotor_warnings(self):
         # 0.401: a rotor drawn flat while its joint spins it on a canted axis
         # (Gaza's UH-60 tail rotor) is warned; one square to its axis isn't

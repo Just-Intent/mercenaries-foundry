@@ -32,7 +32,8 @@ Project layout (every part optional):
                           boxes) instead of a box fitted to each new piece, and
                           "mesh" the pieces' own triangles (rocks, rubble),
                           simplified to 400 at most as retail's
-                          ("mesh_triangles": n changes that);
+                          ("mesh_triangles": n changes that), leaving out
+                          the pieces "nocoll" names;
                           "joints": {<joint>: [x, y, z]} moves joints (from
                           their parent; pieces bound to them follow): a
                           vehicle's seat, dock points and wheels;
@@ -4717,7 +4718,8 @@ def _new_models(data, folder, result):
             # a triangle mesh of the coarsest level of detail's pieces (rocks,
             # rubble, landmarks: boxes square off round shapes and stand over
             # low ones as walls)
-            block, simplified = _mesh_collision(nm, ns, where, spec_doc.get("mesh_triangles"))
+            block, simplified = _mesh_collision(nm, ns, where, spec_doc.get("mesh_triangles"),
+                                                skip=report.no_collision_pieces)
             ns = collision.segments_with_block(ns, block)
             if simplified:
                 result.changes.append(f"model {name}: collision mesh simplified from {simplified[0]} to "
@@ -4871,15 +4873,28 @@ def rotor_warnings(m):
     return out
 
 
-def _mesh_collision(mr, sr, where, most=None):
+def _is_skipped(piece, skip, tol=0.02):
+    """Whether a decoded piece is one of the import's no-collision pieces
+    (same number of points, the same bounds within tol)."""
+    n = len(piece.positions)
+    if not n:
+        return False
+    box = tuple(min(q[a] for q in piece.positions) for a in range(3)) + \
+        tuple(max(q[a] for q in piece.positions) for a in range(3))
+    return any(k == n and all(abs(x - y) <= tol for x, y in zip(b, box)) for k, b in skip)
+
+
+def _mesh_collision(mr, sr, where, most=None, skip=()):
     """A triangle-mesh collision block from a model's own pieces: those drawn
     at its coarsest level of detail, in its root joint's space (its rest
     pose undone), wound as retail's (cross product into the solid). Over
     `most` triangles (MESH_TRIANGLES by default) the mesh is simplified.
-    Returns (block, (triangles before, after) or None)."""
+    Returns (block, (triangles before, after) or None). skip: the pieces
+    "nocoll" names (Report.no_collision_pieces), left out (0.403: drawn
+    detail beside collision pieces of its own: walk-in landmarks)."""
     from . import collision
     m = model.decode(mr, sr)
-    pieces = [p for p in m.pieces if p.triangles]
+    pieces = [p for p in m.pieces if p.triangles and not _is_skipped(p, skip)]
     if not pieces:
         raise ValueError(f"{where}: \"collision\": \"mesh\": the model has no triangles")
     top = max(p.lod_mask for p in pieces).bit_length() - 1

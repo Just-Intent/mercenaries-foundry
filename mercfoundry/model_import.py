@@ -291,6 +291,9 @@ class Report:
     collision_boxes: int = 0
     collision_boxes_moved: int = 0
     warnings: list = field(default_factory=list)
+    # the new pieces "nocoll" kept out of collision: (points, model-space
+    # bounds lo + hi), so a "collision": "mesh" built later leaves them out too
+    no_collision_pieces: list = field(default_factory=list)
 
     @property
     def changed(self):
@@ -665,6 +668,10 @@ def import_pieces(model_record: bytes, segments_record: bytes, objs: list,
             if "nocoll" in plan[1].name.lower() or any(
                     fnmatch.fnmatchcase(plan[1].name.lower(), p.lower()) for p in no_collision):
                 nocoll_used.add(plan[1].name)
+                pts = plan[1].positions
+                if pts:
+                    report.no_collision_pieces.append(
+                        (len(pts), tuple(min(q[a] for q in pts) for a in range(3)) + tuple(max(q[a] for q in pts) for a in range(3))))
                 continue  # decoration: no collision wanted
             if plan[5] & 0x10000:
                 continue  # skinned (a character's): it bends with the body, a box wouldn't
