@@ -362,10 +362,17 @@ def plain_patch(roads, ids, x, z, dirs, span, texture, size, spacing, covered):
     r0, r1 = int(math.floor((z - radius + oz) / spacing)), int(math.ceil((z + radius + oz) / spacing))
     for r in range(r0, r1):
         for c in range(c0, c1):
-            if len(covered.get((c, r), set()) & mine) < 2:
+            have = len(covered.get((c, r), set()) & mine)
+            if have == 1:
                 continue
             cx, cz = (c + 0.5) * spacing - ox, (r + 0.5) * spacing - oz
             if math.hypot(cx - x, cz - z) > radius:
+                continue
+            if not have and sum(_nearest_on(pts, cx, cz)[0] <= span / 2 for pts in lines) < 2:
+                # 0.410: a cell past both roads' ends where they meet at an
+                # angle has no strip (each stops at its end): filled when two
+                # of the roads' lines, ends rounded, come within half a span
+                # (Gaza: a cell-sized hole of grass in a 96 degree corner)
                 continue
             corners = [((c + dx) * spacing - ox, (r + dz) * spacing - oz) for dz, dx in CORNERS]
             if centre and all(min(_nearest_on(pts, px, pz)[0] for pts in lines) <= asphalt * PLAIN_INNER

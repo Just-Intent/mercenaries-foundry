@@ -490,12 +490,22 @@ class DecalTests(unittest.TestCase):
             out = terrain_decals.junction_decals(roads, SIZE, 8.0, covered)
             self.assertTrue(out)
             for e in out:
-                self.assertGreaterEqual(len(covered[tuple(e["cell"])]), 2)      # only where strips overlap
+                # where strips overlap, or (0.410) a corner past both ends that no strip reaches
+                self.assertNotEqual(len(covered.get(tuple(e["cell"]), ())), 1)
                 self.assertLess(math.hypot(e["cell"][0] * 8 - half - 450, e["cell"][1] * 8 - half + 8), 26 * 1.6)
                 if e["texture"] == st:                                           # never the centre line
                     self.assertTrue(all(u >= 1024 + 0.06 * 2048 - 1 for u, _ in e["uv"]))
                 else:
                     self.assertTrue(all(abs(c - 1024) <= 0.185 * 2048 for uv in e["uv"] for c in uv))
+        # 0.410: the corner past both ends of a turn is filled (it was a hole of grass)
+        turn = [{"texture": st, "points": [[0, 0], [100, 0]], "span": 26},
+                {"texture": st, "points": [[100, 0], [90, 100]], "span": 26}]
+        covered = {}
+        for k, road in enumerate(turn):
+            for e in terrain_decals.road_decals(road, SIZE, 8.0):
+                covered.setdefault(tuple(e["cell"]), set()).add(k)
+        out = terrain_decals.junction_decals(turn, SIZE, 8.0, covered)
+        self.assertTrue(any(tuple(e["cell"]) not in covered for e in out))
         straight_on = [{"texture": st, "points": [[300, 0], [450, 0]], "span": 26},
                        {"texture": st, "points": [[450, 0], [600, 20]], "span": 26}]
         self.assertEqual(terrain_decals.junction_decals(straight_on, SIZE, 8.0), [])
