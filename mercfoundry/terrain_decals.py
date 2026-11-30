@@ -593,10 +593,12 @@ def apply(chunks, doc):
     # MAX_PER_PATCH, one per cell) and corrupt the game's memory.
     laid = {}
     covered = {}
-    # 0.412: "mesh": true draws the roads as their own triangles (road_mesh,
-    # the port's road pass): none laid as decals, their textures on DTEX
-    mesh = bool(doc.get("mesh"))
-    decal_roads = [] if mesh else doc.get("roads", [])
+    # 0.413: "mesh": true also draws the roads as their own triangles
+    # (road_mesh, the port's road pass, which hides these decals where it
+    # draws: they stay as the fallback with road_meshes=0); "ribbons" are
+    # drawn only that way, never laid as decals. Their textures go on DTEX.
+    mesh = bool(doc.get("mesh")) or bool(doc.get("ribbons"))
+    decal_roads = doc.get("roads", [])
     for n, road in enumerate(decal_roads):
         for e in road_decals(road, size, spacing):
             k = tuple(int(v) for v in e["cell"])
@@ -640,7 +642,7 @@ def apply(chunks, doc):
         return names.index(t)
 
     if mesh:
-        for t in [r["texture"] for r in doc.get("roads", [])] + [doc.get("junction_texture")]:
+        for t in [r["texture"] for r in doc.get("roads", []) + doc.get("ribbons", [])] + [doc.get("junction_texture")]:
             if t:
                 index(t)
     per_patch = [[] for _ in range(side * side)]

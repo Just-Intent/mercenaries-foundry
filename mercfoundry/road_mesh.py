@@ -301,10 +301,24 @@ def cut(tri, size, spacing):
     return out
 
 
+def mesh_roads(doc):
+    """The roads a decals document draws as meshes: its "roads" with "mesh":
+    true (laid as decals too, the fallback the port hides) and its "ribbons"
+    (meshes only)."""
+    roads = (list(doc.get("roads", [])) if doc.get("mesh") else []) + list(doc.get("ribbons", []))
+    return [r for r in roads if len(_clean(r.get("points", []))) >= 2]
+
+
+def hidden_textures(doc):
+    """The decal textures the port hides where it draws road meshes: the
+    "mesh" roads' own (their decals are only the fallback)."""
+    return {r["texture"].lower() for r in doc.get("roads", [])} if doc.get("mesh") else set()
+
+
 def build(doc, size, spacing):
     """{(px, pz): [(layer, texture, [triangles])]} for a decals document's
-    roads, in drawing order."""
-    roads = [r for r in doc.get("roads", []) if len(_clean(r.get("points", []))) >= 2]
+    mesh roads (mesh_roads), in drawing order."""
+    roads = mesh_roads(doc)
     groups = {}
 
     def add(layer, texture, tris):
@@ -355,9 +369,11 @@ def _vertex_colour(colours, side, px, pz, x, z, spacing, ox, oz):
     return 0xFF000000 | r << 16 | g << 8 | b
 
 
-def pack(meshes, textures, size, spacing, heights, colours=None):
+def pack(meshes, textures, size, spacing, heights, colours=None, hide=()):
     """The bytes of one map's section of the roads file:
-        "FRD1", u32 section bytes, u16 size, u16 0, f32 spacing,
+        "FRD1", u32 section bytes, u16 size, u16 hide (a DTEX bit mask: the
+        decal textures the port leaves undrawn on patches it draws roads on),
+        f32 spacing,
         8 x (u16 col, u16 row, f32 height),
         u16 patch count, u16 0, then per patch:
           u16 px, u16 pz, u16 batch count, u16 0, per batch:
@@ -372,10 +388,14 @@ def pack(meshes, textures, size, spacing, heights, colours=None):
     ox, oz = half, half - spacing
     side = size // tl.PATCH
     size_, spacing_, picks = fingerprint(size, spacing, heights)
-    body = [struct.pack("<HHf", size_, 0, spacing_)]
+    names = [t.lower() for t in textures]
+    mask = 0
+    for t in hide:
+        if t.lower() in names and names.index(t.lower()) < 16:
+            mask |= 1 << names.index(t.lower())
+    body = [struct.pack("<HHf", size_, mask, spacing_)]
     for c, r, h in picks:
         body.append(struct.pack("<HHf", c, r, h))
-    names = [t.lower() for t in textures]
     body.append(struct.pack("<HH", len(meshes), 0))
     for (px, pz), batches in sorted(meshes.items()):
         body.append(struct.pack("<HHHH", px, pz, len(batches), 0))

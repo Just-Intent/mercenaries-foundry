@@ -2992,6 +2992,11 @@ def _detail_for_texture(name):
 detail_given = {}
 
 
+def road_mesh_doc(doc):
+    """Whether a decals document has roads drawn as meshes (0.412)."""
+    return bool(doc.get("mesh") and doc.get("roads")) or bool(doc.get("ribbons"))
+
+
 def _decal_detail(data, name, textures):
     """A new map's layerDetail for its decal slots (16 + the decal texture's
     index) from each texture's name (0.382: a dirt track drew concrete's
@@ -4411,7 +4416,7 @@ def _apply_terrain(data, folder, result):
                 if detail:
                     notes.append("decal detail (" + ", ".join(detail) + ")")
                 roads = len(doc.get("roads", []))
-                if doc.get("mesh") and roads:
+                if road_mesh_doc(doc):
                     # 0.412: the roads as meshes the port draws (road_mesh)
                     from . import road_mesh
                     full = {**chunks, **replace}
@@ -4420,11 +4425,13 @@ def _apply_terrain(data, folder, result):
                     _, heights = terrain.decode_heights(full)
                     side = size // terrain_layers.PATCH
                     colours = terrain_layers.decode_colr(full[b"COLR"], side * side) if b"COLR" in full else None
-                    section = road_mesh.pack(meshes, dtex, size, spacing, heights, colours)
+                    section = road_mesh.pack(meshes, dtex, size, spacing, heights, colours,
+                                             road_mesh.hidden_textures(doc))
                     path = "DATAxbox/" + road_mesh.ROADS_FILE
                     data.files[path] = data.files.get(path, b"") + section
                     verts = sum(len(t) * 3 for b in meshes.values() for _, _, t in b)
-                    notes.append(f"{count} decals; {roads} road{'s' if roads != 1 else ''} as meshes "
+                    n = len(road_mesh.mesh_roads(doc))
+                    notes.append(f"{count} decals; {n} road{'s' if n != 1 else ''} as meshes "
                                  f"({verts} vertices over {len(meshes)} patches)")
                 else:
                     notes.append(f"{count} decals" + (f" ({roads} road{'s' if roads != 1 else ''} laid)" if roads else ""))

@@ -102,16 +102,27 @@ class PackTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             rm.pack(meshes, [ST], SIZE, 8.0, heights)          # the junction texture isn't on DTEX
 
-    def test_mesh_roads_lay_no_decals_but_reach_dtex(self):
+    def test_mesh_roads_keep_decals_ribbons_dont(self):
+        # 0.413: "mesh" roads are laid as decals too (the fallback the port
+        # hides); "ribbons" only as meshes; all their textures reach DTEX
         chunks = decal_chunks()
         doc = {"mesh": True, "junction_texture": "plain",
-               "roads": [{"texture": "asphalt", "points": [[-60, 0], [60, 0]], "span": 26}]}
+               "roads": [{"texture": "asphalt", "points": [[-60, 0], [60, 0]], "span": 26}],
+               "ribbons": [{"texture": "dirt", "kind": "track", "points": [[0, -60], [0, 60]], "span": 8}]}
         replace, _ = td.apply(chunks, doc)
         out = td.export({**chunks, **replace})
-        self.assertIn("asphalt", out["textures"])
-        self.assertIn("plain", out["textures"])
-        self.assertFalse(any(d["texture"] == "asphalt" for d in out["decals"]))
-
+        for t in ("asphalt", "plain", "dirt"):
+            self.assertIn(t, out["textures"])
+        laid = {d["texture"] for d in out["decals"]}
+        self.assertIn("asphalt", laid)
+        self.assertNotIn("dirt", laid)
+        self.assertEqual(len(rm.mesh_roads(doc)), 2)
+        self.assertEqual(rm.hidden_textures(doc), {"asphalt"})
+        data = rm.pack(rm.build(doc, SIZE, 8.0), out["textures"], SIZE, 8.0,
+                       [[0.0] * SIZE for _ in range(SIZE)], None, rm.hidden_textures(doc))
+        mask = struct.unpack_from("<H", data, 10)[0]
+        self.assertEqual(mask, 1 << out["textures"].index("asphalt"))
+        self.assertEqual(rm.mesh_roads({"roads": doc["roads"]}), [])          # no "mesh": decals only
 
 if __name__ == "__main__":
     unittest.main()
