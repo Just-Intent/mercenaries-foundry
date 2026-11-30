@@ -507,6 +507,43 @@ class DecalTests(unittest.TestCase):
         # no junction family: the roads keep crossing
         self.assertEqual(terrain_decals.junction_decals([dict(r, texture="asphalt") for r in wide], SIZE, 8.0), [])
 
+    def test_merged_junctions(self):
+        # 0.409, "junctions": "merge": a skewed T lays no pieces; away from
+        # it each road keeps its strip; where both reach, and past the
+        # stem's end, the merge texture, u unsigned with the centre line
+        # squeezed out
+        st = "sw_decal_road_straight"
+        half = SIZE * 8 / 2
+        cell = lambda x, z: (int((x + half) // 8), int((z + half - 8) // 8))
+        roads = [{"texture": st, "points": [[-120, 0], [120, 0]], "span": 26},
+                 {"texture": st, "points": [[0, 0], [70, 42]], "span": 26}]
+        chunks = decal_chunks()
+
+        def laid(doc):
+            replace, _ = terrain_decals.apply(chunks, doc)
+            return {tuple(d["cell"]): d for d in terrain_decals.export({**chunks, **replace})["decals"]}
+
+        plain = laid({"roads": roads, "junctions": False})
+        merged = laid({"roads": roads, "junctions": "merge", "merge_texture": "junc"})
+        tex = {c: e["texture"] for c, e in merged.items()}
+        self.assertNotIn("sw_decal_road_t", tex.values())
+        self.assertNotIn("sw_decal_road_cross", tex.values())
+        for x in (-100, -60, 100):
+            self.assertEqual(merged[cell(x, 0)], plain[cell(x, 0)], x)        # lone strips kept
+        self.assertEqual(tex[cell(2, 2)], "junc")
+        self.assertEqual(tex[cell(76, 46)], "junc")                       # past the stem's end
+        juncs = [e for e in merged.values() if e["texture"] == "junc"]
+        self.assertTrue(all(1024 + 0.06 * 2048 - 1 <= u <= 1024 + 0.71 * 2048 + 1
+                            for e in juncs for u, _ in e["uv"]))
+        spots = ((0, 0), (-120, 0), (120, 0), (70, 42))                  # the junction and the road ends
+        self.assertTrue(all(min(math.hypot(e["cell"][0] * 8 + 4 - half - x, e["cell"][1] * 8 + 4 - half + 8 - z)
+                                for x, z in spots) < 50 for e in juncs))
+        # no merge texture: the nearest road's own
+        own = laid({"roads": roads, "junctions": "merge"})
+        self.assertEqual(own[cell(2, 2)]["texture"], st)
+        with self.assertRaises(ValueError):
+            laid({"roads": roads, "junctions": "merged"})
+
     def test_roads_keep_existing_decals(self):
         chunks = decal_chunks()
         doc = {"roads": [{"texture": "asphalt", "points": [[-100, 0], [-60, 0]]}]}

@@ -39,6 +39,16 @@ the decals file keeps the roads crossing). Skewed junctions and road ends
 meeting at an angle, where the square pieces would leave jagged edges, get a
 plain asphalt patch over the overlap instead: the road's own texture with no
 markings, soft-edged like the strips.
+
+"junctions": "merge" (0.409) lays no pieces or patches: a cell that only one
+paved road's visible asphalt reaches, and that has that road's strip, keeps
+the strip; every other cell a paved road reaches (two or more roads, past a
+road's end, or only an asphalt edge touching it) takes "merge_texture" (the
+nearest road's own texture if none), u the distance to the nearest of those
+roads' lines (unsigned, the centre line squeezed out as in plain_patch), v
+the distance along it. So every band's soft edge runs on through the junction
+instead of one road's strip cutting another's off at a cell edge. The merge
+texture should have no grain along v (v jumps where the nearest road changes).
 """
 
 import math
@@ -458,6 +468,111 @@ def junction_decals(roads, size, spacing, covered=None):
     return out
 
 
+MERGE_BUCKET = 64.0       # m: the grid merge_decals finds nearby road segments by
+
+
+def merge_decals(roads, size, spacing, covered, texture=None):
+    """Decal entries for "junctions": "merge" (see the module notes): the
+    cells some paved road reaches that don't keep a lone strip. covered:
+    {cell: set of road indices whose strips cover it}."""
+    half = size * spacing / 2
+    ox, oz = half, half - spacing
+    diag = spacing * math.sqrt(0.5)
+    paved, segs, grid = {}, {}, {}
+    for k, road in enumerate(roads):
+        pts = [(float(x), float(z)) for x, z in road.get("points", [])]
+        if len(pts) < 2 or float(road.get("priority", 0)) < 0 or not _segments(pts):
+            continue
+        span = float(road.get("span", 25.0))
+        paved[k] = span
+        out, s0 = [], 0.0
+        for p, q in _segments(pts):
+            l = math.hypot(q[0] - p[0], q[1] - p[1])
+            out.append((p, q, s0, l))
+            s0 += l
+        segs[k] = out
+        pad = span / 2 + 2 * spacing          # past every reach tested below, corners included
+        for i, (p, q, _, _) in enumerate(out):
+            for gx in range(int(math.floor((min(p[0], q[0]) - pad) / MERGE_BUCKET)),
+                            int(math.floor((max(p[0], q[0]) + pad) / MERGE_BUCKET)) + 1):
+                for gz in range(int(math.floor((min(p[1], q[1]) - pad) / MERGE_BUCKET)),
+                                int(math.floor((max(p[1], q[1]) + pad) / MERGE_BUCKET)) + 1):
+                    grid.setdefault((gx, gz), {}).setdefault(k, []).append(i)
+
+    def near(x, z, only=None):
+        """{road: (distance, along)} for the paved roads near (x, z)."""
+        found = {}
+        for k, idxs in grid.get((int(math.floor(x / MERGE_BUCKET)), int(math.floor(z / MERGE_BUCKET))), {}).items():
+            if only is not None and k not in only:
+                continue
+            best = None
+            for i in idxs:
+                p, q, s0, l = segs[k][i]
+                dx, dz = q[0] - p[0], q[1] - p[1]
+                t = max(0.0, min(1.0, ((x - p[0]) * dx + (z - p[1]) * dz) / (l * l)))
+                d = math.hypot(x - p[0] - dx * t, z - p[1] - dz * t)
+                if best is None or d < best[0]:
+                    best = (d, s0 + t * l)
+            found[k] = best
+        return found
+
+    def visible(k):
+        return paved[k] * (0.5 - MARGIN) + diag
+
+    # the cells to look at: every paved strip's, and every cell whose centre
+    # a paved road's band or visible asphalt reaches
+    cells = {c for c, ks in covered.items() if ks & paved.keys()}
+    for k, span in paved.items():
+        reach = max(span / 2, visible(k))
+        for p, q, _, _ in segs[k]:
+            for c in range(int(math.floor((min(p[0], q[0]) - reach + ox) / spacing)),
+                           int(math.floor((max(p[0], q[0]) + reach + ox) / spacing)) + 1):
+                for r in range(int(math.floor((min(p[1], q[1]) - reach + oz) / spacing)),
+                               int(math.floor((max(p[1], q[1]) + reach + oz) / spacing)) + 1):
+                    cells.add((c, r))
+    out = []
+    for c, r in sorted(cells):
+        cx, cz = (c + 0.5) * spacing - ox, (r + 0.5) * spacing - oz
+        ds = near(cx, cz)
+        seen = [(d, k, s) for k, (d, s) in ds.items() if d <= visible(k)]
+        hits = [(d, k, s) for k, (d, s) in ds.items() if d <= paved[k] / 2]
+        if not seen and not hits:
+            continue
+        mine = {k for _, k, _ in seen} or {k for _, k, _ in hits}
+        own = covered.get((c, r), set()) & paved.keys()
+        if len(mine) == 1 and own == mine:
+            continue                                 # one road's strip: kept as laid
+        _, k0, _ = min(hits or seen)
+        span = paved[k0]
+        asphalt = span * (0.5 - MARGIN)
+        skip = span * PLAIN_FROM
+        edge = span * MARGIN
+        uv = []
+        for dz, dx in CORNERS:
+            px, pz = (c + dx) * spacing - ox, (r + dz) * spacing - oz
+            at = near(px, pz, mine)
+            if not at:                               # can't happen (the grid's pad covers corners); be safe
+                at = {k: _nearest_on([(float(x), float(z)) for x, z in roads[k]["points"]], px, pz)[::2]
+                      for k in mine}
+            k = min(at, key=lambda k: at[k][0])
+            a, s = at[k]
+            if a < asphalt:
+                a = skip + a * (asphalt - skip) / asphalt
+            uv.append([min(a, span / 2 + edge) / span * 2048 + 1024, s / span * 2048])
+        if max(v for _, v in uv) - min(v for _, v in uv) > 4 * 2048:
+            # corners nearest different roads, far apart along them: v from the
+            # cell's own road, so the cell doesn't squeeze many repeats in
+            for n, (dz, dx) in enumerate(CORNERS):
+                px, pz = (c + dx) * spacing - ox, (r + dz) * spacing - oz
+                got = near(px, pz, {k0}).get(k0)
+                if got:
+                    uv[n][1] = got[1] / span * 2048
+        shift = math.floor(min(v for _, v in uv) / 2048) * 2048
+        out.append({"cell": [c, r], "texture": texture or roads[k0]["texture"],
+                    "uv": [[int(round(u)), int(round(v - shift))] for u, v in uv]})
+    return out
+
+
 def apply(chunks, doc):
     """New INFO, DTEX, PTCH and DCAL bodies for a decals document."""
     spacing, size, side, _, _ = _info(chunks)
@@ -491,7 +606,13 @@ def apply(chunks, doc):
         e.pop("_prio", None)
     # junctions: the game's T, cross and corner pieces over where roads meet
     # ("junctions": false keeps the straight roads crossing as they lay)
-    if doc.get("roads") and doc.get("junctions", True):
+    mode = doc.get("junctions", True)
+    if doc.get("roads") and mode == "merge":
+        for e in merge_decals(doc["roads"], size, spacing, covered, doc.get("merge_texture")):
+            laid[tuple(int(v) for v in e["cell"])] = e
+    elif isinstance(mode, str):
+        raise ValueError(f'decals "junctions": {mode!r}: true, false or "merge"')
+    elif doc.get("roads") and mode:
         for e in junction_decals(doc["roads"], size, spacing, covered):
             laid[tuple(int(v) for v in e["cell"])] = e
     if laid:
