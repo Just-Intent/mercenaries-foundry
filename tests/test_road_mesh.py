@@ -68,7 +68,9 @@ class JunctionTest(unittest.TestCase):
         x, z = math.cos(out) * 4, math.sin(out) * 4
         self.assertTrue(any(all(c >= -1e-9 for c in rm._bary(t, x, z)) for t in inner))
         self.assertTrue(all(cross(t) < 0 for t in inner + fringe))
-        self.assertTrue(all(p[2] >= 1024 + 0.29 * 2048 - 1 for t in fringe for p in t))   # edge columns only
+        # 0.414: the fringe runs across the texture's fade, from opaque (0.62) to clear (0.75)
+        us = {round(p[2]) for t in fringe for p in t}
+        self.assertEqual(us, {round(0.62 * 2048), round(0.75 * 2048)})
 
 
 class PackTest(unittest.TestCase):

@@ -42,6 +42,12 @@ MAGIC = b"FRD1"
 KINDS = {"track": 0, "alley": 1, "street": 2, "paved": 3}
 JUNCTION_LAYER = 4
 MITRE_LIMIT = 2.5           # a join's offset at most this many half-widths out (sharper bends: clamped)
+# 0.414: where the road texture stops being opaque and where it has faded out,
+# as shares of its width (sw_decal_road_straight's column alpha: 255 to 0.62,
+# 163 at 0.72, 0 from 0.75); a decals file's "junction_fade": [from, to] for
+# another texture. The junction's polygon reaches the first, its fringe fades
+# across to the second (MARGIN, 0.21, is the clear share outside that)
+JUNCTION_FADE = (0.62, 0.75)
 JUNCTION_TOLERANCE = 5.0   # m: a road ending this near another meets it (mapped roads often stop short)
 JUNCTION_REACH = 1.5        # spans: how far from the meeting point a junction surface may reach along an arm
 
@@ -150,13 +156,14 @@ def _hull(points):
     return lower[:-1] + upper[:-1]          # counter-clockwise in x, z
 
 
-def junction_surface(roads, junction, texture=None):
-    """[(p0, p1, p2)] for one find_junctions entry: the asphalt polygon where
-    its arms meet, plain (u 1024), and its fringe fading to the texture's
-    edge (u 1024 + asphalt -> 2048) over the see-through margin."""
+def junction_surface(roads, junction, fade=JUNCTION_FADE):
+    """([inner], [fringe]) triangles for one find_junctions entry: the opaque
+    polygon where its arms' asphalt meets (world-mapped), and a fringe round
+    it in the road's texture across that texture's fade (fade: the u shares
+    where it stops being opaque and where it's clear)."""
     x, z, dirs, span, straight, ids = junction
-    asphalt = span * (0.5 - td.MARGIN)
-    edge = span * td.MARGIN
+    asphalt = span * (fade[0] - 0.5)          # the opaque half-width
+    edge = span * (fade[1] - fade[0])         # the fade's width
     # each arm: the asphalt's corners where the next arm's asphalt meets it
     corners = []
     for a in dirs:
@@ -200,7 +207,7 @@ def junction_surface(roads, junction, texture=None):
     # margin, u across the texture's edge (from where its asphalt ends to its
     # side), v along the hull's outline; corners rounded
     tris = []
-    u_in = 1024.0 + asphalt / span * 2048
+    u_in, u_out = fade[0] * 2048, fade[1] * 2048
     n = len(hull)
     normals = []
     for i in range(n):
@@ -208,6 +215,22 @@ def junction_surface(roads, junction, texture=None):
         dx, dz = b[0] - a[0], b[1] - a[1]
         l = math.hypot(dx, dz) or 1.0
         normals.append((dz / l, -dx / l))        # outward for a counter-clockwise hull
+    def on_arm(px_, pz_):
+        """Whether a point lies on one of the arms' opaque asphalt (past the meeting point)."""
+        rx, rz = px_ - x, pz_ - z
+        for d in dirs:
+            ux, uz = math.cos(d), math.sin(d)
+            if rx * ux + rz * uz > 0 and abs(rx * uz - rz * ux) < asphalt:
+                return True
+        return False
+    # 0.414: only the hull's edges facing open ground get a fringe; one across
+    # an arm (where it enters) would lay the texture's edge band over asphalt
+    open_ = []
+    for i in range(n):
+        a, b = hull[i], hull[(i + 1) % n]
+        nx, nz = normals[i]
+        mx_, mz_ = (a[0] + b[0]) / 2 + nx * edge / 2, (a[1] + b[1]) / 2 + nz * edge / 2
+        open_.append(not on_arm(mx_, mz_))
     s = 0.0
     for i in range(n):
         a, b = hull[i], hull[(i + 1) % n]
@@ -215,12 +238,17 @@ def junction_surface(roads, junction, texture=None):
         l = math.hypot(b[0] - a[0], b[1] - a[1])
         va, vb = s / span * 2048, (s + l) / span * 2048
         s += l
+        if not open_[i]:
+            continue
         ao = (a[0] + nx * edge, a[1] + nz * edge)
         bo = (b[0] + nx * edge, b[1] + nz * edge)
         pa, pb = (a[0], a[1], u_in, va), (b[0], b[1], u_in, vb)
-        qa, qb = (ao[0], ao[1], 2048.0, va), (bo[0], bo[1], 2048.0, vb)
+        qa, qb = (ao[0], ao[1], u_out, va), (bo[0], bo[1], u_out, vb)
         tris += [_cw(pa, pb, qb), _cw(pa, qb, qa)]
         # the round corner at b, between this edge's normal and the next's
+        # (when the next edge is open too)
+        if not open_[(i + 1) % n]:
+            continue
         mx, mz = normals[(i + 1) % n]
         a0, a1 = math.atan2(nz, nx), math.atan2(mz, mx)
         turn = (a1 - a0) % (2 * math.pi)
@@ -228,7 +256,7 @@ def junction_surface(roads, junction, texture=None):
         prev = qb
         for k in range(1, steps + 1):
             ang = a0 + turn * k / steps
-            q = (b[0] + math.cos(ang) * edge, b[1] + math.sin(ang) * edge, 2048.0, vb)
+            q = (b[0] + math.cos(ang) * edge, b[1] + math.sin(ang) * edge, u_out, vb)
             tris.append(_cw(pb, prev, q))
             prev = q
     keep = lambda ts: [t for t in ts if _area(t) > 1e-6]
@@ -330,7 +358,7 @@ def build(doc, size, spacing):
     surface = doc.get("junction_texture")
     if doc.get("junctions", True) and surface:
         for j in td.find_junctions(roads, JUNCTION_TOLERANCE):
-            inner, fringe = junction_surface(roads, j)
+            inner, fringe = junction_surface(roads, j, tuple(doc.get("junction_fade", JUNCTION_FADE)))
             add(JUNCTION_LAYER, surface, inner)
             add(JUNCTION_LAYER, j[4], fringe)        # the widest road's own texture
     return {key: [(layer, tex, tris) for (layer, tex), tris in sorted(g.items(), key=lambda kv: kv[0])]
