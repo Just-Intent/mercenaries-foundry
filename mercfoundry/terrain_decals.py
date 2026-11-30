@@ -593,7 +593,11 @@ def apply(chunks, doc):
     # MAX_PER_PATCH, one per cell) and corrupt the game's memory.
     laid = {}
     covered = {}
-    for n, road in enumerate(doc.get("roads", [])):
+    # 0.412: "mesh": true draws the roads as their own triangles (road_mesh,
+    # the port's road pass): none laid as decals, their textures on DTEX
+    mesh = bool(doc.get("mesh"))
+    decal_roads = [] if mesh else doc.get("roads", [])
+    for n, road in enumerate(decal_roads):
         for e in road_decals(road, size, spacing):
             k = tuple(int(v) for v in e["cell"])
             covered.setdefault(k, set()).add(n)
@@ -614,12 +618,12 @@ def apply(chunks, doc):
     # junctions: the game's T, cross and corner pieces over where roads meet
     # ("junctions": false keeps the straight roads crossing as they lay)
     mode = doc.get("junctions", True)
-    if doc.get("roads") and mode == "merge":
+    if decal_roads and mode == "merge":
         for e in merge_decals(doc["roads"], size, spacing, covered, doc.get("merge_texture")):
             laid[tuple(int(v) for v in e["cell"])] = e
     elif isinstance(mode, str):
         raise ValueError(f'decals "junctions": {mode!r}: true, false or "merge"')
-    elif doc.get("roads") and mode:
+    elif decal_roads and mode:
         for e in junction_decals(doc["roads"], size, spacing, covered):
             laid[tuple(int(v) for v in e["cell"])] = e
     if laid:
@@ -635,6 +639,10 @@ def apply(chunks, doc):
             names[free:free + 1] = [t]
         return names.index(t)
 
+    if mesh:
+        for t in [r["texture"] for r in doc.get("roads", [])] + [doc.get("junction_texture")]:
+            if t:
+                index(t)
     per_patch = [[] for _ in range(side * side)]
     for e in entries:
         x, z = (int(v) for v in e["cell"])

@@ -4411,7 +4411,23 @@ def _apply_terrain(data, folder, result):
                 if detail:
                     notes.append("decal detail (" + ", ".join(detail) + ")")
                 roads = len(doc.get("roads", []))
-                notes.append(f"{count} decals" + (f" ({roads} road{'s' if roads != 1 else ''} laid)" if roads else ""))
+                if doc.get("mesh") and roads:
+                    # 0.412: the roads as meshes the port draws (road_mesh)
+                    from . import road_mesh
+                    full = {**chunks, **replace}
+                    spacing, size, _, _, _ = terrain_decals._info(full)
+                    meshes = road_mesh.build(doc, size, spacing)
+                    _, heights = terrain.decode_heights(full)
+                    side = size // terrain_layers.PATCH
+                    colours = terrain_layers.decode_colr(full[b"COLR"], side * side) if b"COLR" in full else None
+                    section = road_mesh.pack(meshes, dtex, size, spacing, heights, colours)
+                    path = "DATAxbox/" + road_mesh.ROADS_FILE
+                    data.files[path] = data.files.get(path, b"") + section
+                    verts = sum(len(t) * 3 for b in meshes.values() for _, _, t in b)
+                    notes.append(f"{count} decals; {roads} road{'s' if roads != 1 else ''} as meshes "
+                                 f"({verts} vertices over {len(meshes)} patches)")
+                else:
+                    notes.append(f"{count} decals" + (f" ({roads} road{'s' if roads != 1 else ''} laid)" if roads else ""))
             if "lighting" in job:
                 # the whole ground lit from a chosen sun, after its final heights
                 try:

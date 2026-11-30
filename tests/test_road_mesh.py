@@ -1,0 +1,117 @@
+import math
+import struct
+import unittest
+
+from mercfoundry import road_mesh as rm, terrain_decals as td
+from tests.test_terrain import decal_chunks, SIZE
+
+ST = "sw_decal_road_straight"
+
+
+def cross(t):
+    (ax, az, *_), (bx, bz, *_), (cx, cz, *_) = t
+    return (bx - ax) * (cz - az) - (bz - az) * (cx - ax)
+
+
+class RibbonTest(unittest.TestCase):
+    def test_straight_road_maps_the_whole_texture_width(self):
+        tris = rm.ribbon({"texture": ST, "points": [[0, 0], [40, 0]], "span": 20})
+        self.assertEqual(len(tris), 2)
+        for t in tris:
+            self.assertLess(cross(t), 0)                       # the terrain's winding
+            for x, z, u, v in t:
+                self.assertAlmostEqual(u, 1024 + z / 20 * 2048 * -1, delta=1e-6)   # left of travel (+z side) is u 0
+                self.assertAlmostEqual(v, x / 20 * 2048, delta=1e-6)
+
+    def test_sharp_bend_doesnt_fold(self):
+        tris = rm.ribbon({"texture": ST, "points": [[0, 0], [30, 0], [31, 3], [0, 6]], "span": 20})
+        self.assertTrue(tris)
+        self.assertTrue(all(cross(t) < 0 for t in tris))
+
+
+class CutTest(unittest.TestCase):
+    def test_pieces_lie_in_one_terrain_triangle_and_keep_the_mapping(self):
+        tri = rm._cw((-3.0, -5.0, 0.0, 0.0), (21.0, 2.0, 2048.0, 0.0), (5.0, 19.0, 0.0, 2048.0))
+        pieces = rm.cut(tri, SIZE, 8.0)
+        half = SIZE * 8 / 2
+        area = 0.0
+        for (px, pz), ts in pieces.items():
+            for t in ts:
+                self.assertLess(cross(t), 0)
+                area += abs(cross(t)) / 2
+                cx = sum(p[0] for p in t) / 3 + half
+                cz = sum(p[1] for p in t) / 3 + half - 8
+                c, r = int(cx // 8), int(cz // 8)
+                fx, fz = cx / 8 - c, cz / 8 - r
+                lower = fx + fz <= 1
+                self.assertEqual((px, pz), (c // 8, r // 8))
+                for x, z, u, v in t:                       # every corner in the same terrain triangle
+                    gx, gz = (x + half) / 8 - c, (z + half - 8) / 8 - r
+                    self.assertTrue(-1e-6 <= gx <= 1 + 1e-6 and -1e-6 <= gz <= 1 + 1e-6)
+                    self.assertTrue(gx + gz <= 1 + 1e-6 if lower else gx + gz >= 1 - 1e-6)
+                    ls = rm._bary(tri, x, z)
+                    self.assertAlmostEqual(u, sum(l * p[2] for l, p in zip(ls, tri)), delta=1e-3)
+                    self.assertAlmostEqual(v, sum(l * p[3] for l, p in zip(ls, tri)), delta=1e-3)
+        self.assertAlmostEqual(area, abs(cross(tri)) / 2, delta=1e-3)
+
+
+class JunctionTest(unittest.TestCase):
+    def test_bend_outer_wedge_is_covered(self):
+        roads = [{"texture": ST, "points": [[-60, 0], [0, 0]], "span": 26},
+                 {"texture": ST, "points": [[0, 0], [10, 60]], "span": 26}]
+        j = td.find_junctions(roads, rm.JUNCTION_TOLERANCE)[0]
+        inner, fringe = rm.junction_surface(roads, j)
+        self.assertTrue(inner and fringe)
+        # the outside of the bend, just past the meeting point, is in the surface
+        a = math.atan2(60, 10)
+        out = (math.pi + a) / 2 + math.pi                 # away from both arms
+        x, z = math.cos(out) * 4, math.sin(out) * 4
+        self.assertTrue(any(all(c >= -1e-9 for c in rm._bary(t, x, z)) for t in inner))
+        self.assertTrue(all(cross(t) < 0 for t in inner + fringe))
+        self.assertTrue(all(p[2] >= 1024 + 0.29 * 2048 - 1 for t in fringe for p in t))   # edge columns only
+
+
+class PackTest(unittest.TestCase):
+    def test_layout(self):
+        doc = {"mesh": True, "junction_texture": "plain",
+               "roads": [{"texture": ST, "points": [[-60, 0], [60, 0]], "span": 26},
+                         {"texture": ST, "points": [[0, -60], [0, 60]], "span": 26}]}
+        meshes = rm.build(doc, SIZE, 8.0)
+        heights = [[float(r) for c in range(SIZE)] for r in range(SIZE)]
+        data = rm.pack(meshes, ["", ST, "plain"], SIZE, 8.0, heights)
+        self.assertEqual(data[:4], b"FRD1")
+        self.assertEqual(struct.unpack_from("<I", data, 4)[0], len(data))
+        size, _, spacing = struct.unpack_from("<HHf", data, 8)
+        self.assertEqual((size, spacing), (SIZE, 8.0))
+        off = 16 + 8 * 8
+        count = struct.unpack_from("<H", data, off)[0]
+        self.assertEqual(count, len(meshes))
+        off += 4
+        layers = []
+        for _ in range(count):
+            px, pz, n, _ = struct.unpack_from("<HHHH", data, off)
+            off += 8
+            for _ in range(n):
+                tex, layer, _, verts = struct.unpack_from("<BBHI", data, off)
+                off += 8 + verts * 16
+                self.assertEqual(verts % 3, 0)
+                self.assertIn(tex, (1, 2))
+                layers.append(layer)
+        self.assertEqual(off, len(data))
+        self.assertIn(rm.JUNCTION_LAYER, layers)
+        with self.assertRaises(ValueError):
+            rm.pack(meshes, [ST], SIZE, 8.0, heights)          # the junction texture isn't on DTEX
+
+    def test_mesh_roads_lay_no_decals_but_reach_dtex(self):
+        chunks = decal_chunks()
+        doc = {"mesh": True, "junction_texture": "plain",
+               "roads": [{"texture": "asphalt", "points": [[-60, 0], [60, 0]], "span": 26}]}
+        replace, _ = td.apply(chunks, doc)
+        out = td.export({**chunks, **replace})
+        self.assertIn("asphalt", out["textures"])
+        self.assertIn("plain", out["textures"])
+        self.assertFalse(any(d["texture"] == "asphalt" for d in out["decals"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
