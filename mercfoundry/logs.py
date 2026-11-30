@@ -13,6 +13,7 @@ selection's cache replaces the old one, logs and all). This collects:
 - PoiDump.htm (the game's out-of-memory report) from every mod cache;
 - plugin-settings/**/*.log;
 - hangsnap/ (freeze snapshots saved by Freeze-Snapshot.cmd);
+- the newest captures/tour-*/ (the developer menu's Capture tour);
 - the built mod's report (mods/Foundry Mods/foundry-mod.json);
 - about.txt: toolkit version, game exe hash, Windows version, mods turned on.
 
@@ -47,6 +48,11 @@ def _files(game: Path):
             yield p, f"hangsnap/{p.relative_to(game / 'hangsnap').as_posix()}"
     for p in sorted((game / "plugin-settings").rglob("*.log")) if (game / "plugin-settings").is_dir() else ():
         yield p, f"plugin-settings/{p.relative_to(game / 'plugin-settings').as_posix()}"
+    # the newest capture tour (the developer menu's Capture tour, 0.411): its frames and list
+    tours = sorted(p for p in (game / "captures").glob("tour-*") if p.is_dir()) if (game / "captures").is_dir() else []
+    for p in sorted(tours[-1].iterdir()) if tours else ():
+        if p.is_file():
+            yield p, f"captures/{tours[-1].name}/{p.name}"
     report = game / "mods" / "Foundry Mods" / "foundry-mod.json"
     if report.is_file():
         yield report, "foundry-mod.json"

@@ -40,7 +40,7 @@ BUILT_MOD = "Foundry Mods"          # rebuilt from source mods on the other PC
 ROOT_FILES = ("Mercenaries Recompiled.exe", "mercenaries_recomp.exe", "mercenaries_recomp.map",
               "developer.ini", "modcompatibility.ini", "mercenaries_recomp.ini", "foundry-sync.cmd",
               "mercenaries-build-provenance.json", "SDL2-LICENSE.txt",
-              "Foundry Editor.cmd")
+              "Foundry Editor.cmd", "capture_tour.txt")
 ROOT_DIRS = ("compat", "tools", "licenses")
 SKIP_SUFFIXES = (".bak", ".preparing")
 DEV_MODS = ("Foundry Editor Test", "Foundry Playtest")
@@ -99,6 +99,10 @@ Sending results back
     Freeze-Snapshot.cmd, then send the newest zip in "Logs for Claude".
   Logging is on in developer.ini. F8 in game marks a moment in the logs;
   F9 opens the developer menu.
+  - A capture tour (when this build has capture_tour.txt): in game, stand
+    somewhere safe, press F9 and click Capture tour. The camera flies over
+    each point looking down and saves a picture; it ends by itself (F11
+    stops it early). Then run Collect-Logs.cmd and send the newest zip.
 
 If Windows blocks the game ("could not start" in the launcher), Smart App
 Control or antivirus refused the unsigned exe on that PC.

@@ -862,6 +862,39 @@ def cmd_logs(args):
         os.startfile(path.parent)
 
 
+def tour_points(doc, step=None, bounds=None):
+    """[(x, z)] for a capture tour (0.411): every junction of a decals
+    document's roads, or with step, a grid over bounds (x0, z0, x1, z1;
+    default: the roads' extent) every step metres."""
+    from . import terrain_decals
+    if not step:
+        return [(round(x, 1), round(z, 1)) for x, z, *_ in terrain_decals.find_junctions(doc.get("roads", []))]
+    if not bounds:
+        pts = [p for r in doc.get("roads", []) for p in r.get("points", [])]
+        if not pts:
+            raise SystemExit("no roads to take the grid's extent from: give --bounds")
+        bounds = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+    x0, z0, x1, z1 = bounds
+    out, z = [], z0
+    while z <= z1:
+        x = x0
+        while x <= x1:
+            out.append((round(x, 1), round(z, 1)))
+            x += step
+        z += step
+    return out
+
+
+def cmd_capture_tour(args):
+    import json
+    doc = json.loads(Path(args.decals).read_text(encoding="utf-8")) if args.decals else {}
+    pts = tour_points(doc, args.grid, tuple(args.bounds) if args.bounds else None)
+    lines = [f"# capture tour: {len(pts)} points ({'grid every %g m' % args.grid if args.grid else 'road junctions'})",
+             f"height {args.height:g}", f"wait {args.wait:g}"] + [f"{x:g} {z:g}" for x, z in pts]
+    Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(pts)} points written to {args.out}; put it beside the game's exe (playtest.py ships it)")
+
+
 def cmd_hash(args):
     for s in args.names:
         print(f"{name_hash(s):08X}  {s}")
@@ -1080,6 +1113,13 @@ def main(argv=None):
     s.add_argument("game", help="the game folder (with Mercenaries Recompiled.exe)")
     s.add_argument("--out", help='folder for the zip (default: <game>/Logs for Claude)')
     s.add_argument("--open", action="store_true", help="open the folder afterwards")
+    s = add("capture-tour", cmd_capture_tour, "write capture_tour.txt: the points the developer menu's Capture tour photographs")
+    s.add_argument("decals", nargs="?", help="a decals file whose roads' junctions (or extent, with --grid) to use")
+    s.add_argument("--grid", type=float, metavar="M", help="a grid every M metres instead of the junctions")
+    s.add_argument("--bounds", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"), help="the grid's extent")
+    s.add_argument("--height", type=float, default=120.0, help="camera height, world y in metres (default 120)")
+    s.add_argument("--wait", type=float, default=5.0, help="seconds at each point before its picture (default 5)")
+    s.add_argument("--out", default="capture_tour.txt")
     s = add("hash", cmd_hash, "hash names the way the game does"); s.add_argument("names", nargs="+")
 
     args = p.parse_args(argv)
