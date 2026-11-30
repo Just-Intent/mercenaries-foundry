@@ -270,6 +270,13 @@ def group_threads(threads):
 KNOWN_WAITS = [
     (0x001F70F0, "out of memory: the game is retrying an allocation that failed (Heap_AllocRetrying), "
                  "running its out-of-memory handlers between tries; it won't get further until memory frees up"),
+    # 0.407: the general allocator retries too, when its caller asked to try once (Gaza 2026-11-29)
+    (0x001F7070, "out of memory: the general allocator (0x1F7070) is retrying an allocation that failed, "
+                 "running its out-of-memory handlers between tries; the game's log has an [alloc-stuck] line "
+                 "with its size and callers (port 0.407 on)"),
+    (0x0018D510, "the allocation is Havok's (its memory's large-block path, 0x18D510 -> 0x18DB80, over 4 KB): "
+                 "the physics asked for a block; with the main heap's largest piece bigger than most "
+                 "requests, it was likely a runaway size (an array of contacts or agents grown without end)"),
     (0x00222190, "the allocation is for streaming: the stream queue (StreamQueue_Issue) is reading in data "
                  "for the world around the player (models, textures, terrain), and there isn't room for it"),
     (0x0017F6B0, "one of the handlers is writing the actor memory report, z:\\PoiDump.htm (in the port: "

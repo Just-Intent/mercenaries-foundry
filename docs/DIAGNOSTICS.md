@@ -40,6 +40,8 @@ Seen again there the same day, after the mod repainted a lorry load at 1024x1024
 
 Seen a third time there (2026-11-18): the streamer (`0x1F78D0` -> `0x1F63B0` reading a model -> `0x1F59B0` reading its `CSEG`) wanted 158,176 bytes for the model gaza_block_k's geometry. The heap had 317 KB free in 83 pieces, the largest 137,920 bytes. The game unpacks each model's geometry into one block as it streams in. Retail keeps buildings under about 138 KB; only vehicles and the C-17 go above. Gaza had 84 models over 128 KB, up to 304 KB. `mod build` now warns about any model whose geometry unpacks to more than 128 KB.
 
+Seen a fourth time (Gaza, 2026-11-29): the game thread in `0x1F7070`, the general allocator, which also retries for ever after its first try fails, under Havok's large-block path (`0x18D510` -> `0x18DB80` -> `0x1F7180`) in the physics step, with the main heap's largest piece 15.2 MB. From port 0.407 the game's log has an `[alloc-stuck]` line for a request the main heap can't hold: its size, the main heap's free total and largest piece, and the guest stack's words that point into the game's code (its callers).
+
 ### Options
 
 - `--save FILE` keeps the raw snapshot; `--load FILE --port-map <mercenaries_recomp.map>` reads it again later (for example after `map/functions.json` gains names).
