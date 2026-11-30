@@ -358,6 +358,10 @@ def build(doc, size, spacing):
     surface = doc.get("junction_texture")
     if doc.get("junctions", True) and surface:
         for j in td.find_junctions(roads, JUNCTION_TOLERANCE):
+            dirs = j[2]
+            turn = abs(math.degrees((dirs[0] - dirs[1] + math.pi) % (2 * math.pi) - math.pi))
+            if len(dirs) == 2 and turn >= td.STRAIGHT_ENDS:
+                continue        # 0.417: two road pieces meeting end to end, nearly straight: no surface
             inner, fringe = junction_surface(roads, j, tuple(doc.get("junction_fade", JUNCTION_FADE)))
             add(JUNCTION_LAYER, surface, inner)
             add(JUNCTION_LAYER, j[4], fringe)        # the widest road's own texture
