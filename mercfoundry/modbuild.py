@@ -4421,7 +4421,9 @@ def _apply_terrain(data, folder, result):
                     from . import road_mesh
                     full = {**chunks, **replace}
                     spacing, size, _, _, _ = terrain_decals._info(full)
-                    meshes = road_mesh.build(doc, size, spacing)
+                    mesh_warnings = []
+                    meshes = road_mesh.build(doc, size, spacing, mesh_warnings)
+                    result.warnings += [f"terrain/{job['decals'].name}: {w}" for w in mesh_warnings]
                     _, heights = terrain.decode_heights(full)
                     side = size // terrain_layers.PATCH
                     colours = terrain_layers.decode_colr(full[b"COLR"], side * side) if b"COLR" in full else None

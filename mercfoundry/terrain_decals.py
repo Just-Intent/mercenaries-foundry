@@ -642,7 +642,8 @@ def apply(chunks, doc):
         return names.index(t)
 
     if mesh:
-        for t in [r["texture"] for r in doc.get("roads", []) + doc.get("ribbons", [])] + [doc.get("junction_texture")]:
+        for t in ([r["texture"] for r in doc.get("roads", []) + doc.get("ribbons", [])] + [doc.get("junction_texture")]
+                  + [j.get("texture") for j in doc.get("junctions_at", [])]):
             if t:
                 index(t)
     per_patch = [[] for _ in range(side * side)]

@@ -356,9 +356,109 @@ def hidden_textures(doc):
     return out
 
 
-def build(doc, size, spacing):
+PIECE_ARMS = {"cross": 4, "t": 3}
+PIECE_SLACK = 10.0          # degrees: a listed junction's arm may be this far off angle + k x 90
+
+
+def _arms(pts, x, z, span):
+    """The directions (radians) a polyline leaves (x, z) by, as find_junctions
+    counts them: along it half a span (at least 4 m) each way, where it goes on."""
+    d, _, s = td._nearest_on(pts, x, z)
+    total = td._length(pts)
+    step = max(span / 2, 4.0)
+    out = []
+    for t in (s + step, s - step):
+        if 0 <= t <= total and (t > s and total - s > span / 4 or t < s and s > span / 4):
+            px, pz = td._point_at(pts, t)
+            out.append(math.atan2(pz - z, px - x))
+    return d, out
+
+
+def listed_piece(doc, entry):
+    """(square corners, triangles, None) for one "junctions_at" entry, or
+    (None, None, reason) when its arms don't fit the piece: a square "span" a
+    side centred on (x, z), mapped as retail's decal pieces (2048 to the side,
+    u along "angle", v square to it; a T's stem leaves by u+)."""
+    allr = list(doc.get("roads", [])) + list(doc.get("ribbons", []))
+    x, z = float(entry["x"]), float(entry["z"])
+    span = float(entry.get("span", 26.0))
+    tex = str(entry.get("texture", ""))
+    kind = "cross" if tex.lower().endswith("_cross") else "t" if tex.lower().endswith("_t") else None
+    if not kind:
+        return None, None, f"texture {tex!r} is neither a _cross nor a _t piece"
+    ang = math.radians(float(entry.get("angle", 0.0)))
+    dirs = []
+    for k in entry.get("roads", []):
+        if not 0 <= int(k) < len(allr):
+            return None, None, f"road {k} isn't in roads + ribbons"
+        pts = _clean(allr[int(k)].get("points", []))
+        if len(pts) < 2:
+            continue
+        d, arms = _arms(pts, x, z, span)
+        if d > JUNCTION_TOLERANCE:
+            return None, None, f"road {k} passes {d:.1f} m from the junction"
+        for a in arms:
+            if not any(abs((a - b + math.pi) % (2 * math.pi) - math.pi) < math.radians(td.ARM_MERGE) for b in dirs):
+                dirs.append(a)
+    if len(dirs) != PIECE_ARMS[kind]:
+        return None, None, f"{len(dirs)} arms for a {kind} piece"
+    steps = set()
+    for a in dirs:
+        rel = math.degrees((a - ang) % (2 * math.pi))
+        k = int(round(rel / 90.0)) % 4
+        if abs(rel - round(rel / 90.0) * 90.0) > PIECE_SLACK:
+            return None, None, f"an arm at {math.degrees(a):.0f} degrees is off the piece's square ({math.degrees(ang):.0f} + k x 90)"
+        steps.add(k)
+    if kind == "t" and steps != {0, 1, 3}:
+        return None, None, "the T's stem doesn't leave along its angle (u+) with the road it joins across it"
+    if len(steps) != len(dirs):
+        return None, None, "two arms leave by the same side"
+    ux, uz = math.cos(ang), math.sin(ang)
+    vx, vz = -uz, ux
+    h = span / 2
+
+    def corner(a, b):
+        px, pz = x + ux * a + vx * b, z + uz * a + vz * b
+        return (px, pz, (a / span + 0.5) * 2048, (b / span + 0.5) * 2048)
+    c00, c10, c11, c01 = corner(-h, -h), corner(h, -h), corner(h, h), corner(-h, h)
+    square = [(p[0], p[1]) for p in (c00, c10, c11, c01)]
+    return square, [_cw(c00, c10, c11), _cw(c00, c11, c01)], None
+
+
+def _outside(tri, square):
+    """The parts of a triangle outside a convex square (counter-clockwise or
+    not), as triangles carrying (u, v) affinely."""
+    poly = [(p[0], p[1]) for p in tri]
+    cx = sum(p[0] for p in square) / 4
+    cz = sum(p[1] for p in square) / 4
+    out = []
+    for i in range(4):
+        a, b = square[i], square[(i + 1) % 4]
+        # the far side of edge a-b (away from the centre), then go on with the near side
+        mirror = (a[0] + b[0] - cx, a[1] + b[1] - cz)       # the centre reflected across the edge
+        far = _clip(poly, a, b, mirror)
+        if len(far) >= 3:
+            out.append(far)
+        poly = _clip(poly, a, b, (cx, cz))
+        if len(poly) < 3:
+            break
+    tris = []
+    for piece in out:
+        pts = []
+        for px, pz in piece:
+            ls = _bary(tri, px, pz)
+            pts.append((px, pz, sum(l * p[2] for l, p in zip(ls, tri)), sum(l * p[3] for l, p in zip(ls, tri))))
+        for i in range(1, len(pts) - 1):
+            t = _cw(pts[0], pts[i], pts[i + 1])
+            if _area(t) > 1e-4:
+                tris.append(t)
+    return tris
+
+
+def build(doc, size, spacing, warnings=None):
     """{(px, pz): [(layer, texture, [triangles])]} for a decals document's
-    mesh roads (mesh_roads), in drawing order."""
+    mesh roads (mesh_roads), in drawing order. warnings: a list for
+    "junctions_at" entries that fell back to the plain surface."""
     roads = mesh_roads(doc)
     groups = {}
 
@@ -366,11 +466,27 @@ def build(doc, size, spacing):
         for t in tris:
             for key, pieces in cut(t, size, spacing).items():
                 groups.setdefault(key, {}).setdefault((layer, texture), []).extend(pieces)
+    # 0.419: listed junctions ("junctions_at") with the game's own marked pieces
+    pieces = []
+    for n, entry in enumerate(doc.get("junctions_at", [])):
+        square, tris, why = listed_piece(doc, entry)
+        if square is None:
+            if warnings is not None:
+                warnings.append(f"junctions_at[{n}] ({entry.get('x')}, {entry.get('z')}): {why}; "
+                                f"laid as the plain surface")
+            continue
+        pieces.append((float(entry["x"]), float(entry["z"]), float(entry.get("span", 26.0)), square))
+        add(JUNCTION_LAYER, entry["texture"], tris)
     for road in roads:
-        add(_kind(road), road["texture"], ribbon(road))
+        tris = ribbon(road)
+        for _, _, _, square in pieces:          # the arms stop at the piece's edge
+            tris = [p for t in tris for p in _outside(t, square)]
+        add(_kind(road), road["texture"], tris)
     surface = doc.get("junction_texture")
     if doc.get("junctions", True) and surface:
         for j in td.find_junctions(roads, JUNCTION_TOLERANCE):
+            if any(math.hypot(j[0] - px, j[1] - pz) < sp / 2 for px, pz, sp, _ in pieces):
+                continue        # 0.419: a listed junction's piece covers it
             dirs = j[2]
             turn = abs(math.degrees((dirs[0] - dirs[1] + math.pi) % (2 * math.pi) - math.pi))
             if len(dirs) == 2 and turn >= td.STRAIGHT_ENDS:

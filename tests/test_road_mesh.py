@@ -84,6 +84,48 @@ class StraightOnTest(unittest.TestCase):
         self.assertTrue(any(tex == "plain" for b in rm.build(doc, SIZE, 8.0).values() for _, tex, _ in b))
 
 
+class ListedPieceTest(unittest.TestCase):
+    def doc(self, texture="sw_decal_road_cross", angle=0, stem=True):
+        roads = [{"texture": ST, "points": [[-80, 0], [80, 0]], "span": 26}]
+        ribbons = [{"texture": ST, "points": [[0, 0], [0, 80]] if not stem else [[0, -80], [0, 80]], "span": 26}]
+        return {"mesh": True, "junction_texture": "plain", "roads": roads, "ribbons": ribbons,
+                "junctions_at": [{"x": 0, "z": 0, "roads": [0, 1], "texture": texture, "angle": angle, "span": 26}]}
+
+    def test_cross_piece_replaces_the_surface_and_clips_the_arms(self):
+        warnings = []
+        meshes = rm.build(self.doc(), SIZE, 8.0, warnings)
+        self.assertEqual(warnings, [])
+        by = {}
+        for b in meshes.values():
+            for _, tex, tris in b:
+                by.setdefault(tex, []).extend(tris)
+        self.assertNotIn("plain", by)
+        area = sum(abs(cross(t)) / 2 for t in by["sw_decal_road_cross"])
+        self.assertAlmostEqual(area, 26 * 26, delta=1e-3)
+        for t in by["sw_decal_road_cross"]:                 # retail's mapping: 2048 to the side, u along x
+            for x, z, u, v in t:
+                self.assertAlmostEqual(u, (x / 26 + 0.5) * 2048, delta=1e-3)
+                self.assertAlmostEqual(v, (z / 26 + 0.5) * 2048, delta=1e-3)
+        for t in by[ST]:                                    # no ribbon under the piece
+            cx, cz = sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3
+            self.assertFalse(abs(cx) < 12.9 and abs(cz) < 12.9, (cx, cz))
+
+    def test_t_needs_its_stem_along_u(self):
+        warnings = []
+        rm.build(self.doc("sw_decal_road_t", angle=90, stem=False), SIZE, 8.0, warnings)
+        self.assertEqual(warnings, [])                      # stem +z = angle 90
+        warnings = []
+        rm.build(self.doc("sw_decal_road_t", angle=0, stem=False), SIZE, 8.0, warnings)
+        self.assertEqual(len(warnings), 1)
+
+    def test_skewed_or_short_arms_fall_back(self):
+        for doc in (self.doc(angle=20), self.doc("sw_decal_road_cross", stem=False)):
+            warnings = []
+            meshes = rm.build(doc, SIZE, 8.0, warnings)
+            self.assertEqual(len(warnings), 1, warnings)
+            self.assertIn("plain", {tex for b in meshes.values() for _, tex, _ in b})
+
+
 class PackTest(unittest.TestCase):
     def test_layout(self):
         doc = {"mesh": True, "junction_texture": "plain",
