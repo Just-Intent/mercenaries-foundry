@@ -599,6 +599,7 @@ maps/<name>.json `"shop"` (mercfoundry/shop.py has the full format):
   saves and the game's own maps keep their lock. Without `"open"` the map's store follows the
   game's lock. Until 0.280 the store's script called `Shop_SetShopLocked(false)`, which the
   save's lock then undid.
+- `"shop": {"open": "after sw_mafia20", "mood": "game", ...}` (toolkit 0.421): "open" also takes an item's unlock rule (`"after <contract id>"`, `"intel <suit> <n>"`, `"start"`). Until it's met the store is locked on the map whatever the game's lock (Foundry Console's `Foundry_MapShopLock()`, the PDA's locked page); once met it's open (`Foundry_MapShopOpen`). It's looked at as the map loads and every 5 s, from scribble memory (`foundry_done_<id>`), which the save keeps; the game's own lock (`mafiaShopOpen`) doesn't matter on the map either way, and keeps its value for saves and other levels. `"mood"`: `"game"` (a rule's default) keeps the game's mood check, so a hostile shop faction (`0x95EE0` level 0) gets the donation page as in retail; `"ignore"` (`true`'s default, as before 0.421) opens it whatever the mood (the byte `0x87BF01`, Patch-Generated "Store open whatever the mood").
 - `"shop_url": "www.frontier-sup.com/%s"` (maps json, toolkit 0.279): the address bar there. The
   game's `http://www.menace.ru/%s` (`0x2E7CF8`, 24 bytes) is overwritten by Foundry Console's
   `Foundry_ShopUrl` while the map is loaded and put back as the next level loads. At most 23

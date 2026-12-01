@@ -104,10 +104,29 @@ class ShopTest(unittest.TestCase):
         self.assertNotIn("Shop_SetShopLocked", lua)
         self.assertNotIn("Foundry_MapShopOpen", lua)
         self.assertIn("Foundry_MapShopOpen()", shop.lua("foundry_gaza_", "gaza", its, True))
-        self.assertTrue(shop.is_open("w", {"shop": {"open": True, "items": []}}))
+        self.assertEqual(shop.is_open("w", {"shop": {"open": True, "items": []}}), (True, "ignore"))
         self.assertFalse(shop.is_open("w", {"shop": {"items": []}}))
         with self.assertRaises(ValueError):
             shop.is_open("w", {"shop": {"open": "yes", "items": []}})
+        # 0.421: an unlock rule, locked until it's met, the game's mood check kept
+        rule = shop.is_open("w", {"shop": {"open": "after sw_mafia20", "items": []}})
+        self.assertEqual(rule, (("after", "sw_mafia20"), "game"))
+        self.assertEqual(shop.is_open("w", {"shop": {"open": True, "mood": "game"}}), (True, "game"))
+        for bad in ({"open": True, "mood": "friendly"}, {"mood": "game"}):
+            with self.assertRaises(ValueError):
+                shop.is_open("w", {"shop": bad})
+        ruled = shop.lua("foundry_gaza_", "gaza", its, rule)
+        self.assertEqual(luacheck.check(ruled), [])
+        fn = ruled[ruled.index("function foundry_gaza_ShopOpenRule()"):]
+        fn = fn[:fn.index("\nend\n")]
+        self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_done_sw_mafia20')", fn)
+        self.assertIn("Foundry_MapShopOpen('game')", fn)
+        self.assertIn("Foundry_MapShopLock()", fn)
+        for f in ("function foundry_gaza_Shop()", "function foundry_gaza_ShopUnlocks()"):
+            body = ruled[ruled.index(f):]
+            self.assertIn("foundry_gaza_ShopOpenRule()", body[:body.index("\nend\n")])
+        self.assertIn("Foundry_MapShopOpen()", shop.lua("foundry_gaza_", "gaza", its, (True, "ignore")))
+        self.assertIn("Foundry_MapShopOpen('game')", shop.lua("foundry_gaza_", "gaza", its, (True, "game")))
 
     def test_load_list(self):
         text = "[model]\r\nload a\r\n\r\n[texture]\r\nload shop_x\r\n"

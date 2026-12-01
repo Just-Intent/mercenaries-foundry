@@ -5784,16 +5784,38 @@ static void shop_restore_poll(void)
  * game's goes back for each save (so the save keeps it) and as the next
  * level loads. Needs the save hook. */
 #define SHOP_LOCK (SHOP + 0x19BCu)
-static int shop_open_on;                       /* this level opened its store */
-static uint8_t shop_lock_game;                 /* the game's lock while it's open */
+static int shop_open_on;                       /* this level holds its store's lock (open or locked) */
+static uint8_t shop_lock_want;                 /* 0.421: the lock it holds: 0 open (Foundry_MapShopOpen), 1 locked (Foundry_MapShopLock) */
+static uint8_t shop_lock_game;                 /* the game's lock while it's held */
 
 static void shop_open_poll(void)
 {
-    uint8_t lock = 0, zero = 0;
-    if (!shop_open_on || shop_saving || !host->read_guest(host->context, SHOP_LOCK, &lock, 1) || !lock) return;
+    uint8_t lock = 0;
+    if (!shop_open_on || shop_saving || !host->read_guest(host->context, SHOP_LOCK, &lock, 1) ||
+        lock == shop_lock_want) return;
+    /* a lock this level didn't write: the game's (the save's, read back) */
     shop_lock_game = lock;
-    host->write_guest(host->context, SHOP_LOCK, &zero, 1);
-    host->log(host->context, "map shop: open here (the game's lock is kept for the saves and other levels)");
+    host->write_guest(host->context, SHOP_LOCK, &shop_lock_want, 1);
+    host->log(host->context, shop_lock_want ? "map shop: locked here (the game's lock is kept for the saves and other levels)"
+                                            : "map shop: open here (the game's lock is kept for the saves and other levels)");
+}
+
+/* Holds the store's lock at want on this level (0.421: the map's "open" rule
+ * not met yet locks it, met opens it). The first hold notes the game's. */
+static void shop_hold_lock(uint8_t want)
+{
+    if (!shop_open_on) {
+        uint8_t lock = 0;
+        host->read_guest(host->context, SHOP_LOCK, &lock, 1);
+        shop_lock_game = lock;
+        shop_open_on = 1;
+    } else if (want == shop_lock_want) {
+        return;
+    }
+    shop_lock_want = want;
+    host->log(host->context, want ? "map shop: locked here (the map's rule isn't met; the game's lock is kept for the saves and other levels)"
+                                  : "map shop: open here (the game's lock is kept for the saves and other levels)");
+    if (!shop_saving) host->write_guest(host->context, SHOP_LOCK, &want, 1);
 }
 
 static void shop_open_put_back(void)
@@ -5910,24 +5932,38 @@ static int MERC_PLUGIN_CALL cmd_map_shop_open(void *ud, uint32_t L)
         host->log(host->context, "map shop: can't open it here without the save hook (the game's lock stays)");
         return 0;
     }
+    /* 0.421: Foundry_MapShopOpen('game') keeps the game's mood check (a
+     * hostile shop faction gets the donation page, as in retail) */
+    char mood[16] = "";
+    uint32_t a[2] = {L, 1};
+    if ((int)lua_call(MF_FN_lua_gettop, 1, a) >= 1) lua_arg_text(L, 1, mood, sizeof(mood));
+    uint8_t skip = strcmp(mood, "game") != 0;
     {   /* 0.321: and not closed by the shop faction's mood (the game's Mafia
          * slot: 0xCE9F0 shows the closed page while 0x95EE0 finds it not
          * friendly; Gaza's Settlers at 0 after a trip's mood swap), through a
          * byte the port reads there (0x87BF01, Patch-Generated "Store open
          * whatever the mood"); cleared as each level loads */
-        uint8_t one = 1;
-        host->write_guest(host->context, 0x87BF01u, &one, 1);
+        host->write_guest(host->context, 0x87BF01u, &skip, 1);
     }
-    if (!shop_open_on) {
-        uint8_t lock = 0;
-        host->read_guest(host->context, SHOP_LOCK, &lock, 1);
-        shop_lock_game = lock;
-        shop_open_on = 1;
-        host->log(host->context, lock ? "map shop: open here (the game's lock, on, is kept for the saves and other levels)"
-                                      : "map shop: open here (the game's is open too)");
-        uint8_t zero = 0;
-        if (lock) host->write_guest(host->context, SHOP_LOCK, &zero, 1);
+    shop_hold_lock(0);
+    uint32_t args[2] = {L, 1};
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
+/* Foundry_MapShopLock() (0.421): the store locked on this map whatever the
+ * game's lock (the PDA's locked page), until Foundry_MapShopOpen; the game's
+ * goes back for each save and as the next level loads, as with opening. */
+static int MERC_PLUGIN_CALL cmd_map_shop_lock(void *ud, uint32_t L)
+{
+    (void)ud;
+    if (!shop_hooked) {
+        host->log(host->context, "map shop: can't lock it here without the save hook (the game's lock stays)");
+        return 0;
     }
+    uint8_t zero = 0;
+    host->write_guest(host->context, 0x87BF01u, &zero, 1);
+    shop_hold_lock(1);
     uint32_t args[2] = {L, 1};
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
@@ -6118,6 +6154,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_ActorModel", cmd_actor_model, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapShop", cmd_map_shop, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapShopOpen", cmd_map_shop_open, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapShopLock", cmd_map_shop_lock, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopUnlocked", cmd_shop_unlocked, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopRestore", cmd_shop_restore, NULL) ||
         !h->add_lua_command(h->context, "Foundry_FlyLoop", cmd_fly_loop, NULL) ||

@@ -66,17 +66,36 @@ def parse_unlock(where, u):
 
 
 def is_open(where, doc):
-    """maps json "shop" "open": true: the PDA shop is open on the map whatever
-    the game's lock (retail's first Mafia contract opens it), with Foundry
-    Console's Foundry_MapShopOpen; the game's lock stays for saves and other
-    levels."""
+    """maps json "shop" "open": the store's lock on the map, with Foundry
+    Console (the game's lock stays for saves and other levels):
+      false (default)   the game's lock (retail's first Mafia contract opens it)
+      true              open whatever the game's lock
+      an unlock rule    ("after sw_mafia20", "intel spades 80", "start", as an
+                        item's): locked until it's met, open from then on
+    and "mood": "ignore" (open whatever the shop faction's mood; true's
+    default) or "game" (a hostile shop faction gets the donation page, as in
+    retail; a rule's default).
+    Returns False, or (rule, mood): rule True or parse_unlock's tuple."""
     shop = doc.get("shop")
     if not isinstance(shop, dict):
         return False
     v = shop.get("open", False)
-    if v not in (True, False):
-        raise ValueError(f"{where}: \"shop\" \"open\" is true (open here whatever the game's lock) or false")
-    return v
+    if v is False:
+        if "mood" in shop:
+            raise ValueError(f"{where}: \"shop\" \"mood\" goes with \"open\"")
+        return False
+    if v is True:
+        rule = True
+    elif isinstance(v, str):
+        rule = parse_unlock(f"{where}: \"shop\" \"open\"", v)
+    else:
+        raise ValueError(f"{where}: \"shop\" \"open\" is true (open here whatever the game's lock), false, or an "
+                         f"unlock rule (\"after <contract id>\", \"intel <suit> <n>\", \"start\")")
+    mood = shop.get("mood", "ignore" if rule is True else "game")
+    if mood not in ("game", "ignore"):
+        raise ValueError(f"{where}: \"shop\" \"mood\" is \"game\" (a hostile shop faction closes it, as in retail) "
+                         f"or \"ignore\" (open whatever its mood)")
+    return (rule, mood)
 
 
 def items(where, map_name, doc):
@@ -233,21 +252,35 @@ def lua(prefix, map_name, shop_items, open_here=False):
     """{prefix}Shop(): the store named to Foundry Console and the unlocks
     looked at (then every 5 s)."""
     from .missions import _lua_str
-    rows = []
-    for it in shop_items:
-        u = it["unlock"]
+    def condition(u):
         if u[0] == "start":
-            cond = "true"
-        elif u[0] == "after":
-            cond = f"Utility_ReadNumberFromScribbleMemory({_lua_str('foundry_done_' + u[1])})"
+            return "true"
+        if u[0] == "after":
+            return f"Utility_ReadNumberFromScribbleMemory({_lua_str('foundry_done_' + u[1])})"
+        # the live meter while the map's cards are in the PDA (the kept
+        # key is only written on leaving, so it lagged a visit behind)
+        key = f"foundry_deck_{map_name.lower()}_iCurrentIntel{u[1]}"
+        live = (f"Utility_ReadStringFromScribbleMemory('foundry_deck_on') == {_lua_str(map_name.lower())} "
+                f"and Utility_ReadNumberFromScribbleMemory({_lua_str('iCurrentIntel' + u[1])})")
+        return f"(({live}) or Utility_ReadNumberFromScribbleMemory({_lua_str(key)}) or 0) >= {u[2]}"
+
+    rows = [(it["weapon"], condition(it["unlock"])) for it in shop_items]
+    # "open" (0.421): (rule, mood); True (0.281) is the old open_here
+    if open_here is True:
+        open_here = (True, "ignore")
+    opener = ""
+    if open_here:
+        rule, mood = open_here
+        arg = "'game'" if mood == "game" else ""
+        if rule is True:
+            opener = f"if Foundry_MapShopOpen then Foundry_MapShopOpen({arg}) end\n"
         else:
-            # the live meter while the map's cards are in the PDA (the kept
-            # key is only written on leaving, so it lagged a visit behind)
-            key = f"foundry_deck_{map_name.lower()}_iCurrentIntel{u[1]}"
-            live = (f"Utility_ReadStringFromScribbleMemory('foundry_deck_on') == {_lua_str(map_name.lower())} "
-                    f"and Utility_ReadNumberFromScribbleMemory({_lua_str('iCurrentIntel' + u[1])})")
-            cond = f"(({live}) or Utility_ReadNumberFromScribbleMemory({_lua_str(key)}) or 0) >= {u[2]}"
-        rows.append((it["weapon"], cond))
+            # looked at as the map loads and every 5 s: the rule's facts are
+            # in scribble memory, which the save keeps
+            opener = (f"if {condition(rule)} then\n"
+                      f"if Foundry_MapShopOpen then Foundry_MapShopOpen({arg}) end\n"
+                      f"elseif Foundry_MapShopLock then Foundry_MapShopLock() end\n")
+            opener = f"function {prefix}ShopOpenRule()\n{opener}end\n"
     names = ", ".join(_lua_str(w) for w, _ in rows)
     checks = "".join(f"if {c} then {prefix}ShopUnlock({_lua_str(w)}) end\n" for w, c in rows)
     # 0.331: what this save unlocked before, back in the list at once (the
@@ -284,9 +317,10 @@ def lua(prefix, map_name, shop_items, open_here=False):
             f"Utility_WriteNumberToScribbleMemory('foundry_shop_' .. t, 1)\n"
             f"if Foundry_Log then Foundry_Log('shop: unlocked ' .. t) end\n"
             f"end\n"
+            + (opener if opener.startswith("function") else "") +
             f"function {prefix}Shop()\n"
             f"if Foundry_MapShop then Foundry_MapShop({names}) end\n"
-            + (f"if Foundry_MapShopOpen then Foundry_MapShopOpen() end\n" if open_here else "") +
+            + (f"{prefix}ShopOpenRule()\n" if opener.startswith("function") else opener) +
             f"if Foundry_ShopRestore then\n{restores}end\n" +
             # first look 2 s in: run now, before the save's list is read back,
             # every item looked locked, and each Shop_UnlockItem queued the
@@ -298,6 +332,7 @@ def lua(prefix, map_name, shop_items, open_here=False):
             # Gaza's never unlocked anything in a minute's visit)
             f"function {prefix}ShopUnlocks()\n"
             f"Event_RelativeTimer('{prefix}ShopUnlocks', 'b', 5.0)\n"
+            + (f"{prefix}ShopOpenRule()\n" if opener.startswith("function") else "") +
             # a contract's return to an HQ under way (foundry_contracts'
             # bFoundryReturning): its unlocks and their notices after the
             # arrival, at most 30 s later (0.336)
