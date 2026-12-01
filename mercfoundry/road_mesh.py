@@ -339,8 +339,21 @@ def mesh_roads(doc):
 
 def hidden_textures(doc):
     """The decal textures the port hides where it draws road meshes: the
-    "mesh" roads' own (their decals are only the fallback)."""
-    return {r["texture"].lower() for r in doc.get("roads", [])} if doc.get("mesh") else set()
+    "mesh" roads' own (their decals are only the fallback), and (0.418) their
+    family's junction pieces (_t, _cross: the fallback's T and cross pieces
+    and plain-patch middles, whose dark shoulders showed past the meshes'
+    soft edges as wedges at the junctions)."""
+    if not doc.get("mesh"):
+        return set()
+    out = set()
+    for r in doc.get("roads", []):
+        t = r["texture"]
+        out.add(t.lower())
+        for kind in ("t", "cross"):
+            j = td.junction_texture(t, kind)
+            if j:
+                out.add(j.lower())
+    return out
 
 
 def build(doc, size, spacing):

@@ -131,6 +131,9 @@ class PackTest(unittest.TestCase):
         self.assertNotIn("dirt", laid)
         self.assertEqual(len(rm.mesh_roads(doc)), 2)
         self.assertEqual(rm.hidden_textures(doc), {"asphalt"})
+        # 0.418: a road family's junction pieces are hidden with it
+        self.assertEqual(rm.hidden_textures({"mesh": True, "roads": [{"texture": ST}]}),
+                         {ST, "sw_decal_road_t", "sw_decal_road_cross"})
         data = rm.pack(rm.build(doc, SIZE, 8.0), out["textures"], SIZE, 8.0,
                        [[0.0] * SIZE for _ in range(SIZE)], None, rm.hidden_textures(doc))
         mask = struct.unpack_from("<H", data, 10)[0]
