@@ -155,7 +155,7 @@ class MissionTests(unittest.TestCase):
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: members[squad], (), lambda z: [1, 2, 3])
         self.assertIn("{ kind = 'escort', name = 'foundry1', key = 'sw.allies11.obj.foundry1', targets = { 'P1', 'P2' }, "
                       "zone = 'lz', x = 1.00, y = 2.00, z = 3.00, lost = 'sw.allies11.obj.foundry1.lost' }", lua)
-        self.assertIn("Ai_CommandDefault(a, 'Follow', 'player0', 'loPri')", lua)
+        self.assertIn("Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')", lua)
         self.assertIn("{ kind = 'dies', reason = 'sw.allies11.fail.foundry1', cb = 'foundry_Failed1', targets = { 'Doc' } }", lua)
         self.assertIn("{ kind = 'timer', reason = 'sw.allies11.fail.foundry2', cb = 'foundry_Failed2', seconds = 300, untilObj = 'foundry1' }", lua)
         self.assertIn("{ kind = 'leave', reason = 'sw.allies11.fail.foundry3', cb = 'foundry_Failed3', zone = 'valley' }", lua)
@@ -879,8 +879,19 @@ class MissionTests(unittest.TestCase):
                      "Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')", "Ai_Command(a, 'Exit', 'hiPri')", "Ai_CommandDefault(a, 'Follow', o.target, 'medPri')",
                      "Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')",
                      "Ai_CommandQueue(a, 'Attack', 'player0', 'hiPri')", "Actor_KillWithMortar(a)",
-                     "Event_AiIsPassenger('foundry_Boarded', 'b', a, TRUE)"):
+                     "if Ai_IsPassenger(a) then n = n + 1 end"):
             self.assertIn(call, lua)
+        # 0.425: boarding is everyone aboard at once (looked at twice a second), so
+        # one getting out again comes off the count; escorts clear earlier orders
+        # first and are also looked for in their zone each second
+        board = lua[lua.index("function foundry_BoardTick()"):]
+        self.assertIn("if n >= all and all > 0 then\nfoundry_Done(o)", board)
+        self.assertIn("(bUp and 'UPD_POS' or 'UPD_NEG')", board)
+        self.assertNotIn("foundry_Boarded", lua)
+        arm = lua[lua.index("elseif o.kind == 'escort' then\no.arrived"):]
+        self.assertLess(arm.index("Ai_CommandClearAll(a)"), arm.index("Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')"))
+        self.assertIn("foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end", lua)
+        self.assertIn("if o.need and o.need < iWant then iWant = o.need end", lua)
         # the side change comes before the command
         order = lua[lua.index("function foundry_Order(o)"):]
         self.assertLess(order.index("Ai_SetFaction(a, o.faction)"), order.index("Squad_Command(o.enc, o.squad, 'Attack'"))

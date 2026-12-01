@@ -462,7 +462,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"objective {i}: nothing to {kind} (give \"targets\" or \"squad\")")
             row = f"{head}, targets = {{ {', '.join(_lua_str(t) for t in targets)} }}"
             if kind in ("destroy", "escort") and o.get("need"):
-                # destroy: done after this many; escort: fails once fewer than this many can arrive
+                # destroy: done after this many; escort (0.425): done once this many have arrived,
+                # failed once fewer than this many can
                 try:
                     need = int(float(o["need"]))
                 except (TypeError, ValueError):
@@ -1408,7 +1409,52 @@ local o = tFoundryWatch[k]
 if not o or o.kind ~= 'escort' or o.done or o.zone ~= boundaryName or o.inZone[k] then return end
 o.inZone[k] = true
 o.arrived = o.arrived + 1
+foundry_Note(o.name .. ': ' .. tostring(aActor) .. ' reached ' .. boundaryName .. ' (' .. o.arrived .. ' there)')
 foundry_EscortCheck(o)
+end
+function foundry_EscortTick()
+bFoundryEscortTick = false
+local waiting = false
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'escort' and o.watching and not o.done then
+waiting = true
+for j, a in ipairs(o.targets) do
+if not o.inZone[Utility_GetActorAsInt(a)] and Utility_DoesActorExist(a) and Actor_IsAlive(a)
+and foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end
+end
+end
+end
+if waiting and not bFoundryOver then bFoundryEscortTick = true Event_RelativeTimer('foundry_EscortTick', 'b', 1.0) end
+end
+-- Board (0.425): how many are aboard now; done when every living one is at once.
+function foundry_BoardTick()
+bFoundryBoardTick = false
+local waiting = false
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'board' and o.watching and not o.done then
+waiting = true
+local n, all = 0, 0
+for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+all = all + 1
+if Ai_IsPassenger(a) then n = n + 1 end
+end
+end
+if n ~= o.down then
+local bUp = n > o.down
+o.down = n
+foundry_Note(o.name .. ': ' .. n .. ' of ' .. all .. ' aboard')
+if n >= all and all > 0 then
+foundry_Done(o)
+else
+local sMsg, iIdx = foundry_Kind(o)
+util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. (bUp and 'UPD_POS' or 'UPD_NEG'), vIdx = iIdx,
+                  tCounter = {{ vCurr = n, vLim = all }}, sObjective = o.name }}
+end
+end
+end
+end
+if waiting and not bFoundryOver then bFoundryBoardTick = true Event_RelativeTimer('foundry_BoardTick', 'b', 0.5) end
 end
 function foundry_EscortLost(o, aActor)
 if o.done then return end
@@ -1464,12 +1510,6 @@ if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
 foundry_Done(o)
 end
 
--- Board: one of them is aboard (0.394).
-function foundry_Boarded(aActor, bIn)
-local o = tFoundryWatch[Utility_GetActorAsInt(aActor)]
-if not o or o.kind ~= 'board' or o.done or not bIn then return end
-foundry_TargetDown(aActor, true, o.name)
-end
 -- Deliver: the vehicle is in the zone.
 function foundry_Delivered(aActor, boundaryName)
 local o = tFoundryWatch[Utility_GetActorAsInt(aActor)]
@@ -1477,12 +1517,15 @@ if o and o.kind == 'deliver' and not o.done and o.zone == boundaryName then foun
 end
 function foundry_EscortCheck(o)
 local iAlive = table.getn(o.targets) - o.dead
-if o.arrived >= iAlive and iAlive > 0 then
+-- 0.425: "need": done once that many have arrived (else every survivor)
+local iWant = iAlive
+if o.need and o.need < iWant then iWant = o.need end
+if o.arrived >= iWant and iWant > 0 then
 foundry_Done(o)
 else
 local sMsg, iIdx = foundry_Kind(o)
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'UPD_POS', vIdx = iIdx,
-                  tCounter = {{ vCurr = o.arrived, vLim = iAlive }}, sObjective = o.name }}
+                  tCounter = {{ vCurr = o.arrived, vLim = iWant }}, sObjective = o.name }}
 end
 end
 
@@ -1596,15 +1639,17 @@ Objective_SetTargetVector(o.name, o.zone, o.text, sTargetType, 'location', o.x, 
 end
 Event_ActorInBoundary('foundry_HoldIn', 'b', 'player0', o.zone, true)
 elseif o.kind == 'board' then
--- 0.394: done when each is aboard a vehicle (retail's Event_AiIsPassenger);
--- one killed first fails it
+-- 0.394: done when they're aboard a vehicle; one killed first fails it.
+-- 0.425: all at once (Ai_IsPassenger looked at twice a second): one getting
+-- out again comes off the count (Event_AiIsPassenger counted each once)
 for j, a in ipairs(o.targets) do
 tFoundryWatch[Utility_GetActorAsInt(a)] = o
-Event_AiIsPassenger('foundry_Boarded', 'b', a, TRUE)
 Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
 end
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
                   tCounter = {{ vCurr = 0, vLim = table.getn(o.targets) }}, sObjective = o.name }}
+o.watching = true
+if not bFoundryBoardTick then bFoundryBoardTick = true Event_RelativeTimer('foundry_BoardTick', 'b', 0.5) end
 elseif o.kind == 'deliver' then
 tFoundryWatch[Utility_GetActorAsInt(o.vehicle)] = o
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
@@ -1620,12 +1665,20 @@ elseif o.kind == 'escort' then
 o.arrived, o.dead, o.inZone = 0, 0, {{}}
 for j, a in ipairs(o.targets) do
 tFoundryWatch[Utility_GetActorAsInt(a)] = o
-Ai_CommandDefault(a, 'Follow', 'player0', 'loPri')
+-- 0.425: their earlier orders (board, exit) cleared first, as the "follow"
+-- order does (0.396): a low-priority default waited behind them
+if Utility_DoesActorExist(a) then
+Ai_CommandClearAll(a)
+Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
+end
 Event_ActorInBoundary('foundry_EscortIn', 'b', a, o.zone, true)
 Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
 end
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
-                  tCounter = {{ vCurr = 0, vLim = table.getn(o.targets) }}, sObjective = o.name }}
+                  tCounter = {{ vCurr = 0, vLim = o.need or table.getn(o.targets) }}, sObjective = o.name }}
+-- 0.425: also looked at each second (one already inside, or in a vehicle, counts)
+o.watching = true
+if not bFoundryEscortTick then bFoundryEscortTick = true Event_RelativeTimer('foundry_EscortTick', 'b', 1.0) end
 if o.x then
 Objective_SetShortDescription(o.name, o.text)
 Objective_SetType(o.name, sObjType)
