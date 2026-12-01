@@ -688,6 +688,12 @@ class MissionTests(unittest.TestCase):
         self.assertIn("if sFoundryDoneMail then Mail_Post(sFoundryDoneMail) end", lua)
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["MissionInfo.FoundryMail.SWAllies11.Subject"], "Thanks")    # always loaded
+        # 0.422: radio lines with text didn't take the mail's key (Gaza's sw_allies20 mail came blank)
+        talk = {**doc, "radio": [{"when": "start", "text": "Go."}, {"when": "end", "sound": "fio.S10DONE", "text": "Done."}]}
+        strings, _, _ = missions.text_plan("sw_allies11", talk, "SW_Allies11")
+        self.assertEqual(strings["MissionInfo.FoundryMail.SWAllies11.Subject"], "Thanks")
+        self.assertEqual(strings["MissionInfo.FoundryMail.SWAllies11.Body"], "Good work.")
+        self.assertEqual(strings["vo.fio.S10DONE"], "Done.")
         self.assertEqual(missions.done_mail("sw_allies11", doc, "SWAllies11"),
                          ("sw_allies11_done", "mail.senders.techgal", "MissionInfo.FoundryMail.SWAllies11.Subject",
                           "MissionInfo.FoundryMail.SWAllies11.Body"))

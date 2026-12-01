@@ -157,8 +157,10 @@ def text_plan(asset_id, doc, section):
     for k, line in enumerate(doc.get("radio") or [], 1):
         if line.get("text"):
             # a voiced line's subtitle (vo.<bank>.<cue>, as retail's), or a line's text
-            key = f"vo.{line['sound']}" if line.get("sound") else radio_key(asset_id, k)
-            strings[key] = line["text"]
+            # (its own name: 0.422, it was "key" and the done mail went under
+            # the last radio line's, so the mail came blank)
+            line_key = f"vo.{line['sound']}" if line.get("sound") else radio_key(asset_id, k)
+            strings[line_key] = line["text"]
     done = done_mail(asset_id, doc, key)
     if done:
         strings[done[2]] = (doc.get("done_mail") or {}).get("subject") or f"Re: {doc.get('title', asset_id)}"
