@@ -697,8 +697,23 @@ class MissionTests(unittest.TestCase):
         self.assertEqual(missions.done_mail("sw_allies11", doc, "SWAllies11"),
                          ("sw_allies11_done", "mail.senders.techgal", "MissionInfo.FoundryMail.SWAllies11.Subject",
                           "MissionInfo.FoundryMail.SWAllies11.Body"))
+        # 0.423: mails taken back and actors removed on completion
+        tidy = missions.objectives_script("sw_allies11", {**doc, "delete_mails": ["sw_allies10_done"],
+                                                         "remove": ["sw_allies11_officer"]}, lambda squad: [])
+        self.assertIn("tFoundryDeleteMails = { 'sw_allies10_done' }", tidy)
+        self.assertIn("tFoundryRemove = { 'sw_allies11_officer' }", tidy)
+        done = tidy[tidy.index("function post_MissionComplete()"):]
+        done = done[:done.index("\nend\n\n")]
+        self.assertIn("for i, s in ipairs(tFoundryDeleteMails) do Mail_Delete(s) end", done)
+        self.assertIn("if Utility_DoesActorExist(s) then Objective_Remove(s) Actor_Remove(s) end", done)
+        from mercfoundry import luacheck
+        self.assertEqual(luacheck.check(tidy), [])
+        for bad in ({"remove": "officer"}, {"delete_mails": ["a b"]}):
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_allies11", {**doc, **bad}, lambda squad: [])
         plain = missions.objectives_script("sw_allies11", {"objectives": doc["objectives"]}, lambda squad: [])
         self.assertIn("tFoundryUnlocks = {  }", plain)
+        self.assertIn("tFoundryDeleteMails = {  }", plain)
         self.assertIn("sFoundryDoneMail = nil", plain)
         with self.assertRaises(ValueError):
             missions.objectives_script("sw_allies11", {**doc, "unlocks": ["gunship"]}, lambda squad: [])

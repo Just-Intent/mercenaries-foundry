@@ -881,7 +881,15 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if not u.lower().startswith("template_"):
             raise ValueError(f"unlocks: {u!r} isn't a template (template_support_...)")
     done = done_mail(asset_id, doc, "x")
-    loads = "".join(f"Utility_ReadLevelFile({_lua_str(n)})   -- its squads or zones\n" for n in layers)
+    # 0.423: on completion, mails taken from the inbox (an earlier contract's
+    # follow-up, "<id>_done") and actors removed (a captive left behind)
+    def names(field):
+        v = doc.get(field) or []
+        if not isinstance(v, list) or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9_.]+", n) for n in v):
+            raise ValueError(f"\"{field}\" is a list of names ([\"sw_allies20_done\", ...])")
+        return v
+    delete_mails, removes = names("delete_mails"), names("remove")
+    loads ="".join(f"Utility_ReadLevelFile({_lua_str(n)})   -- its squads or zones\n" for n in layers)
     start = doc.get("start") or {}
     if start.get("position"):     # where the player begins (on foot, as retail missions move the player)
         x, y, z = (float(v) for v in start["position"])
@@ -941,6 +949,8 @@ tFoundryLog = {{}}          -- the last steps, kept in scribble memory as foundr
 tFoundryVerify = {{}}       -- verify target (actor name) -> its objective
 tFoundryUnlocks = {{ {", ".join(_lua_str(u) for u in unlocks)} }}   -- shop items unlocked on completion
 sFoundryDoneMail = {_lua_str(done[0]) if done else "nil"}   -- the follow-up mail
+tFoundryDeleteMails = {{ {", ".join(_lua_str(m) for m in delete_mails)} }}   -- mails taken from the inbox on completion
+tFoundryRemove = {{ {", ".join(_lua_str(a) for a in removes)} }}   -- actors removed on completion
 
 function ScriptInit()
 Utility_LoadUtilityScript('mission')
@@ -1954,6 +1964,10 @@ if bFoundryMusic then foundry_NormalMusic() end
 foundry_NormalWeather()
 for i, s in ipairs(tFoundryUnlocks) do Shop_UnlockItem(s) end
 if sFoundryDoneMail then Mail_Post(sFoundryDoneMail) end
+for i, s in ipairs(tFoundryDeleteMails) do Mail_Delete(s) end
+for i, s in ipairs(tFoundryRemove) do
+if Utility_DoesActorExist(s) then Objective_Remove(s) Actor_Remove(s) end
+end
 end
 
 -- However the contract ends (done, failed, cancelled, retried), mission.lua's
