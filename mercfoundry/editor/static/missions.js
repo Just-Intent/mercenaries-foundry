@@ -315,7 +315,49 @@ export function createMissions(ctx) {
                      deliver: 'Deliver vehicle to zone', subdue: 'Capture alive (subdue)', hold: 'Hold zone',
                      use: 'Use object', fast: 'Finish fast', verify: 'Verify target (kill and photograph, or capture)',
                      defend: 'Defend (keep them alive until the clock runs out)', collect: 'Collect items (pick them up)',
-                     kill: 'Kill so many of a kind (anywhere)'};
+                     kill: 'Kill so many of a kind (anywhere)', board: 'Get them aboard a vehicle (all at once)',
+                     morale: 'Keep morale up (a meter, as retail\'s Defend Kaesong)'};
+  // 0.432: fields every objective kind can have (data-f: how the value is kept)
+  const LOST_KINDS = ['escort', 'deliver', 'subdue', 'use', 'defend', 'board', 'morale'];
+  const fieldText = (i, k, v, ph, title) =>
+    `<input data-i="${i}" data-k="${k}" data-f="text" type="text" value="${esc(v)}" placeholder="${esc(ph)}" title="${esc(title || ph)}">`;
+  const fieldNum = (i, k, v, label, ph, title, step = 1) =>
+    `<label title="${esc(title)}">${label} <input data-i="${i}" data-k="${k}" data-f="num" type="number" min="0" step="${step}" value="${v ?? ''}" placeholder="${esc(ph)}"></label>`;
+  const fieldBool = (i, k, v, label, title) =>
+    `<label title="${esc(title)}"><input data-i="${i}" data-k="${k}" data-f="bool" type="checkbox" ${v ? 'checked' : ''}> ${label}</label>`;
+  const fieldList = (i, k, v, ph, title, list) =>
+    `<input data-i="${i}" data-k="${k}" data-f="list" type="text" ${list ? `list="${list}"` : ''} value="${esc((Array.isArray(v) ? v : v ? [v] : []).join(', '))}" placeholder="${esc(ph)}" title="${esc(title)}">`;
+  function moraleFields(o, i, zones) {
+    const zsel = (k, none) => `<select data-i="${i}" data-k="${k}" data-f="text"><option value="">${none}</option>${zones.map((z) =>
+      `<option ${z === o[k] ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>`;
+    return `<div class="ms-sub">
+      ${fieldText(i, 'meter', o.meter, 'Meter label (Morale)', 'The bar\'s label on the HUD')}
+      Foes ${fieldList(i, 'foes', o.foes, 'encounter:squad, ...', 'Their deaths raise morale; one getting into the zone lowers it', 'ms-squad-names')}
+      Friends ${fieldList(i, 'friends', o.friends, 'encounter:squad, ...', 'Their deaths lower morale', 'ms-squad-names')}
+      <label title="Foes getting in here lower morale (once each)">Zone ${zsel('zone', '(none)')}</label>
+      <label title="Once the player has been in it, more than 5 s away lowers morale every second (blank: the zone)">Stay in ${zsel('stay', '(the zone)')}</label>
+      ${fieldNum(i, 'seconds', o.seconds, 'Hold out for (s)', 'blank: until the foes are dead', 'Done after this long', 10)}
+      ${fieldBool(i, 'foes_dead', o.foes_dead, 'Done when every foe is dead', 'With seconds too: whichever comes first')}
+      ${fieldNum(i, 'start', o.start, 'Start at', 'carry on', 'Where the bar starts (1-100); blank: from the last morale objective (100 for the first)')}
+      ${fieldNum(i, 'drain', o.drain, 'Drain/s', '0.5', 'Lost every second', 0.1)}
+      ${fieldNum(i, 'gain', o.gain, 'Per foe', '2', 'Gained per foe killed', 0.5)}
+      ${fieldNum(i, 'loss', o.loss, 'Per friend', '3', 'Lost per friend killed', 0.5)}
+      ${fieldNum(i, 'breach', o.breach, 'Per breach', '12.5', 'Lost per foe getting into the zone', 0.5)}
+      ${fieldNum(i, 'abandon', o.abandon, 'Away/s', '10', 'Lost every second the player is away (0: never)', 0.5)}
+      ${fieldText(i, 'leave_text', o.leave_text, 'Shown when the player leaves (Get back to the defence!)')}</div>`;
+  }
+  function moreFields(o, i) {
+    const bits = [];
+    if (LOST_KINDS.includes(o.type)) bits.push(fieldText(i, 'lost', o.lost, 'Fail message (default for the kind)', 'Shown when this objective fails the contract'));
+    if (o.type === 'defend' || o.type === 'escort') {
+      bits.push(fieldBool(i, 'on_foot', o.on_foot, 'On foot', o.type === 'defend'
+        ? 'The clock runs only while every one of them is out of vehicles' : 'Someone riding into the zone only counts once on foot'));
+      if (o.type === 'defend' && o.on_foot) bits.push(fieldText(i, 'foot_text', o.foot_text, 'Shown while one is aboard (Get them out of the vehicle.)'));
+    }
+    if (o.type === 'subdue' && o.deliver) bits.push(fieldText(i, 'deliver_text', o.deliver_text, 'Shown once the captive is down (Bring the prisoner to the marked area.)'));
+    if (o.type !== 'morale' && o.type !== 'goto' && o.type !== 'fast') bits.push(fieldBool(i, 'label', o.label, 'Text over them', 'The objective text drawn over the people and things it marks'));
+    return bits.length ? `<div class="ms-sub">${bits.join(' ')}</div>` : '';
+  }
   const BLIPS = {human: 'Person', scope: 'Scope', blip: 'Dot', clubs: 'Clubs', diamond: 'Diamonds', hearts: 'Hearts', spades: 'Spades'};
   // Folded cards: one line each. Which are open is kept by the objective
   // itself (so it survives moving them up and down).
@@ -340,13 +382,14 @@ export function createMissions(ctx) {
   function drawObjectives() {
     const m = st.current;
     const squads = m ? m.squads : (st.shared || {}).squads || [], zones = m ? m.zones : (st.shared || {}).zones || [];
+    $('ms-squad-names').innerHTML = squads.map((s) => `<option value="${esc(s)}">`).join('');
     $('ms-objectives').innerHTML = st.objectives.map((o, i) => {
       const squadPick = `<select data-i="${i}" data-k="squad"><option value="">(squad)</option>${squads.map((s) =>
             `<option ${s === o.squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
       const zonePick = `<select data-i="${i}" data-k="zone"><option value="">(${o.type === 'escort' ? 'to zone' : 'zone'})</option>${zones.map((z) =>
             `<option ${z === o.zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>`;
       // Objects picked on the map: destroy targets, or the vehicle to deliver.
-      const targets = ['destroy', 'subdue', 'use', 'verify', 'defend', 'collect'].includes(o.type)
+      const targets = ['destroy', 'subdue', 'use', 'verify', 'defend', 'collect', 'board'].includes(o.type)
         ? `<span class="ms-targets">${(o.targets || []).map((t, j) => `<span class="ms-tag">${esc(t)}
             <button data-i="${i}" data-t="${j}" data-a="untarget" title="Remove">×</button></span>`).join('')}
             <button data-i="${i}" data-a="target" title="Select a named object on the map first">+ Add selected object</button></span>`
@@ -402,6 +445,8 @@ export function createMissions(ctx) {
         : o.type === 'collect' ? targets
         : o.type === 'kill' ? kinds
         : o.type === 'escort' ? squadPick + zonePick
+        : o.type === 'board' ? squadPick + targets
+        : o.type === 'morale' ? moraleFields(o, i, zones)
         : o.type === 'deliver' ? vehicle + zonePick
         : o.type === 'fast' ? seconds : zonePick + seconds;
       const head = `<b class="ms-fold" data-i="${i}" data-a="fold" title="${openObjs.has(o) ? 'Fold' : 'Open'}">`
@@ -411,7 +456,7 @@ export function createMissions(ctx) {
       }
       return `<div class="ms-obj">${head}
         <input data-i="${i}" data-k="text" type="text" value="${esc(o.text)}" placeholder="What the player reads">
-        ${pick} ${need} ${together}
+        ${pick} ${need} ${together} ${moreFields(o, i)}
         <label class="ms-bonus" title="A reward makes this a bonus objective: optional, active from the start alongside the main ones, paid on completion if done">Bonus $
           <input data-i="${i}" data-k="bonus" type="number" min="0" step="1000" value="${+o.bonus > 0 ? +o.bonus : ''}" placeholder="none"></label>
         ${+o.bonus > 0 ? revealPick(o, i, zones) : ''}
@@ -651,6 +696,18 @@ export function createMissions(ctx) {
     const i = e.target.dataset.i, k = e.target.dataset.k;
     if (i === undefined || !k) return;
     const o = st.objectives[+i];
+    const f = e.target.dataset.f;
+    if (f) {                       // 0.432: the generic fields (moreFields, moraleFields)
+      const v = e.target.value;
+      if (f === 'bool') { if (e.target.checked) o[k] = true; else delete o[k]; }
+      else if (f === 'num') { if (v === '' || isNaN(+v)) delete o[k]; else o[k] = +v; }
+      else if (f === 'list') {
+        const l = v.split(',').map((s) => s.trim()).filter(Boolean);
+        if (l.length) o[k] = l; else delete o[k];
+      } else if (v.trim()) o[k] = v; else delete o[k];
+      if (f === 'bool' || e.target.tagName === 'SELECT') drawObjectives();
+      queueOutline(); edited(); return;
+    }
     if (k === 'reveal') {
       const zones = st.current ? st.current.zones : (st.shared || {}).zones || [];
       o.reveal = momentOf(e.target.value);
@@ -782,6 +839,14 @@ export function createMissions(ctx) {
   };
   $('ms-add-collect').onclick = () => {
     pushObjective({type: 'collect', text: 'Collect the marked items', targets: []});
+    drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
+  };
+  $('ms-add-board').onclick = () => {
+    pushObjective({type: 'board', text: 'Get them into the vehicle', squad: '', targets: []});
+    drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
+  };
+  $('ms-add-morale').onclick = () => {
+    pushObjective({type: 'morale', text: 'Keep the defenders\' morale up', foes: [], seconds: 180});
     drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
   };
   $('ms-add-escort').onclick = () => {
@@ -1092,6 +1157,8 @@ export function createMissions(ctx) {
         <select data-w="${k}" data-k="squad"><option value="">(squad)</option>${own.map((s) =>
           `<option ${s === w.squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
         appears ${whenPick(w.when, `data-w="${k}"`, zones)}${delayPick(w, `data-w="${k}"`)}
+        <label title="Also these named objects of the mission's layer (vehicles, props) arrive with it, or alone without a squad">Objects
+          <input data-w="${k}" data-k="objects" type="text" value="${esc((w.objects || []).join(', '))}" placeholder="name, name"></label>
         <span class="buttons"><button data-w="${k}" data-a="del">Delete</button></span></div>`)
       .join('') || '<p class="hint">None: every squad is there from the start.</p>';
   }
@@ -1100,6 +1167,11 @@ export function createMissions(ctx) {
     if (k === undefined || !key) return;
     const w = st.waves[+k];
     if (key === 'delay') { setDelay(w, e.target.value); edited(); return; }
+    if (key === 'objects') {
+      const l = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (l.length) w.objects = l; else delete w.objects;
+      edited(); return;
+    }
     if (key === 'when') {
       const zones = (st.current || st.shared || {}).zones || [];
       w.when = momentOf(e.target.value);
@@ -1173,8 +1245,40 @@ export function createMissions(ctx) {
   // ---------------------------------------------------------------- squad orders
   // At a moment (as radio lines), a squad attacks the player, holds, moves to
   // one of its encounter's point sets, closes in on the player, or walks a path.
-  const ORDER_NAMES = {attack: 'Attack the player', hold: 'Hold position', move: 'Move to point set',
-                       close: 'Close in on the player', path: 'Walk a path'};
+  const ORDER_NAMES = {attack: 'Attack (the player, someone or a squad)', hold: 'Hold position', move: 'Move to point set',
+                       close: 'Close in on the player', path: 'Walk / drive a path', follow: 'Follow someone',
+                       board: 'Get into a vehicle', exit: 'Get out of their vehicle', strike: 'Blow up (scripted strike)'};
+  // 0.432: an order's other fields (data-f as the objectives': text, num, bool, list)
+  const oText = (k, key, v, ph, title) =>
+    `<input data-o="${k}" data-k="${key}" data-f="text" type="text" value="${esc(v)}" placeholder="${esc(ph)}" title="${esc(title || ph)}">`;
+  const oNum = (k, key, v, label, ph, title, step = 0.1) =>
+    `<label title="${esc(title)}">${label} <input data-o="${k}" data-k="${key}" data-f="num" type="number" min="0" step="${step}" value="${v ?? ''}" placeholder="${esc(ph)}"></label>`;
+  function orderFields(o, k, squads) {
+    const bits = [];
+    bits.push(`<label title="Named people or vehicles (crewed tanks, placed objects) instead of a squad">or named
+      <input data-o="${k}" data-k="targets" data-f="list" type="text" value="${esc((o.targets || []).join(', '))}" placeholder="actor, actor"></label>`);
+    if (o.do === 'attack') {
+      bits.push(oText(k, 'target', o.target, 'Target actor (player0)', 'Someone to attack instead of the player'));
+      bits.push(`<label title="Attack this squad's members one at a time, the next once the last is down">or squad
+        <select data-o="${k}" data-k="target_squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
+          `<option ${s === o.target_squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
+    }
+    if (o.do === 'follow') bits.push(oText(k, 'target', o.target, 'Who to follow (player0)'));
+    if (o.do === 'board') {
+      bits.push(oText(k, 'vehicle', o.vehicle, 'Vehicle name', 'The vehicle they get into'));
+      bits.push(`<label>Seat <select data-o="${k}" data-k="seat" data-f="text">${['passenger', 'driver', 'gunner'].map((s) =>
+        `<option ${(o.seat || 'passenger') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>`);
+    }
+    if (o.do === 'path') {
+      bits.push(oNum(k, 'speed', o.speed, 'Speed', '1', '0 to 4 (1: their normal pace)'));
+      bits.push(`<label title="Drive it once to the end, not round and round"><input data-o="${k}" data-k="oneway" data-f="bool" type="checkbox" ${o.oneway ? 'checked' : ''}> One way</label>`);
+    }
+    if (o.do === 'strike') bits.push(oNum(k, 'spacing', o.spacing, 'Seconds apart', '1', 'Between one blast and the next', 0.5));
+    bits.push(`<label title="They change sides first (a friendly party turning on the player)">Side <select data-o="${k}" data-k="faction" data-f="text">
+      <option value="">(as they are)</option>${['allies', 'china', 'mafia', 'sk', 'nk', 'civ'].map((f) =>
+        `<option ${o.faction === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>`);
+    return `<div class="ms-sub">${bits.join(' ')}</div>`;
+  }
   function drawOrders() {
     const m = st.current;
     const pool = m || st.shared || {};
@@ -1193,6 +1297,7 @@ export function createMissions(ctx) {
         <select data-o="${k}" data-k="do">${Object.entries(ORDER_NAMES).map(([v, t]) =>
           `<option value="${v}" ${v === o.do ? 'selected' : ''}>${t}</option>`).join('')}</select>
         ${to}
+        ${orderFields(o, k, squads)}
         <span class="buttons"><button data-o="${k}" data-a="del">Delete</button></span></div>`;
     }).join('') || '<p class="hint">No orders: squads stand where they are placed.</p>';
   }
@@ -1200,6 +1305,20 @@ export function createMissions(ctx) {
     const k = e.target.dataset.o, key = e.target.dataset.k;
     if (k === undefined || !key) return;
     const o = st.orders[+k];
+    const f = e.target.dataset.f;
+    if (f) {
+      const v = e.target.value;
+      if (f === 'bool') { if (e.target.checked) o[key] = true; else delete o[key]; }
+      else if (f === 'num') { if (v === '' || isNaN(+v)) delete o[key]; else o[key] = +v; }
+      else if (f === 'list') {
+        const l = v.split(',').map((s) => s.trim()).filter(Boolean);
+        if (l.length) { o[key] = l; if (key === 'targets') delete o.squad; } else delete o[key];
+      } else if (v.trim()) o[key] = v.trim(); else delete o[key];
+      if (key === 'target' && o.target) delete o.target_squad;
+      if (key === 'target_squad' && o.target_squad) delete o.target;
+      if (f === 'bool' || e.target.tagName === 'SELECT') drawOrders();
+      edited(); return;
+    }
     if (key === 'delay') { setDelay(o, e.target.value); edited(); return; }
     if (key === 'when') {
       const zones = (st.current || st.shared || {}).zones || [];
@@ -1210,6 +1329,7 @@ export function createMissions(ctx) {
     else {
       o[key] = e.target.value;
       if (key === 'do' || key === 'squad') delete o.to;     // a different list of places
+      if (key === 'squad' && o.squad) delete o.targets;     // a squad or named ones, not both
     }
     drawOrders(); edited();
   });

@@ -272,6 +272,11 @@ def find_junctions(roads, tol=2.0):
              if len(r.get("points", [])) >= 2 and float(r.get("priority", 0)) >= 0 else None
              for r in roads]
     points = []          # (x, z, road indices)
+    # 0.432: each road's box and segments once; a pair whose boxes are further
+    # apart than tol can't meet (every pair, segment by segment, took minutes)
+    segs = [_segments(line[0]) if line else None for line in lines]
+    box = [(min(p[0] for p in line[0]) - tol, min(p[1] for p in line[0]) - tol,
+            max(p[0] for p in line[0]) + tol, max(p[1] for p in line[0]) + tol) if line else None for line in lines]
     for i, line in enumerate(lines):
         if line is None:
             continue
@@ -279,9 +284,11 @@ def find_junctions(roads, tol=2.0):
         for j in range(i + 1, len(lines)):
             if lines[j] is None:
                 continue
+            if box[i][2] < box[j][0] or box[j][2] < box[i][0] or box[i][3] < box[j][1] or box[j][3] < box[i][1]:
+                continue
             b = lines[j][0]
-            for p, q in _segments(a):
-                for r, s in _segments(b):
+            for p, q in segs[i]:
+                for r, s in segs[j]:
                     h = _hit(p, q, r, s)
                     if h:
                         points.append((p[0] + (q[0] - p[0]) * h[0], p[1] + (q[1] - p[1]) * h[0], {i, j}))

@@ -75,6 +75,19 @@ def context_mods(mod_dir):
     return [mod]
 
 
+def _kept(entry, zero=False):
+    """A mission list entry as saved: every key but the pane's working ones
+    (_...) and empty values ("", None, [], {}; a "delay" of 0 too where zero)."""
+    out = {}
+    for k, v in (entry or {}).items():
+        if str(k).startswith("_") or v is None or v == "" or v == [] or v == {}:
+            continue
+        if zero and k == "delay" and not isinstance(v, bool) and v == 0:
+            continue
+        out[k] = v
+    return out
+
+
 def _terrain_rec(data, name):
     """A map's terrain record in a build's data: the game's, or a new map's
     (maps/), which the build added."""
@@ -499,6 +512,14 @@ class Scene:
     def _modded_terrain(self):
         """The context mods' terrain steps, applied as a build would (once,
         again when a mod's maps/*.json is added, changed or removed)."""
+        # 0.432: one build at a time; a second request waits for it instead of
+        # building it again alongside (the Sky pane's and the ground's did)
+        import threading
+        lock = self.__dict__.setdefault("_terrain_build_lock", threading.RLock())
+        with lock:
+            return self._modded_terrain_locked()
+
+    def _modded_terrain_locked(self):
         stamp = self._maps_stamp()
         if stamp != getattr(self, "_terrain_stamp", None):
             self._terrain = None
@@ -1827,6 +1848,7 @@ class Scene:
             # the build skips writing the script until it's complete.
         p = self.mod / "missions" / f"{asset_id}.json"
         doc = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        old_subject = f"Contract: '{doc.get('title', asset_id)}'"
         if self._new_map(map_name):
             doc["map"] = map_name.lower()           # played there (the contract takes the player there)
         for key in ("title", "description"):
@@ -1834,7 +1856,14 @@ class Scene:
                 doc[key] = mission[key]
         if mission.get("briefing") is not None:
             mail = doc.setdefault("mail", {"sender": "mail.senders.techgal"})
-            mail["subject"] = f"Contract: '{doc.get('title', asset_id)}'"
+            # 0.432: the pane's subject and sender fields; else a subject of the
+            # pane's own making follows the title, and one written otherwise stays
+            if mission.get("mail_subject"):
+                mail["subject"] = str(mission["mail_subject"])
+            elif not mail.get("subject") or mail.get("subject") == old_subject:
+                mail["subject"] = f"Contract: '{doc.get('title', asset_id)}'"
+            if mission.get("mail_sender"):
+                mail["sender"] = str(mission["mail_sender"])
             mail["body"] = mission["briefing"]
         if mission.get("fee") is not None:
             doc.setdefault("ini", {})["ContractFee"] = int(mission["fee"])
@@ -1883,10 +1912,12 @@ class Scene:
                 doc["mood"] = mood
             else:
                 doc.pop("mood", None)
-        doc["objectives"] = [{k: v for k, v in o.items() if k in ("type", "text", "prompt", "squad", "targets", "vehicle", "zone", "seconds", "marker", "blip", "alive", "extract", "together", "need", "kinds", "lost",
-                                                                       "card", "suit", "bounty", "breakable",
-                                                            "bonus", "reveal")
-                              and not (k == "bonus" and not v) and not (k == "reveal" and (v in ("", "start") or not o.get("bonus")))}
+        # 0.432: every key an entry has is kept (the pane's own and any other
+        # the build knows: "on_foot", "label", morale's...), only empty ones and
+        # the pane's working keys (_...) dropped; the build checks them. (A list
+        # of known keys lost the rest on every save.)
+        doc["objectives"] = [{k: v for k, v in _kept(o).items()
+                              if not (k == "bonus" and not v) and not (k == "reveal" and (v in ("", "start") or not o.get("bonus")))}
                              for o in mission.get("objectives") or []]
         if "support" in mission:
             support = []
@@ -1902,15 +1933,13 @@ class Scene:
             else:
                 doc.pop("support", None)
         if "waves" in mission:
-            waves = [{k: v for k, v in w.items() if k in ("when", "squad", "delay") and v not in ("", None, 0)}
-                     for w in mission.get("waves") or []]
+            waves = [_kept(w, zero=True) for w in mission.get("waves") or []]
             if waves:
                 doc["waves"] = waves
             else:
                 doc.pop("waves", None)
         if "orders" in mission:
-            orders = [{k: v for k, v in o.items() if k in ("when", "squad", "do", "to", "delay") and v not in ("", None, 0)}
-                      for o in mission.get("orders") or []]
+            orders = [_kept(o, zero=True) for o in mission.get("orders") or []]
             for k, o in enumerate(orders, 1):
                 if o.get("do") not in ms.ORDER_TYPES:
                     raise ValueError(f"squad order {k}: unknown order {o.get('do')!r}")
@@ -1919,32 +1948,28 @@ class Scene:
             else:
                 doc.pop("orders", None)
         if "weather" in mission:
-            weather = [{k: v for k, v in w.items() if k in ("when", "preset", "delay") and v not in ("", None, 0)}
-                       for w in mission.get("weather") or []]
+            weather = [_kept(w, zero=True) for w in mission.get("weather") or []]
             weather = [w for w in weather if w.get("preset")]
             if weather:
                 doc["weather"] = weather
             else:
                 doc.pop("weather", None)
         if "music" in mission:
-            music = [{k: v for k, v in m.items() if k in ("when", "play", "delay") and v not in ("", None, 0)}
-                     for m in mission.get("music") or []]
+            music = [_kept(m, zero=True) for m in mission.get("music") or []]
             music = [m for m in music if m.get("play")]
             if music:
                 doc["music"] = music
             else:
                 doc.pop("music", None)
         if "radio" in mission:
-            radio = [{k: v for k, v in r.items() if k in ("when", "sound", "text", "delay") and v not in ("", None, 0)}
-                     for r in mission.get("radio") or []]
+            radio = [_kept(r, zero=True) for r in mission.get("radio") or []]
             radio = [r for r in radio if r.get("sound") or r.get("text")]     # empty lines aren't kept
             if radio:
                 doc["radio"] = radio
             else:
                 doc.pop("radio", None)
         if "fail" in mission:
-            fails = [{k: v for k, v in c.items() if k in ("type", "text", "squad", "targets", "seconds", "zone", "faction", "from", "until")
-                      and v not in ("", None)} for c in mission.get("fail") or []]
+            fails = [_kept(c) for c in mission.get("fail") or []]
             for k, c in enumerate(fails, 1):
                 if c.get("type") not in ms.FAIL_TYPES:
                     raise ValueError(f"fail condition {k}: unknown type {c.get('type')!r}")

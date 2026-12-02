@@ -493,11 +493,23 @@ def build(doc, size, spacing, warnings=None):
             continue
         pieces.append((float(entry["x"]), float(entry["z"]), float(entry.get("span", 26.0)), square))
         add(JUNCTION_LAYER, entry["texture"], tris)
+    # 0.432: each piece's bounding box, so a triangle is clipped only by the
+    # pieces it can touch (every triangle against every piece took Gaza's 209
+    # junctions minutes)
+    boxes = [(min(p[0] for p in sq), min(p[1] for p in sq), max(p[0] for p in sq), max(p[1] for p in sq), sq)
+             for _, _, _, sq in pieces]
     for road in roads:
-        tris = ribbon(road)
-        for _, _, _, square in pieces:          # the arms stop at the piece's edge
-            tris = [p for t in tris for p in _outside(t, square)]
-        add(_kind(road), road["texture"], tris)
+        out = []
+        for t in ribbon(road):
+            x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+            z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+            tris = [t]
+            for bx0, bz0, bx1, bz1, square in boxes:     # the arms stop at the piece's edge
+                if x1 < bx0 or x0 > bx1 or z1 < bz0 or z0 > bz1:
+                    continue
+                tris = [p for u in tris for p in _outside(u, square)]
+            out += tris
+        add(_kind(road), road["texture"], out)
     surface = doc.get("junction_texture")
     if doc.get("junctions", True) and surface:
         for j in td.find_junctions(roads, JUNCTION_TOLERANCE):

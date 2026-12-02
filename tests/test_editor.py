@@ -141,6 +141,41 @@ class LiveLinkTests(unittest.TestCase):
         self.assertEqual(live.poll(""), "inspect 1.000 2.000 3.000 10.000\n")
 
 
+class MissionSaveKeepsKeysTests(unittest.TestCase):
+    """0.432: saving from the Missions panel keeps every key of its lists'
+    entries (the build's newer ones: on_foot, morale's, an order's targets...),
+    and a mail subject written otherwise."""
+
+    def test_round_trip(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from mercfoundry.editor.scene import Scene
+        objectives = [{"type": "defend", "text": "Film", "targets": ["rep"], "seconds": 45, "on_foot": True,
+                       "foot_text": "Out!", "label": True, "lost": "Gone", "_open": True},
+                      {"type": "morale", "text": "Hold", "foes": ["enc:Foes"], "seconds": 60, "meter": "Settlers",
+                       "stay": "yard", "start": 50, "abandon": 0}]
+        orders = [{"when": "start", "do": "strike", "targets": ["a", "b"], "spacing": 0, "delay": 0},
+                  {"when": "start", "squad": "enc:Idf", "do": "attack", "target_squad": "enc:Foes", "faction": "allies"}]
+        waves = [{"when": "done:1", "objects": ["truck"], "delay": 5}]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "missions").mkdir()
+            (Path(d) / "missions" / "sw_china9.json").write_text(json.dumps(
+                {"title": "T", "mail": {"subject": "Mine", "body": "b"}, "closes_after": 2}), encoding="utf-8")
+            sc = Scene.__new__(Scene)
+            sc.mod = Path(d)
+            sc.save_mission("sw", {"faction": "china", "number": 9, "title": "T2", "briefing": "b2", "objectives": objectives,
+                                   "orders": orders, "waves": waves})
+            doc = json.loads((Path(d) / "missions" / "sw_china9.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["objectives"][0], {k: v for k, v in objectives[0].items() if k != "_open"})
+        self.assertEqual(doc["objectives"][1], objectives[1])            # (abandon 0 kept: it means never)
+        self.assertEqual(doc["orders"][0], {"when": "start", "do": "strike", "targets": ["a", "b"], "spacing": 0})
+        self.assertEqual(doc["orders"][1], orders[1])
+        self.assertEqual(doc["waves"], waves)
+        self.assertEqual(doc["mail"], {"subject": "Mine", "body": "b2"})
+        self.assertEqual(doc["closes_after"], 2)
+
+
 class MissionGiverSaveTests(unittest.TestCase):
     """The Missions panel's giver: the HQ contact, someone placed on the map,
     or no one, written as the mission file's "contact"."""

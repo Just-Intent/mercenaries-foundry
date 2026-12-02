@@ -394,6 +394,10 @@ def cmd_mod_sync(args):
 
 def cmd_edit(args):
     from .editor import picker, server
+    from . import buildcache
+    # 0.432: the build's disk cache, as `mod build` keeps it (the editor builds
+    # the mods' ground: compressed textures and models it can reuse)
+    buildcache.configure(buildcache.default_folder())
     folder = Path(args.folder) if args.folder else None
     if folder is not None and not folder.is_dir():
         sys.exit(f"{folder} is not a folder (make one with: mod new {folder})")

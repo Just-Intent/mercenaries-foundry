@@ -412,6 +412,13 @@ async function loadMap(name) {
   clearHistory();
   terrainEdit.reset();
   state.placedFiles = new Set(); state.placing = null;
+  // The missions list doesn't need the ground: shown while that loads (the
+  // first time, building a big mod's terrain takes a while), and read again
+  // once it's there (markers on the ground)
+  missions.load(name).catch((err) => console.warn('missions:', err));
+  const slow = setTimeout(() => {
+    if (mine === loadSerial) status(`Loading ${name}: building the mods' ground (the first time can take a minute or two)...`);
+  }, 4000);
 
   const [meta, buf, objs, sizes] = await Promise.all([
     getJSON(`/api/terrain/${name}.json`),
@@ -419,6 +426,7 @@ async function loadMap(name) {
     getJSON(`/api/objects/${name}`),
     getJSON(`/api/bounds/${name}`),
   ]);
+  clearTimeout(slow);
   if (mine !== loadSerial) return;
   Object.assign(bounds, sizes);
   state.map = name;

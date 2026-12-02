@@ -271,7 +271,9 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                         doc["game_maps"] = scene.game_maps()
                         return self.send(200, doc)
                 if path.startswith("/api/sky/"):
-                    with objects_lock:
+                    # (0.432: a new map's sky comes from its built ground: not under the
+                    # objects lock, which held the missions list and objects up meanwhile)
+                    with terrain_lock:
                         return self.send(200, scene.sky(path[len("/api/sky/"):]))
                 if path == "/api/animupdate":
                     with objects_lock:
