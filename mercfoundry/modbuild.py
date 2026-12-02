@@ -519,20 +519,24 @@ def _write_map_templates(data, result):
         data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
         result.changes.append(f"maps/{m}.json: {len(swaps)} game templates spawn with the map's own properties there "
                               f"({', '.join(f'{t} as {to}' for t, to in swaps)}), in place with Foundry Console")
-    for m in sorted(getattr(data, "map_no_fines", ())):
-        master = data.find_added(name_hash(m), SCRIPT)
-        if master is None:
-            raise ValueError(f"maps/{m}.json: no master script for its \"collateral_fines\"")
-        old = script.decode(master)
-        text = old.source
-        at = text.find("function ScriptInit()")
-        if at < 0:
-            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"collateral_fines\"")
-        at = text.index("\n", at) + 1
-        nl = "\r\n" if "\r\n" in text else "\n"
-        call = f"if Foundry_MapFines then{nl}Foundry_MapFines(FALSE){nl}end{nl}"
-        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
-        result.changes.append(f"maps/{m}.json: no fine for deaths the player causes there, with Foundry Console")
+    for attr, key, command, what in (
+            ("map_no_fines", "collateral_fines", "Foundry_MapFines", "no fine for deaths the player causes there"),
+            # 0.443: "allied_fines": false, no fine for killing the Allies
+            ("map_no_allied_fines", "allied_fines", "Foundry_MapAlliedFines", "no fine for killing the Allies there")):
+        for m in sorted(getattr(data, attr, ())):
+            master = data.find_added(name_hash(m), SCRIPT)
+            if master is None:
+                raise ValueError(f"maps/{m}.json: no master script for its \"{key}\"")
+            old = script.decode(master)
+            text = old.source
+            at = text.find("function ScriptInit()")
+            if at < 0:
+                raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"{key}\"")
+            at = text.index("\n", at) + 1
+            nl = "\r\n" if "\r\n" in text else "\n"
+            call = f"if {command} then{nl}{command}(FALSE){nl}end{nl}"
+            data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+            result.changes.append(f"maps/{m}.json: {what}, with Foundry Console")
     for m, url in sorted(getattr(data, "map_shop_url", {}).items()):
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:
@@ -828,7 +832,8 @@ def check_spawn_points(medevac, hq_respawn, where):
 # there); its load list loads what the other's does, its moods are the
 # other's, and a contract played there goes back to the other after
 # ("after_mission").
-LIKE_KEYS = ("template_overrides", "hud_textures", "relations", "own_moods", "collateral_fines", "any_captive")
+LIKE_KEYS = ("template_overrides", "hud_textures", "relations", "own_moods", "collateral_fines", "allied_fines",
+             "any_captive")
 
 
 def _map_doc(path):
@@ -3924,6 +3929,14 @@ def _apply_maps(data, folder, result):
         if not fines:
             data.map_no_fines = getattr(data, "map_no_fines", set())
             data.map_no_fines.add(name.lower())
+        # 0.443: "allied_fines": false, no money lost for killing the Allies
+        # there (Foundry_MapAlliedFines; the port's 0x14BC0 reads its switch)
+        allied = mdoc.get("allied_fines", True)
+        if allied not in (True, False):
+            raise ValueError(f"{where}: \"allied_fines\" is true (the game's) or false (none on this map)")
+        if not allied:
+            data.map_no_allied_fines = getattr(data, "map_no_allied_fines", set())
+            data.map_no_allied_fines.add(name.lower())
         # "shop_url": the PDA shop's address bar there ("http://www.menace.ru/%s";
         # the page, topmenu.php and so on, goes in for %s): Foundry_ShopUrl
         url = mdoc.get("shop_url")
@@ -4211,7 +4224,7 @@ def _apply_maps(data, folder, result):
             if mdoc.get("start") or mdoc.get("message") or mdoc.get("weather") or layers or pilots or contacts or extra or chs \
                     or tunnels or name.lower() in getattr(data, "map_backs_in", set()) or mdoc.get("_like") \
                     or hqs or inside or deck or mdoc.get("any_captive") or mdoc.get("relations") \
-                    or mdoc.get("collateral_fines") is False or mdoc.get("shop_url"):
+                    or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url"):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
                                     gates=getattr(data, "layer_gates", {}), tunnels=tunnels, back=back,

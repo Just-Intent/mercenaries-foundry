@@ -4226,6 +4226,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     if (any_captive_on || any_captive_wait >= 0) any_captive_set(0);
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF00u, &z, 1); }   /* fines back (Foundry_MapFines) */
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF01u, &z, 1); }   /* the store's mood check back (Foundry_MapShopOpen) */
+    { uint8_t z = 0; host->write_guest(host->context, 0x87BF02u, &z, 1); }   /* allied casualty fines back (Foundry_MapAlliedFines) */
     { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
     maptemplate_count = maptemplate_used = 0;
     datapod_restore();
@@ -4378,6 +4379,24 @@ static int MERC_PLUGIN_CALL cmd_map_fines(void *ud, uint32_t L)
     host->write_guest(host->context, 0x87BF00u, &b, 1);
     host->log(host->context, on ? "map fines: the game's (a death the player caused costs money)"
                                 : "map fines: off until the next level loads");
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
+/* Foundry_MapAlliedFines(on) (0.443): false turns off the fine for killing
+ * the Allies (the economy event 0x14BC0's allied casualty: its notice and its
+ * money) until the next level loads, through a byte the port reads there
+ * (0x87BF02; Patch-Generated "No allied fines switch"). Moods, relations and
+ * bounties stay. Returns true. For a new map's "allied_fines". */
+static int MERC_PLUGIN_CALL cmd_map_allied_fines(void *ud, uint32_t L)
+{
+    (void)ud;
+    uint32_t args[2] = {L, 1};
+    int on = (int)lua_call(MF_FN_lua_gettop, 1, args) < 1 || lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
+    uint8_t b = on ? 0 : 1;
+    host->write_guest(host->context, 0x87BF02u, &b, 1);
+    host->log(host->context, on ? "map allied fines: the game's (killing the Allies costs money)"
+                                : "map allied fines: off until the next level loads");
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
 }
@@ -6144,6 +6163,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_MapCaptives", cmd_map_captives, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopUrl", cmd_shop_url, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapFines", cmd_map_fines, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapAlliedFines", cmd_map_allied_fines, NULL) ||
         !h->add_lua_command(h->context, "Foundry_FindPlaced", cmd_find_placed, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiAlert", cmd_ai_alert, NULL) ||
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||

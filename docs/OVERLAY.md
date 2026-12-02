@@ -90,6 +90,10 @@ Script commands it adds, for the Lua box or any script:
   the economy event 0x14BC0 reads it too: no "Collateral Damage" (a
   civilian's, the player's growing amount at +0xE48) or press-casualty fine
   and no notice. Allied casualties and bounties stay.
+- `Foundry_MapAlliedFines(false)` (0.443): until the next level loads, no
+  fine for killing the Allies (the economy event 0x14BC0's allied casualty:
+  its notice and its money), through the byte at 0x87BF02. Used by a new
+  map's `"allied_fines": false`. Moods, relations and bounties stay.
 - `Foundry_FindPlaced('<model>', n)`: the n-th live object within 150 m of the
   player whose GeometryFile is that model, as handle, x, y, z (nothing if
   none): for objects scripts can't name, such as a placed charge.

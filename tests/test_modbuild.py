@@ -536,6 +536,16 @@ class ModBuildTests(unittest.TestCase):
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "collateral_fines": "no"}))
         with self.assertRaisesRegex(ValueError, "collateral_fines"):
             modbuild.build(self.project, self.data, self.out)
+        # 0.443: "allied_fines": false, no money lost for killing the Allies there
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "allied_fines": False}))
+        modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapAlliedFines(FALSE)"))
+        self.assertNotIn("Foundry_MapFines(FALSE)", master)
+        self.assertEqual(luacheck.check(master), [])
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "allied_fines": "no"}))
+        with self.assertRaisesRegex(ValueError, "allied_fines"):
+            modbuild.build(self.project, self.data, self.out)
         # "shop_url": the PDA shop's address bar there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
                                                    "shop_url": "www.island-shop.com/%s"}))

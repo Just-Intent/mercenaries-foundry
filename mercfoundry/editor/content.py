@@ -35,7 +35,7 @@ def _generated_keys(mod, rel):
 
 
 # 0.433: maps/<name>.json keys the Map rules panel edits
-RULE_KEYS = ("relations", "own_moods", "any_captive", "collateral_fines", "detail", "ambience", "ambience_default",
+RULE_KEYS = ("relations", "own_moods", "any_captive", "collateral_fines", "allied_fines", "detail", "ambience", "ambience_default",
              "ambience_add", "template_overrides", "templates", "use_copies", "shop", "shop_url")
 
 
@@ -96,7 +96,7 @@ def check_map_rules(mod, name, keys):
     where = f"maps/{name.lower()}.json"
     missions.map_relations(where, keys)
     missions.own_moods(where, keys)
-    for k, default in (("any_captive", False), ("collateral_fines", True)):
+    for k, default in (("any_captive", False), ("collateral_fines", True), ("allied_fines", True)):
         if keys.get(k, default) not in (True, False):
             raise ValueError(f"{where}: \"{k}\" is true or false")
     if keys.get("use_copies") not in (None, True, False) and not isinstance(keys.get("use_copies"), dict):

@@ -6,7 +6,7 @@
 
 const FACTIONS = ['allies', 'china', 'mafia', 'sk', 'nk', 'civ'];
 const HQ = ['allies', 'china', 'mafia', 'sk'];
-const KEYS = ['relations', 'own_moods', 'any_captive', 'collateral_fines', 'detail', 'ambience', 'ambience_default',
+const KEYS = ['relations', 'own_moods', 'any_captive', 'collateral_fines', 'allied_fines', 'detail', 'ambience', 'ambience_default',
               'ambience_add', 'template_overrides', 'templates', 'use_copies', 'shop', 'shop_url'];
 const SHOP_FIELDS = [
   ['id', 'Id', 'letters, digits and _'], ['from', 'Made from', 'a game shop item: template_support_...'],
@@ -91,7 +91,8 @@ export function createRules(ctx) {
           <option value="set"${om && typeof om === 'object' ? ' selected' : ''}>its own, starting as set</option></select></label>
       ${om && typeof om === 'object' ? HQ.map((f) => `<label class="field">${f} ${moodSelect(`own_moods.${f}`, om[f], '(the game\'s)')}</label>`).join('') : ''}
       <label class="field" title="While it's loaded, anyone subdued counts as a captive (not only the Deck's)"><input type="checkbox" data-p="any_captive" data-type="bool"${k.any_captive ? ' checked' : ''}> Anyone subdued is a captive</label>
-      <label class="field" title="Off: no fine for a death the player causes on this map"><input type="checkbox" data-p="collateral_fines" data-type="bool"${k.collateral_fines === false ? '' : ' checked'}> Collateral damage fines</label>`);
+      <label class="field" title="Off: no fine for a death the player causes on this map"><input type="checkbox" data-p="collateral_fines" data-type="bool"${k.collateral_fines === false ? '' : ' checked'}> Collateral damage fines</label>
+      <label class="field" title="Off: killing the Allies costs no money on this map (moods, relations and bounties stay; needs Foundry Console)"><input type="checkbox" data-p="allied_fines" data-type="bool"${k.allied_fines === false ? '' : ' checked'}> Allied casualty fines</label>`);
     // ground detail
     const detail = Object.entries(k.detail || {});
     h += det('detail', 'Ground detail', `
@@ -177,7 +178,7 @@ export function createRules(ctx) {
       else if (t === 'nums') v = el.value.trim() ? el.value.trim().split(/[\s,]+/).map(Number) : undefined;
       else if (el.tagName === 'SELECT' && /^-?\d+$/.test(v)) v = Number(v);      // a mood given as a number
       else if (typeof v === 'string' && el.tagName !== 'TEXTAREA') v = v.trim();
-      if (t === 'bool' && el.dataset.p === 'collateral_fines') v = el.checked ? undefined : false;
+      if (t === 'bool' && (el.dataset.p === 'collateral_fines' || el.dataset.p === 'allied_fines')) v = el.checked ? undefined : false;
       else if (t === 'bool') v = el.checked ? true : undefined;
       setPath(el.dataset.p, v);
     } else if (el.dataset.props) {
