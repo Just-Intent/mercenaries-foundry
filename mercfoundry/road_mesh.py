@@ -358,6 +358,12 @@ def hidden_textures(doc):
 
 PIECE_ARMS = {"cross": 4, "t": 3}
 PIECE_SLACK = 10.0          # degrees: a listed junction's arm may be this far off angle + k x 90
+# 0.429: where retail's _t and _cross pieces (sw, nw, nk, ne alike) aren't see-through,
+# as shares of the square: the road across them spans u 66 to 190 of 256 (all of v),
+# the arms v 64 to 188 (the rest of u). Their alpha is 0 outside down to the 4x4 mip;
+# the 2x2 and 1x1 levels are 119 to 187 throughout, so a far-off square drew its
+# corners as sand (the squares that went away up close)
+PIECE_BARS = ((66 / 256, 191 / 256), (64 / 256, 189 / 256))
 
 
 def _arms(pts, x, z, span):
@@ -417,12 +423,22 @@ def listed_piece(doc, entry):
     vx, vz = -uz, ux
     h = span / 2
 
-    def corner(a, b):
+    def corner(su, sv):
+        a, b = (su - 0.5) * span, (sv - 0.5) * span
         px, pz = x + ux * a + vx * b, z + uz * a + vz * b
-        return (px, pz, (a / span + 0.5) * 2048, (b / span + 0.5) * 2048)
-    c00, c10, c11, c01 = corner(-h, -h), corner(h, -h), corner(h, h), corner(-h, h)
-    square = [(p[0], p[1]) for p in (c00, c10, c11, c01)]
-    return square, [_cw(c00, c10, c11), _cw(c00, c11, c01)], None
+        return (px, pz, su * 2048, sv * 2048)
+    square = [(x + ux * a + vx * b, z + uz * a + vz * b) for a, b in ((-h, -h), (h, -h), (h, h), (-h, h))]
+    # 0.429: only the road part of the piece (PIECE_BARS), not its see-through
+    # corners, which the texture's last mip levels turn sand-coloured at a distance
+    (u0, u1), (v0, v1) = PIECE_BARS
+    rects = [(u0, 0.0, u1, 1.0), (u1, v0, 1.0, v1)]         # the road across, the arm leaving by u+
+    if kind == "cross":
+        rects.append((0.0, v0, u0, v1))
+    tris = []
+    for a0, b0, a1, b1 in rects:
+        c00, c10, c11, c01 = corner(a0, b0), corner(a1, b0), corner(a1, b1), corner(a0, b1)
+        tris += [_cw(c00, c10, c11), _cw(c00, c11, c01)]
+    return square, tris, None
 
 
 def _outside(tri, square):

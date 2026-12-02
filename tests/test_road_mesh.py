@@ -100,15 +100,30 @@ class ListedPieceTest(unittest.TestCase):
             for _, tex, tris in b:
                 by.setdefault(tex, []).extend(tris)
         self.assertNotIn("plain", by)
+        # 0.429: only the cross the texture draws, not its see-through corners
+        (u0, u1), (v0, v1) = rm.PIECE_BARS
         area = sum(abs(cross(t)) / 2 for t in by["sw_decal_road_cross"])
-        self.assertAlmostEqual(area, 26 * 26, delta=1e-3)
+        self.assertAlmostEqual(area, 26 * 26 * ((u1 - u0) + (v1 - v0) * (1 - (u1 - u0))), delta=1e-3)
         for t in by["sw_decal_road_cross"]:                 # retail's mapping: 2048 to the side, u along x
             for x, z, u, v in t:
                 self.assertAlmostEqual(u, (x / 26 + 0.5) * 2048, delta=1e-3)
                 self.assertAlmostEqual(v, (z / 26 + 0.5) * 2048, delta=1e-3)
+            su = sum(p[2] for p in t) / 3 / 2048
+            sv = sum(p[3] for p in t) / 3 / 2048
+            self.assertTrue(u0 <= su <= u1 or v0 <= sv <= v1, (su, sv))      # no triangle in a corner
         for t in by[ST]:                                    # no ribbon under the piece
             cx, cz = sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3
             self.assertFalse(abs(cx) < 12.9 and abs(cz) < 12.9, (cx, cz))
+
+    def test_t_piece_is_the_road_and_its_stem(self):
+        meshes = rm.build(self.doc("sw_decal_road_t", angle=90, stem=False), SIZE, 8.0)
+        tris = [t for b in meshes.values() for _, tex, ts in b if tex == "sw_decal_road_t" for t in ts]
+        (u0, u1), (v0, v1) = rm.PIECE_BARS
+        area = sum(abs(cross(t)) / 2 for t in tris)
+        self.assertAlmostEqual(area, 26 * 26 * ((u1 - u0) + (v1 - v0) * (1 - u1)), delta=1e-3)
+        for t in tris:
+            su = sum(p[2] for p in t) / 3 / 2048
+            self.assertGreater(su, u0 - 1e-9)                # nothing left of the road across
 
     def test_t_needs_its_stem_along_u(self):
         warnings = []
