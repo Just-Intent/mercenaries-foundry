@@ -1,0 +1,191 @@
+"""Contract tests (contracttest): a contract's generated script played
+through against the stand-in engine, with a small stand-in for the game's
+mission scripts (mission.lua, the destroy verb, hud.lua's clock, the banter
+queue), so a contract that stalls, never pays, posts a blank mail, names
+something the build doesn't have or calls a function the game lacks shows
+up without the retail archives."""
+
+import unittest
+from pathlib import Path
+
+from mercfoundry import contracttest as ct, missions
+from mercfoundry.hashing import name_hash
+
+FRAMEWORK = {
+    "mission": """
+function mission_GenericInit()
+sQuadrant = Utility_ReadStringFromScribbleMemory('SkipTo_Map')
+sFaction = Utility_ReadStringFromScribbleMemory('current_faction')
+iMission = Utility_ReadNumberFromScribbleMemory('current_' .. sFaction .. '_mission')
+sMissionAssetID = sQuadrant .. '_' .. sFaction .. iMission
+HERO_FACTION = 'prokat'
+Utility_SetCurrentMissionData(sMissionAssetID)
+Event_RelativeTimer('mission_Init2', 'b', 1)
+end
+function mission_Init2() Mail_Post(sMissionAssetID .. '_initial') post_InitialNotifications() end
+function mission_MissionComplete() Desktop_BeginWinSequence('mission_Complete3') end
+function mission_Complete3()
+post_MissionComplete()
+local t = Utility_ReadMissionData()
+Player_AdjustMoney(t.fContractFee)
+Utility_CloseThisScript()
+end
+function mission_MissionFailure() Desktop_BeginLoseSequence('mission_Lost', 'mission_Lost', sReasonForFailure) end
+function mission_Lost() Utility_CloseThisScript() end
+function mission_RemoveObjective(s) end
+""",
+    "mission_objectiveverb": """
+tVerb = {}
+function mission_ObjectiveDestroy(t)
+for i, a in ipairs(t.actorName) do tVerb[a] = t Event_ActorHitPointsLessThan('verb_Down', 'b', a, 1) end
+end
+function verb_Down(a) local t = tVerb[a] t.callbackFunc(a, true, t.objectiveName) end
+""",
+    "mission_objective": "", "mission_objectiveverify": "",
+    "util_misc": """
+function util_ObjMsgPrint(t) end
+function util_MissionAssetNumToMissionSeqNum(q, f, n) return n end
+function util_MissionAssetNumToMissionSeqNum(q, f, n) return n end
+""",
+    "hud": """
+HUD = { STATE = { LIMIT = 3 }, STYLE = { NORMAL = 1 } }
+tHud = {}
+iHud = 0
+function HUD_AddTrayDisplay(t)
+local l = t[1]
+iHud = iHud + 1
+local h = iHud
+tHud[h] = l
+Event_RelativeTimer(function() if tHud[h] then l.fCallback(h, HUD.STATE.LIMIT) end end, 'b', l.nStart)
+return h
+end
+function HUD_RemoveTrayDisplay(h) tHud[h] = nil end
+""",
+    "util_banter": """
+function banter_Add(t) Audio_PlayVoiceoverCB(t[1], 'x') Event_RelativeTimer(function() t.callback() end, 'b', 2) end
+""",
+}
+
+DOC = {
+    "objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                   {"type": "destroy", "text": "Blow it up", "targets": ["tank1", "tank2"]}],
+    "radio": [{"when": "starts:2", "text": "Now!", "delay": 6}],
+    "fail": [{"type": "dies", "targets": ["doc"]}],
+    "done_mail": {"subject": "Thanks", "body": "Well done"},
+    "unlocks": ["template_support_x"],
+}
+
+
+def build(doc=DOC, extra=""):
+    src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], lambda z: [1.0, 2.0, 3.0]) + extra
+    scripts = {name_hash(k): v for k, v in FRAMEWORK.items()}
+    scripts[name_hash("sw_sk30")] = src
+    w = ct.BuildWorld()
+    w.known = True
+    w.actors = {"tank1", "tank2", "doc"}
+    w.zones = {"lz"}
+    w.strings = {"mail.a.subject": "Thanks", "mail.a.body": "Well done"}
+    w.emails = {"sw_sk30_initial": ("mail.a.subject", "mail.a.body"),
+                "sw_sk30_done": ("mail.a.subject", "mail.a.body")}
+    w.mission_ini = "[SW_SK30]\nContractFee\t\t5000\n"
+    return scripts, w
+
+
+def retail(scripts, missing=()):
+    """The game's names as the framework and the contract use them: every
+    call no script defines is the engine's, except `missing`."""
+    from mercfoundry import luacheck
+    defined, called = set(), set()
+    for src in scripts.values():
+        d, c, cb = luacheck.names(src)
+        defined |= set(d)
+        called |= {n for n, _ in c}
+    return {"defined": defined - set(missions_defined(scripts)), "called": called,
+            "engine": (called - defined) - set(missing)}
+
+
+def missions_defined(scripts):
+    from mercfoundry import luacheck
+    return luacheck.names(scripts[name_hash("sw_sk30")])[0]
+
+
+class ContractTestTests(unittest.TestCase):
+    def run_one(self, scripts, world, missing=()):
+        return ct.test_contract("sw_sk30", scripts, world, retail(scripts, missing), {})
+
+    def test_a_contract_played_through(self):
+        scripts, world = build()
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("foundry1 done", "radio sw.sk30.radio.foundry1", "foundry2: 2 of 2 down", "COMPLETE"):
+            self.assertIn(s, steps)
+        self.assertIn("paid 5,000; mails sw_sk30_initial, sw_sk30_done; unlocked template_support_x", rep.steps[-1])
+
+    def test_a_zone_the_build_lacks_stalls_and_is_named(self):
+        doc = dict(DOC, objectives=[{"type": "goto", "text": "Go", "zone": "lzz"}] + DOC["objectives"][1:])
+        scripts, world = build(doc)
+        rep = self.run_one(scripts, world)
+        self.assertIn("objective foundry1 zone 'lzz' isn't in the build's layers", rep.problems)
+        # (the stand-in player walks into any zone, so it isn't a stall here; a
+        # target that doesn't exist is)
+        doc = dict(DOC, objectives=[DOC["objectives"][0], {"type": "destroy", "text": "x", "targets": ["tank9"]}])
+        scripts, world = build(doc)
+        rep = self.run_one(scripts, world)
+        self.assertTrue(any(p.startswith("stalled at foundry2 (destroy)") for p in rep.problems), rep.problems)
+        self.assertIn("objective foundry2 target 'tank9' isn't in the build's layers", rep.problems)
+
+    def test_each_fail_condition_fails_it(self):
+        scripts, world = build()
+        rep = self.run_one(scripts, world)
+        self.assertFalse([p for p in rep.problems if "fail condition" in p])
+        # one that can't fail the contract: its callback goes nowhere
+        scripts, world = build(extra="function foundry_Fail(s) end\n")
+        rep = self.run_one(scripts, world)
+        self.assertIn("fail condition 1 (dies) happened, but the contract didn't fail", rep.problems)
+
+    def test_calls_the_game_lacks_and_lua_errors(self):
+        scripts, world = build(extra="function foundry_NextObjectiveX() end\n"
+                                     "local f = foundry_Start\nfunction foundry_Start(o) Bogus_Call(o.name) f(o) end\n")
+        rep = self.run_one(scripts, world, missing={"Bogus_Call"})
+        self.assertIn("calls Bogus_Call, which the game doesn't have", rep.problems)
+        scripts, world = build(extra="local f = foundry_Done\nfunction foundry_Done(o) local t = {} t() f(o) end\n")
+        rep = self.run_one(scripts, world)
+        self.assertTrue(any("Lua error" in p and "call a table value" in p for p in rep.problems), rep.problems)
+
+    def test_mails(self):
+        scripts, world = build()
+        world.strings.pop("mail.a.body")
+        rep = self.run_one(scripts, world)
+        self.assertIn("the mail sw_sk30_done's body (mail.a.body) has no text: it shows blank", rep.problems)
+        scripts, world = build()
+        world.emails.pop("sw_sk30_done")
+        rep = self.run_one(scripts, world)
+        self.assertIn("posts the mail sw_sk30_done, which emails.ini doesn't have", rep.problems)
+
+    def test_no_contract_fee_is_no_payout(self):
+        scripts, world = build()
+        world.mission_ini = ""
+        rep = self.run_one(scripts, world)
+        self.assertTrue(any(p.startswith("no payout") for p in rep.problems), rep.problems)
+
+    def test_contracts_in_finds_generated_scripts(self):
+        scripts, _ = build()
+        self.assertEqual([c for c, _ in ct.contracts_in(scripts)], ["sw_sk30"])
+
+
+GAZA = Path(__file__).resolve().parents[1] / "external/Mercenaries-Recompiled/game_files/mercenaries-retail/DATAxbox"
+
+
+@unittest.skipUnless(GAZA.exists(), "needs the retail game files")
+class RetailNamesTests(unittest.TestCase):
+    def test_engine_names_are_the_calls_no_script_defines(self):
+        from mercfoundry.gamesim import built_scripts
+        names = ct.retail_names(built_scripts(GAZA))
+        self.assertIn("Event_ActorInBoundary", names["engine"])
+        self.assertIn("mission_GenericInit", names["defined"])
+        self.assertNotIn("mission_GenericInit", names["engine"])
+
+
+if __name__ == "__main__":
+    unittest.main()

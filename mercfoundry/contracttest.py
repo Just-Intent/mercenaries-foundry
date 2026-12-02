@@ -1,0 +1,1096 @@
+"""Contract tests (0.426): every contract a build has, played through
+against a stand-in for the game, so a contract that won't run shows up
+before a playtest (`mod test-contracts <build>`).
+
+Each contract is started as the game starts it: free roam on its map (the
+map's master script and foundry_contracts), the giver's yes
+(foundry_Start_<id>), the level loaded again, the master script running the
+contract's script in a Lua state of its own (Utility_RunLuaScript), and the
+game's own mission scripts (mission.lua, the objective verbs, hud.lua, the
+banter queue) from the build's archives. The engine is a stand-in:
+
+- the world: who exists (the build's layers: placed objects, squads'
+  members), who is dead, subdued, captured, aboard, in which zone, near the
+  player; Utility_DoesActorExist, Actor_IsAlive, Boundary_GetEnclosingBoundaries
+  and the rest read it;
+- events (Event_*): recorded with their callbacks; one whose condition holds
+  is called back (an actor dead, in a zone, a passenger...); getting out, going
+  away and leaving a zone count only as they happen;
+- timers, the clock (Mission_GetTime), fades and the end screens (their
+  callbacks), the banter queue's voice lines (done after 3 s);
+- script values, money, the shop, mails (Mail_Post: the mail must be in
+  emails.ini with its subject and body text), text (Utility_GetStringById:
+  a key the build's text doesn't have is noted).
+
+A game function nothing models is a stub that records its call; a stubbed
+name the game doesn't have (no retail script calls it), or a function of a
+game script the contract didn't load, is a problem, as are Lua errors and
+event callbacks that don't exist.
+
+Then each contract is driven to completion: each running objective is done
+the way a player would (its zone entered, its targets killed, subdued, used,
+boarded, brought in, its clock run down), the player visits every zone and
+comes near every squad a moment waits on. It must reach post_MissionComplete
+with the payout, the follow-up mail, the mails taken back, the actors
+removed and the shop unlocks, and every radio line, wave and order must have
+come. Then each fail condition is tried on a run of its own: once it's armed,
+it happens (the protected one dies, the clock runs out, the player leaves the
+zone...) and the contract must fail.
+
+Names are checked against the build: every actor, zone, path or point set
+and layer a contract's tables name must be in the build's layers.
+
+The stand-in doesn't model the engine: AI, physics, whether a squad really
+follows or a helicopter lands; those still need the game.
+"""
+
+import re
+from pathlib import Path
+
+from . import luacheck
+from .gamesim import Game, GAME_MAPS, built_scripts
+from .hashing import name_hash
+from .luarun import Interpreter, LuaError, LuaFunction, LuaTable, tostr, truthy
+
+MISSION_RE = re.compile(r"^([a-z0-9]+)_(allies|china|mafia|sk)(\d+)$")
+GENERATED = "written by mercfoundry from missions/"
+# zone and nearness callbacks of a contract's moments (radio, waves, orders...):
+# the player visits them all during a run
+MOMENT_ZONES = ("foundry_RadioZone", "foundry_WaveZone", "foundry_OrderZone", "foundry_MusicZone",
+                "foundry_WeatherZone", "foundry_RevealZone", "foundry_FailZone")
+VOICE_SECONDS = 3.0
+# how long a player takes over an objective: done this long after it starts,
+# so lines, waves and orders a few seconds after a moment ("delay") come first
+PACE = 15.0
+MAX_PASSES = 400
+
+
+def _tbl(v):
+    return v if isinstance(v, LuaTable) else None
+
+
+def _items(t):
+    """A Lua array's items."""
+    t = _tbl(t)
+    return [t.get(i) for i in range(1, t.getn() + 1)] if t else []
+
+
+def _s(v):
+    return None if v is None else tostr(v)
+
+
+class BuildWorld:
+    """What a build's archives hold that a contract names: actors (placed
+    objects and squads' members), zones, paths and point sets, layers; its
+    text strings; mission.ini and emails.ini. Names are kept lower case."""
+
+    def __init__(self):
+        self.actors, self.zones, self.paths, self.layers, self.squads = set(), set(), set(), set(), set()
+        self.strings = {}
+        self.mission_ini = ""
+        self.emails = {}            # mail id (lower) -> (subject key, body key)
+        self.known = False          # the layers were read (else every name exists)
+
+    @classmethod
+    def read(cls, folder):
+        from . import aidata, find, registry, world
+        from .dsk import Archive
+        w = cls()
+        folder = Path(folder)
+        arcs = [Archive(folder / n) for n in ("assets.dsk", "streamed.dsk", "locked.dsk") if (folder / n).exists()]
+        for obj in find.objects(arcs):
+            w.layers.add(obj["layer"].lower())
+            if obj["name"]:
+                w.actors.add(obj["name"].lower())
+        for arc in arcs:
+            with arc.path.open("rb") as f:
+                for r in arc.records:
+                    kind = aidata.KINDS.get(r.kind)
+                    if not kind:
+                        continue
+                    f.seek(r.offset)
+                    try:
+                        doc = aidata.to_json(f.read(r.size), kind)
+                    except Exception:
+                        continue
+                    for tag, name, node in aidata.items(doc):
+                        name = (name or "").lower()
+                        if tag == "lrg_" or tag == "regn":
+                            w.zones.add(name)
+                        elif tag in ("path", "PSET"):
+                            w.paths.add(name)
+                        elif tag in ("SQD_", "enc_"):
+                            w.squads.add(name)
+                    for n in _member_names(doc):
+                        w.actors.add(n.lower())
+        w.known = bool(w.actors)
+        eng = folder / "english.dsk"
+        if eng.exists():
+            from .modbuild import REGISTRY
+            a = Archive(eng)
+            for r in a.records:
+                if r.kind != REGISTRY:
+                    continue
+                try:
+                    for k, v in registry.Registry(a.read(r)).strings().items():
+                        w.strings.setdefault(k.lower(), v)
+                except Exception:
+                    continue
+        ini = folder / "DATAxbox" / "mission.ini"
+        if ini.exists():
+            w.mission_ini = ini.read_bytes().decode("latin-1")
+        mails = folder / "DATAxbox" / "DATAPOD" / "emails.ini"
+        if mails.exists():
+            w.emails = _read_emails(mails.read_bytes().decode("latin-1"))
+        return w
+
+
+def _member_names(doc):
+    """Names of the actors a layer's encounters spawn (squad members)."""
+    out = []
+
+    def walk(n, in_squad):
+        if isinstance(n, dict):
+            sq = in_squad or n.get("tag") == "SQD_" or "members" in n
+            for k, v in n.items():
+                if k in ("members", "member") and isinstance(v, list):
+                    for m in v:
+                        if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]:
+                            out.append(m["name"])
+                walk(v, sq)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v, in_squad)
+    walk(doc, False)
+    return out
+
+
+def _read_emails(text):
+    out, cur = {}, None
+    for line in text.splitlines():
+        parts = line.split(None, 1)
+        if not parts:
+            continue
+        key = parts[0].lower()
+        val = parts[1].strip() if len(parts) > 1 else ""
+        if key == "[mail]":
+            cur = {}
+        elif cur is not None and key == "id":
+            cur["id"] = val
+            out[val.lower()] = cur
+        elif cur is not None and key in ("subject", "body"):
+            cur[key] = val
+    return {k: (v.get("subject"), v.get("body")) for k, v in out.items()}
+
+
+class _Interp(Interpreter):
+    """The interpreter, with calls to globals nothing defines recorded."""
+
+    def __init__(self, game, role):
+        super().__init__()
+        self.game, self.role = game, role
+
+    def stub(self, name, args):
+        self.game.stubbed_calls.setdefault(name, args)
+        return super().stub(name, args)
+
+
+class ContractGame(Game):
+    """gamesim.Game with the engine's world, events and Lua states for a
+    contract run (a master script's state and the mission's)."""
+
+    def __init__(self, scripts, world, retail_called, retail_defined):
+        super().__init__(scripts)
+        self.world = world
+        self.retail_called, self.retail_defined = retail_called, retail_defined
+        self.master = self.mission = None
+        self.mission_name = None
+        self.close_cb = None
+        self.closing = False
+        self.events = {}            # handle -> dict(kind, cb, args, lua, due)
+        self.next_handle = 1
+        self.seq = 0
+        self.ids = {}
+        self.dead, self.subdued, self.captured, self.verified = set(), set(), set(), set()
+        self.passengers, self.removed, self.spawned = set(), set(), set()
+        self.zones = {}             # actor -> {zones it's in}
+        self.near = set()           # actors the player is near
+        self.pulses = []            # one-moment events: (kind, args) used, alarm...
+        self.calls = []             # (name, args) of the calls the checks look at
+        self.stubbed_calls = {}
+        self.missing_text = set()
+        self.missing_cbs = set()
+        self.mission_data = {}
+        self.flags = set()          # post_MissionComplete, lose, win...
+        self.notes = []             # the contract's own log (foundry_Note via Foundry_Log)
+        self.started = {}           # objective name -> when the driver first saw it running
+
+    # ------------------------------------------------------------ Lua states
+    def new_state(self, role):
+        lua = _Interp(self, role)
+        self._install(lua)
+        self._install_engine(lua)
+        return lua
+
+    def load_level(self, m):
+        while True:
+            self._level(m)
+            if not self.pending:
+                return
+            m, self.pending = self.pending, None
+
+    def _level(self, m):
+        m = m.lower()
+        self.level = m
+        self.log.append(f"[sim] level {m}")
+        self.events = {h: e for h, e in self.events.items() if False}
+        self.mission = None
+        self.close_cb = None
+        self.lua = self.master = self.new_state("master")
+        self.scribble["SkipTo_Map"] = m
+        if m in GAME_MAPS:
+            for suit in ("clubs", "diamonds", "hearts", "spades"):
+                self.scribble.setdefault("iCurrentIntel" + suit, "%f" % 0)
+            self.load_player_data()
+            if name_hash("foundry_layers") in self.scripts:
+                self._run_in(self.master, "foundry_layers")
+                self.invoke(self.master, "foundry_LoadMapLayers")
+        else:
+            self._run_in(self.master, m)
+            self.invoke(self.master, "ScriptInit")
+
+    def _run_in(self, lua, name):
+        src = self.scripts.get(name_hash(name))
+        if src is None:
+            self.log.append(f"[sim] no script {name}")
+            return False
+        try:
+            lua.run(src, name)
+        except LuaError as e:
+            self.errors.append(f"{name}: {e}")
+            return False
+        return True
+
+    def invoke(self, lua, fn, *args):
+        """Call a Lua function (by name or value) in a state, as the game calls
+        a callback; Lua errors are noted. Then a level load or a script's
+        close it asked for happens."""
+        if lua is None:
+            return
+        f = fn
+        if isinstance(fn, str):
+            f = lua.globals.get(fn)
+            if f is None:
+                self.missing_cbs.add(f"{fn} ({lua.role})")
+                return
+        try:
+            lua.steps = 0
+            lua.call_value(f, list(args), 0)
+        except LuaError as e:
+            self.errors.append(f"{fn if isinstance(fn, str) else 'a callback'}: {e}")
+        except RecursionError:
+            self.errors.append(f"{fn if isinstance(fn, str) else 'a callback'}: calls itself without end")
+        self.settle()
+
+    def settle(self):
+        if self.closing:
+            self.closing = False
+            self.mission = None
+            self.events = {h: e for h, e in self.events.items() if e["lua"] is not None and e["lua"].role != "mission"}
+            cb, self.close_cb = self.close_cb, None
+            self.flags.add("closed")
+            if cb:
+                self.invoke(self.master, cb)
+        if self.pending:
+            m, self.pending = self.pending, None
+            self.load_level(m)
+
+    # ------------------------------------------------------------ the engine
+    def _install_engine(self, lua):
+        g = lua.globals
+        G = self
+        world = self.world
+
+        def rec(name, *args):
+            G.calls.append((name, args))
+
+        def exists(a=None, *_):
+            a = _s(a)
+            if a is None:
+                return (False,)
+            low = a.lower()
+            if a in G.removed:
+                return (False,)
+            if low == "player0" or a in G.spawned or not world.known:
+                return (True,)
+            return (low in world.actors,)
+
+        def as_int(a=None, *_):
+            a = _s(a)
+            if a not in G.ids:
+                G.ids[a] = float(len(G.ids) + 1)
+            return (G.ids[a],)
+
+        def zones_of(a=None, *_):
+            return (LuaTable({i: z for i, z in enumerate(sorted(G.zones.get(_s(a), ())), 1)}),)
+
+        def register(kind):
+            def f(cb=None, mode=None, *args):
+                h = float(G.next_handle)
+                G.next_handle += 1
+                G.events[h] = {"kind": kind, "cb": cb, "args": args, "lua": lua}
+                if isinstance(cb, str) and lua.globals.get(cb) is None:
+                    G.missing_cbs.add(f"{cb} ({kind})")
+                return (h,)
+            return f
+
+        def cancel(h=None, *_):
+            G.events.pop(h, None)
+            return (None,)
+
+        def timer(cb=None, mode=None, secs=0, *_):
+            h = float(G.next_handle)
+            G.next_handle += 1
+            G.seq += 1
+            G.events[h] = {"kind": "timer", "cb": cb, "args": (), "lua": lua,
+                           "due": G.time + float(secs or 0), "seq": G.seq}
+            return (h,)
+
+        def later(cb, secs, *args):
+            if cb is None:
+                return
+            G.seq += 1
+            G.events[float(G.next_handle)] = {"kind": "timer", "cb": cb, "args": args, "lua": lua,
+                                              "due": G.time + secs, "seq": G.seq}
+            G.next_handle += 1
+
+        def fade_in(t=0, cb=None, *_):
+            G.black = False
+            later(cb, float(t or 0))
+            return ()
+
+        def fade_out(t=0, cb=None, *_):
+            G.black = True
+            later(cb, float(t or 0))
+            return ()
+
+        def win(cb=None, *a):
+            rec("Desktop_BeginWinSequence", cb)
+            G.flags.add("win")
+            later(cb, 1.0)
+            return ()
+
+        def lose(no=None, yes=None, reason=None, *a):
+            rec("Desktop_BeginLoseSequence", reason)
+            G.flags.add("lose")
+            later(no, 1.0)
+            return ()
+
+        def verify_screen(cb=None, *a):
+            G.flags.add("win")
+            later(cb, 1.0)
+            return ()
+
+        def run_script(cb=None, name=None, *_):
+            name = _s(name)
+            G.mission_name = name
+            G.mission = G.new_state("mission")
+            G.close_cb = _s(cb)
+            if not G._run_in(G.mission, name):
+                return (False,)
+            G._hook_mission(G.mission)
+            G.invoke(G.mission, "ScriptInit")
+            return (True,)
+
+        def close(*_):
+            if lua.role == "mission":
+                G.closing = True
+            return ()
+
+        def read_data(*_):
+            t = LuaTable(dict(G.mission_data))
+            return (t,)
+
+        def write_data(t=None, *_):
+            if isinstance(t, LuaTable):
+                for k, v in t.d.items():
+                    G.mission_data[k] = v
+                for k in ("fContractFee", "fBonusFee"):
+                    v = t.get(k)
+                    if v is not None:
+                        G.mission_data[k] = v
+            return ()
+
+        def set_mission(asset=None, *_):
+            G.mission_data = {"fContractFee": _contract_fee(world.mission_ini, _s(asset)), "fBonusFee": 0.0}
+            return ()
+
+        def string_by_id(k=None, *_):
+            k = _s(k)
+            if k is None:
+                return ("",)
+            v = world.strings.get(k.lower())
+            if v is None:
+                if world.strings:
+                    G.missing_text.add(k)
+                return ("",)
+            return (v,)
+
+        def mail_post(mid=None, *_):
+            rec("Mail_Post", _s(mid))
+            return ()
+
+        def mail_delete(mid=None, *_):
+            rec("Mail_Delete", _s(mid))
+            return ()
+
+        def adjust_money(v=0.0, *a):
+            rec("Player_AdjustMoney", float(v or 0))
+            G.money += float(v or 0)
+            return ()
+
+        def remove(a=None, *_):
+            rec("Actor_Remove", _s(a))
+            G.removed.add(_s(a))
+            return ()
+
+        def spawn(template=None, name=None, *a):
+            if name is not None:
+                G.spawned.add(_s(name))
+                G.removed.discard(_s(name))
+            return ()
+
+        def read_level(name=None, *_):
+            rec("Utility_ReadLevelFile", _s(name))
+            return ()
+
+        def unlock(t=None, *_):
+            rec("Shop_UnlockItem", _s(t))
+            G._unlock(_s(t), True)
+            return ()
+
+        def voice(sound=None, cb=None, *a):
+            rec("Audio_PlayVoiceoverCB", _s(sound))
+            later(cb, VOICE_SECONDS)
+            return (float(G.next_handle), VOICE_SECONDS)
+
+        def question(title=None, text=None, yesno=None, yes=None, no=None, *_):
+            later(yes, 0.5)
+            return ()
+
+        def flog(s=None, *_):
+            G.log.append(tostr(s))
+            if lua.role == "mission" or str(s).startswith("mission "):
+                G.notes.append(tostr(s))
+            return ()
+
+        engine = {
+            "Utility_DoesActorExist": exists, "Utility_GetActorAsInt": as_int,
+            "Utility_GetActorGuidString": lambda a=None, *_: (_s(a),),
+            "Actor_IsAlive": lambda a=None, *_: (exists(a)[0] and _s(a) not in G.dead,),
+            "Actor_IsSubdued": lambda a=None, *_: (_s(a) in G.subdued,),
+            "Ai_IsPassenger": lambda a=None, *_: (_s(a) in G.passengers,),
+            "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else 100.0,),
+            "Actor_GetMaxHitPoints": lambda *_: (100.0,),
+            "Boundary_GetEnclosingBoundaries": zones_of,
+            "Event_CancelEvent": cancel, "Event_RelativeTimer": timer,
+            "Cinematic_FadeIn": fade_in, "Cinematic_FadeOut": fade_out,
+            "Desktop_BeginWinSequence": win, "Desktop_BeginLoseSequence": lose,
+            "Desktop_BeginVerify": verify_screen,
+            "Utility_RunLuaScript": run_script, "Utility_CloseThisScript": close,
+            "Utility_ReadMissionData": read_data, "Utility_WriteMissionData": write_data,
+            "Utility_SetCurrentMissionData": set_mission,
+            "Utility_GetStringById": string_by_id,
+            "Mail_Post": mail_post, "Mail_Delete": mail_delete,
+            "Player_AdjustMoney": adjust_money,
+            "Actor_Remove": remove, "Mission_Spawn": spawn,
+            "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
+            "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
+            "Foundry_Log": flog,
+            # into the calling script's own Lua state (each script has one)
+            "Utility_LoadUtilityScript": lambda name=None, *_: (G._run_in(lua, _s(name)), ())[1],
+            "TRUE": True, "FALSE": False,
+        }
+        # every event the game's scripts register: recorded (those the world
+        # models are called back when their condition holds)
+        for name in self.retail_called:
+            if name.startswith("Event_") and name not in engine:
+                engine[name] = register(name)
+        for name in ("Event_ActorHitPointsLessThan", "Event_ActorInBoundary", "Event_AiIsPassenger",
+                     "Event_ActorToActorProximity", "Event_OdfHitPointsLessThan", "Event_ActorUsed",
+                     "Event_AlarmUsed", "Event_ActorIsHostileToward", "Event_ActorSpottedTrespassing",
+                     "Event_ActorIsSubdued", "Event_ActorCaptured", "Event_ActorVerified"):
+            if name not in engine:
+                engine[name] = register(name)
+        g.update(engine)
+
+    def _hook_mission(self, lua):
+        """The mission's post_MissionComplete and post_InitialNotifications,
+        noted when the game's mission.lua calls them."""
+        for name in ("post_MissionComplete", "post_InitialNotifications", "post_MissionFailure"):
+            f = lua.globals.get(name)
+            if f is None:
+                continue
+
+            def wrapped(*args, _f=f, _n=name):
+                self.flags.add(_n)
+                return tuple(lua.call_value(_f, list(args), 0))
+            lua.globals[name] = wrapped
+
+    # ------------------------------------------------------------ the world changes
+    def fire_ready(self):
+        """Call back every event whose condition holds now (and the one-moment
+        ones that just happened); again until none does."""
+        for _ in range(50):
+            fired = False
+            pulses, self.pulses = self.pulses, []
+            for h, e in sorted(self.events.items()):
+                if h not in self.events or e["kind"] == "timer":
+                    continue
+                out = self._ready(e, pulses)
+                if out is None:
+                    continue
+                if not e.get("repeat") and not (e["kind"] == "Event_OdfHitPointsLessThan"):
+                    self.events.pop(h, None)
+                fired = True
+                if e["lua"] is self.mission or e["lua"] is self.master:
+                    self.invoke(e["lua"], e["cb"], *out)
+            if not fired and not self.pulses:
+                return
+
+    def _ready(self, e, pulses):
+        k, a = e["kind"], [(_s(x) if isinstance(x, str) else x) for x in e["args"]]
+        who = a[0] if a else None
+        if k == "Event_ActorHitPointsLessThan":
+            return (who,) if who in self.dead else None
+        if k == "Event_ActorIsSubdued":
+            return (who,) if who in self.subdued else None
+        if k == "Event_ActorCaptured":
+            return (who,) if who in self.captured else None
+        if k == "Event_ActorVerified":
+            return (who,) if who in self.verified else None
+        if k == "Event_ActorInBoundary":
+            zone = a[1] if len(a) > 1 else None
+            inside = truthy(a[2]) if len(a) > 2 else True
+            if inside:
+                return (who, zone) if zone in self.zones.get(who, ()) else None
+            return (who, zone) if ("left", who, zone) in pulses else None
+        if k == "Event_AiIsPassenger":
+            want = truthy(a[1]) if len(a) > 1 else True
+            if want:
+                return (who, True) if who in self.passengers else None
+            return (who, False) if ("out", who) in pulses else None
+        if k == "Event_ActorToActorProximity":
+            other = a[1] if len(a) > 1 else None
+            want = truthy(a[3]) if len(a) > 3 else True
+            pair = {who, other}
+            if want and "player0" in pair and (pair - {"player0"}) & self.near:
+                return (who, other, 1.0, True)
+            return None
+        if k == "Event_OdfHitPointsLessThan":
+            hits = [p for p in pulses if p[0] == "odf" and p[1] == who]
+            return (who, 0.0, True, "sim_" + str(who), 1) if hits else None
+        if k == "Event_ActorUsed":
+            return (who,) if ("used", who) in pulses else None
+        if k == "Event_AlarmUsed":
+            return (who,) if ("alarm", who) in pulses else None
+        if k == "Event_ActorIsHostileToward":
+            return (who, "player0") if ("hostile", who) in pulses else None
+        if k == "Event_ActorSpottedTrespassing":
+            faction = a[1] if len(a) > 1 else None
+            return ("player0", faction) if ("spotted", faction) in pulses else None
+        return None
+
+    def advance(self, seconds):
+        """Time passes: timers come due (each settles the world after)."""
+        end = self.time + seconds
+        while True:
+            self.fire_ready()
+            due = [(e["due"], e["seq"], h) for h, e in self.events.items() if e["kind"] == "timer" and e["due"] <= end]
+            if not due:
+                break
+            t, _, h = min(due)
+            e = self.events.pop(h)
+            self.time = max(self.time, t)
+            self.invoke(e["lua"], e["cb"], *e["args"])
+        self.time = end
+        self.fire_ready()
+
+    def enter(self, who, zone):
+        self.zones.setdefault(who, set()).add(zone)
+
+    def leave(self, who, zone):
+        self.zones.setdefault(who, set()).discard(zone)
+        self.pulses.append(("left", who, zone))
+
+    def kill(self, who):
+        if who not in self.dead:
+            self.dead.add(who)
+            self.passengers.discard(who)
+
+    # ------------------------------------------------------------ looking
+    def mission_globals(self):
+        return self.mission.globals if self.mission else {}
+
+    def player_events(self, cbs):
+        """Zones the player is listened for entering, by these callbacks."""
+        out = []
+        for e in list(self.events.values()):
+            if e["kind"] == "Event_ActorInBoundary" and e["cb"] in cbs and e["args"] \
+                    and _s(e["args"][0]) == "player0" and (len(e["args"]) < 3 or truthy(e["args"][2])):
+                out.append(_s(e["args"][1]))
+        return out
+
+
+def _contract_fee(ini, asset):
+    from .missions import section_value
+    if not ini or not asset:
+        return 0.0
+    v = section_value(ini, asset, "ContractFee")
+    try:
+        return float(v) if v is not None else 0.0
+    except ValueError:
+        return 0.0
+
+
+# ---------------------------------------------------------------- driving
+
+def _act(g, o):
+    """Do what a running objective asks, as a player would."""
+    kind = _s(o.get("kind"))
+    targets = [_s(t) for t in _items(o.get("targets"))]
+    live = [t for t in targets if t not in g.dead and t not in g.removed]
+    zone = _s(o.get("zone"))
+    if kind == "goto":
+        g.enter("player0", zone)
+    elif kind == "destroy" or kind == "verify":
+        for t in live:
+            g.kill(t)
+            if kind == "verify":
+                g.verified.add(t)
+    elif kind == "escort":
+        for t in live:
+            g.enter(t, zone)
+    elif kind == "deliver":
+        g.enter(_s(o.get("vehicle")), zone)
+    elif kind == "subdue":
+        for t in live:
+            g.subdued.add(t)
+            if truthy(o.get("extract")):
+                g.captured.add(t)
+            if o.get("dzone") is not None:
+                g.passengers.add(t)
+                g.enter(t, _s(o.get("dzone")))
+    elif kind == "hold":
+        g.enter("player0", zone)
+        g.advance(float(o.get("seconds") or 0) + 2)
+    elif kind == "use":
+        for t in live:
+            g.pulses.append(("used", t))
+    elif kind == "defend":
+        g.advance(float(o.get("seconds") or 0) + 2)
+    elif kind == "collect":
+        for t in live:
+            g.removed.add(t)
+    elif kind == "kill":
+        for k in _items(o.get("kinds")):
+            for _ in range(int(float(o.get("need") or 1))):
+                g.pulses.append(("odf", _s(k)))
+    elif kind == "board":
+        for t in live:
+            g.passengers.add(t)
+
+
+def _visit_moments(g):
+    """The player goes where the contract's moments wait: their zones, and
+    near everyone a "near" moment (or a verify target) waits on."""
+    for z in g.player_events(MOMENT_ZONES):
+        g.enter("player0", z)
+    for e in list(g.events.values()):
+        if e["kind"] == "Event_ActorToActorProximity" and e["args"]:
+            a = [_s(x) for x in e["args"][:2]]
+            if "player0" in a:
+                g.near |= set(a) - {"player0"}
+
+
+def _active(g):
+    act = _tbl(g.mission_globals().get("tFoundryActive"))
+    if not act:
+        return []
+    out = []
+    for k in sorted(act.d.keys(), key=str):
+        o = act.get(k)
+        if isinstance(o, LuaTable) and not truthy(o.get("done")) and o.get("waitFor") is None:
+            out.append(o)
+    return out
+
+
+def _progress(g):
+    return (len(g.notes), len(g.calls), g.time >= 0 and len(g.flags))
+
+
+def play(g, stop=None):
+    """Drive the running contract until it ends, stalls or `stop()` says.
+    Returns None when it ended, else what it stalled on."""
+    still = 0
+    for _ in range(MAX_PASSES):
+        if g.mission is None or "closed" in g.flags or "lose" in g.flags:
+            return None
+        if stop and stop():
+            return None
+        before = (len(g.notes), len(g.flags), len(g.calls))
+        for o in _active(g):
+            name = _s(o.get("name"))
+            since = g.started.setdefault(name, g.time)
+            if g.time - since >= PACE:
+                _act(g, o)
+        _visit_moments(g)
+        g.advance(2.0)
+        if (len(g.notes), len(g.flags), len(g.calls)) == before and not any(
+                g.time - g.started.get(_s(o.get("name")), g.time) < PACE + 2 for o in _active(g)):
+            still += 1
+            if still >= 4:
+                break
+        else:
+            still = 0
+    if g.mission is None or "closed" in g.flags:
+        return None
+    running = [f"{_s(o.get('name'))} ({_s(o.get('kind'))})" for o in _active(g)]
+    waiting = []
+    act = _tbl(g.mission_globals().get("tFoundryActive"))
+    for k in (list(act.d.keys()) if act else []):
+        o = act.get(k)
+        if isinstance(o, LuaTable) and not truthy(o.get("done")) and o.get("waitFor") is not None:
+            waiting.append(f"{_s(o.get('name'))} waits for {_s(o.get('waitFor'))}")
+    what = ", ".join(running + waiting) or "no objective running"
+    return what
+
+
+# ---------------------------------------------------------------- one contract
+
+class Contract:
+    def __init__(self, asset_id, giver, play_map):
+        self.id, self.giver, self.play_map = asset_id, giver, play_map
+
+
+def contracts_in(scripts):
+    """Every contract a build's scripts have: [(id, its source)], from the
+    generated mission scripts."""
+    out = []
+    for key, src in scripts.items():
+        m = re.search(r"^-- ([a-z0-9]+_(?:allies|china|mafia|sk)\d+): " + re.escape(GENERATED), src or "", re.M)
+        if m:
+            out.append((m.group(1), src))
+    return sorted(out)
+
+
+def _contract_rows(scripts):
+    """foundry_contracts' rows: {id: {map, play, faction, number}}."""
+    src = scripts.get(name_hash("foundry_contracts")) or ""
+    rows = {}
+    for m in re.finditer(r"\{ id = '([^']+)', map = '([^']*)', faction = '([^']*)', number = (\d+)(.*?)\},?$", src, re.M):
+        play = re.search(r"play = '([^']+)'", m.group(5))
+        rows[m.group(1)] = {"map": m.group(2), "faction": m.group(3), "number": int(m.group(4)),
+                            "play": play.group(1) if play else None}
+    return rows
+
+
+def start(g, cid, rows):
+    """Start a contract as its giver's yes does. Returns a problem or None."""
+    row = rows.get(cid)
+    q, f, n = MISSION_RE.match(cid).groups()
+    g.scribble.update({"chapter": "%f" % 1, "SkipTo_Chapter": "%f" % 1})
+    if row and row.get("play"):
+        g.load_level(row["play"])
+        if g.master.globals.get(f"foundry_Start_{cid}") is None:
+            return f"foundry_contracts has no foundry_Start_{cid} on {row['play']}"
+        g.invoke(g.master, f"foundry_Start_{cid}")
+        if g.mission is None:
+            said = g.scribble.get("foundry_map_start")
+            return f"its script didn't start ({said or 'no start noted'})"
+        return None
+    # on a game map (SW): the mission's script straight away, as
+    # DebugSkipToMission starts it there
+    g.load_level(q if q in GAME_MAPS else "sw")
+    util = g.new_state("util")
+    g._run_in(util, "util_misc")
+    seq = None
+    fn = util.globals.get("util_MissionAssetNumToMissionSeqNum")
+    if fn is not None:
+        try:
+            r = util.call_value(fn, [q, f, float(n)], 0)
+            seq = r[0] if r else None
+        except LuaError as e:
+            return f"util_MissionAssetNumToMissionSeqNum: {e}"
+    if seq is None:
+        return f"not in the {f} {q} arc (util_misc)"
+    g.scribble.update({"SkipTo_Map": q, "current_faction": f, f"current_{f}_mission": "%f" % float(seq),
+                       "mission_accepted": "%f" % 1})
+    g.master.globals["Utility_RunLuaScript"](None, cid)
+    return None
+
+
+def _results(g, cid, src_globals):
+    """What a completed run must have done."""
+    bad = []
+    if "post_MissionComplete" not in g.flags:
+        bad.append("never reached post_MissionComplete")
+        return bad
+    posts = [a[0] for n, a in g.calls if n == "Mail_Post"]
+    deletes = [a[0] for n, a in g.calls if n == "Mail_Delete"]
+    money = sum(a[0] for n, a in g.calls if n == "Player_AdjustMoney")
+    unlocked = {str(a[0]).lower() for n, a in g.calls if n == "Shop_UnlockItem"}
+    removed = {a[0] for n, a in g.calls if n == "Actor_Remove"}
+    if money <= 0:
+        bad.append("no payout (Player_AdjustMoney never paid; ContractFee in mission.ini?)")
+    done = _s(src_globals.get("sFoundryDoneMail"))
+    if done and done not in posts:
+        bad.append(f"the follow-up mail {done} wasn't posted")
+    for m in _items(src_globals.get("tFoundryDeleteMails")):
+        if _s(m) not in deletes:
+            bad.append(f"the mail {_s(m)} wasn't taken back")
+    for a in _items(src_globals.get("tFoundryRemove")):
+        if _s(a) not in removed and g.world.known and _s(a).lower() in g.world.actors:
+            bad.append(f"{_s(a)} wasn't removed")
+    for u in _items(src_globals.get("tFoundryUnlocks")):
+        if _s(u).lower() not in unlocked:
+            bad.append(f"the shop item {_s(u)} wasn't unlocked")
+    for i, r in enumerate(_items(src_globals.get("tFoundryRadio")), 1):
+        if not truthy(r.get("said")):
+            bad.append(f"radio line {i} ({_s(r.get('when'))}{' ' + _s(r.get('after') or r.get('zone')) if r.get('after') or r.get('zone') else ''}) never came")
+    for i, w in enumerate(_items(src_globals.get("tFoundryWaves")), 1):
+        if not truthy(w.get("loaded")):
+            bad.append(f"wave {i} ({_s(w.get('layer'))}) never came")
+    for i, o in enumerate(_items(src_globals.get("tFoundryOrders")), 1):
+        if not truthy(o.get("given")):
+            bad.append(f"order {i} ({_s(o.get('act'))} to {_s(o.get('squad'))}) never given")
+    for i, o in enumerate(_items(src_globals.get("tFoundryObjectives")), 1):
+        if not truthy(o.get("done")):
+            bad.append(f"main objective {_s(o.get('name'))} ({_s(o.get('kind'))}) not done")
+    return bad
+
+
+def _mail_problems(g):
+    out = []
+    if not g.world.emails:
+        return out
+    for n, a in g.calls:
+        if n != "Mail_Post" or not a[0]:
+            continue
+        mail = g.world.emails.get(str(a[0]).lower())
+        if mail is None:
+            out.append(f"posts the mail {a[0]}, which emails.ini doesn't have")
+            continue
+        for part, key in zip(("subject", "body"), mail):
+            if not key:
+                out.append(f"the mail {a[0]} has no {part}")
+            elif g.world.strings and not g.world.strings.get(key.lower()):
+                out.append(f"the mail {a[0]}'s {part} ({key}) has no text: it shows blank")
+    return sorted(set(out))
+
+
+def _names(globals_, world):
+    """Names the contract's tables give that the build's layers don't have."""
+    if not world.known:
+        return []
+    out = set()
+
+    def actor(n, what):
+        if n and n.lower() not in world.actors:
+            out.add(f"{what} {n!r} isn't in the build's layers")
+
+    def zone(n, what):
+        if n and n.lower() not in world.zones:
+            out.add(f"{what} zone {n!r} isn't in the build's layers")
+    for tname in ("tFoundryObjectives", "tFoundryBonus"):
+        for o in _items(globals_.get(tname)):
+            what = f"objective {_s(o.get('name'))}"
+            for t in _items(o.get("targets")):
+                actor(_s(t), what + " target")
+            actor(_s(o.get("vehicle")), what + " vehicle")
+            for k in ("zone", "dzone", "rzone"):
+                zone(_s(o.get(k)), what)
+    for i, f in enumerate(_items(globals_.get("tFoundryFail")), 1):
+        for t in _items(f.get("targets")):
+            actor(_s(t), f"fail condition {i} target")
+        if _s(f.get("kind")) in ("leave", "escapes"):
+            zone(_s(f.get("zone")), f"fail condition {i}")
+        zone(_s(f.get("fzone")), f"fail condition {i}'s start")
+    for tname, what in (("tFoundryRadio", "radio line"), ("tFoundryWaves", "wave"), ("tFoundryOrders", "order"),
+                        ("tFoundryMusic", "music"), ("tFoundryWeather", "weather")):
+        for i, r in enumerate(_items(globals_.get(tname)), 1):
+            zone(_s(r.get("zone")), f"{what} {i}")
+    for i, o in enumerate(_items(globals_.get("tFoundryOrders")), 1):
+        for m in _items(o.get("members")):
+            actor(_s(m), f"order {i} member")
+        if _s(o.get("act")) == "board":
+            actor(_s(o.get("vehicle")), f"order {i} vehicle")
+        to = _s(o.get("to"))
+        if to and _s(o.get("act")) == "path" and to.lower() not in world.paths:
+            out.add(f"order {i}'s path {to!r} isn't in the build's layers")
+        if to and _s(o.get("act")) == "move" and to.lower() not in world.paths and len(to) > 1:
+            out.add(f"order {i}'s point set {to!r} isn't in the build's layers")
+    for i, w in enumerate(_items(globals_.get("tFoundryWaves")), 1):
+        layer = _s(w.get("layer"))
+        if layer and layer.lower().strip("\\").split("\\")[-1] not in world.layers:
+            out.add(f"wave {i}'s layer {layer!r} isn't in the build")
+    for t in _items(globals_.get("tFoundryRemove")):
+        actor(_s(t), "\"remove\"")
+    return sorted(out)
+
+
+def _code_problems(g, known_engine):
+    out = []
+    for name in sorted(g.stubbed_calls):
+        if name in g.retail_defined:
+            out.append(f"calls {name}, a function of a game script it didn't load")
+        elif name not in known_engine:
+            out.append(f"calls {name}, which the game doesn't have")
+    out += [f"an event calls back {c}, which isn't defined" for c in sorted(g.missing_cbs)]
+    out += [f"Lua error: {e}" for e in g.errors]
+    return out
+
+
+class Report:
+    def __init__(self, cid):
+        self.id = cid
+        self.problems, self.notes, self.steps = [], [], []
+
+    @property
+    def ok(self):
+        return not self.problems
+
+
+def _new_game(scripts, world, retail):
+    return ContractGame(scripts, world, retail["called"], retail["defined"])
+
+
+def test_contract(cid, scripts, world, retail, rows):
+    """One contract: started, played to completion, then a failure run for
+    each fail condition. Returns a Report."""
+    rep = Report(cid)
+    g = _new_game(scripts, world, retail)
+    err = start(g, cid, rows)
+    if err:
+        rep.problems.append(f"start: {err}")
+        rep.problems += _code_problems(g, retail["engine"])
+        return rep
+    g.advance(5.0)
+    if "post_InitialNotifications" not in g.flags:
+        rep.problems.append("its objectives never started (post_InitialNotifications wasn't called)")
+    mg = dict(g.mission_globals()) if g.mission else {}
+    stalled = play(g)
+    if stalled:
+        rep.problems.append(f"stalled at {stalled}; last steps: {' | '.join(n.split(': ', 1)[-1] for n in g.notes[-4:])}")
+    elif "lose" in g.flags:
+        rep.problems.append(f"failed on its own: {' | '.join(n.split(': ', 1)[-1] for n in g.notes[-3:])}")
+    else:
+        g.advance(10.0)
+        rep.problems += _results(g, cid, mg)
+        row = rows.get(cid)
+        if row and row.get("play") and g.scribble.get(f"foundry_done_{cid}") is None:
+            rep.problems.append("done, but foundry_contracts didn't note it (foundry_done_" + cid + ")")
+    rep.problems += _mail_problems(g)
+    rep.problems += _names(mg, world)
+    rep.problems += _code_problems(g, retail["engine"])
+    if g.missing_text:
+        rep.notes.append("text it asks for that the build doesn't have: " + ", ".join(sorted(g.missing_text)[:6]))
+    rep.steps = [n.split(": ", 1)[-1] if n.startswith("mission ") else n for n in g.notes]
+    paid = sum(a[0] for n, a in g.calls if n == "Player_AdjustMoney")
+    rep.steps.append(f"[sim] {g.time:.0f} s; paid {paid:,.0f}; mails "
+                     + (", ".join(str(a[0]) for n, a in g.calls if n == "Mail_Post") or "none")
+                     + "; unlocked " + (", ".join(str(a[0]) for n, a in g.calls if n == "Shop_UnlockItem") or "none")
+                     + "; level " + str(g.level))
+    # each fail condition on a run of its own
+    for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
+        rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
+    return rep
+
+
+def _fail_run(cid, i, scripts, world, retail, rows, rep):
+    g = _new_game(scripts, world, retail)
+    if start(g, cid, rows):
+        return []
+    g.advance(5.0)
+
+    def cond():
+        t = _tbl(g.mission_globals().get("tFoundryFail"))
+        return t.get(i) if t else None
+
+    def armed():
+        f = cond()
+        return f is not None and truthy(f.get("armed"))
+    play(g, stop=armed)
+    f = cond()
+    if f is None or not truthy(f.get("armed")):
+        rep.notes.append(f"fail condition {i} ({_s(f.get('kind')) if f else '?'}) was never armed in a full run")
+        return []
+    kind = _s(f.get("kind"))
+    targets = [_s(t) for t in _items(f.get("targets"))]
+    if kind == "dies":
+        g.kill(targets[0])
+    elif kind == "alarm":
+        g.pulses.append(("alarm", targets[0]))
+    elif kind == "hostile":
+        g.pulses.append(("hostile", targets[0]))
+    elif kind == "spotted":
+        g.pulses.append(("spotted", _s(f.get("faction"))))
+    elif kind == "escapes":
+        g.enter(targets[0], _s(f.get("zone")))
+    elif kind == "timer":
+        g.advance(float(f.get("seconds") or 0) + 5)
+    elif kind == "leave":
+        g.enter("player0", _s(f.get("zone")))
+        g.leave("player0", _s(f.get("zone")))
+    g.advance(5.0)
+    if "lose" not in g.flags:
+        return [f"fail condition {i} ({kind}) happened, but the contract didn't fail"]
+    return [f"fail run {i} ({kind}): {p}" for p in _code_problems(g, retail["engine"])]
+
+
+def retail_names(scripts_retail):
+    """The game's Lua: names its scripts define, and those they call that no
+    script defines (the engine's own functions)."""
+    defined, called = set(), set()
+    for src in scripts_retail.values():
+        try:
+            d, c, cb = luacheck.names(src)
+        except Exception:
+            continue
+        defined |= set(d)
+        called |= {n for n, _ in c} | {n for n, _ in cb}
+    engine = (called - defined) | set(luacheck.PLUGIN_COMMANDS)
+    return {"defined": defined, "called": called, "engine": engine}
+
+
+def run(build, retail=None, only=None, side=True, map_=None, verbose=False):
+    """Test every contract in a build. build: its output folder; retail: the
+    game's DATAxbox (for its scripts' names; default: the build's own
+    archives). Returns (problem count, report lines)."""
+    scripts = built_scripts(build)
+    base = built_scripts(retail) if retail else scripts
+    names = retail_names({k: v for k, v in base.items() if GENERATED not in (v or "")})
+    world = BuildWorld.read(build)
+    rows = _contract_rows(scripts)
+    lines, bad = [], 0
+    for cid, _src in contracts_in(scripts):
+        if only and not any(re.fullmatch(p.replace("*", ".*"), cid) for p in only):
+            continue
+        try:
+            rep = test_contract(cid, scripts, world, names, rows)
+        except Exception as e:          # the harness's own trouble: reported, not hidden
+            rep = Report(cid)
+            rep.problems.append(f"the test itself broke: {type(e).__name__}: {e}")
+        bad += not rep.ok
+        lines.append(f"{'ok ' if rep.ok else 'BAD'} {cid}" + ("" if rep.ok else f": {len(rep.problems)} problem(s)"))
+        lines += [f"    {p}" for p in rep.problems]
+        lines += [f"    note: {n}" for n in rep.notes]
+        if verbose:
+            lines += [f"      {s}" for s in rep.steps]
+    if side and map_:
+        from .gamesim import side_contracts
+        p2, r2 = side_contracts(scripts, map_)
+        lines += r2
+        lines += [f"    {p}" for p in p2]
+        bad += len({p.split(':', 1)[0] for p in p2})
+    return bad, lines

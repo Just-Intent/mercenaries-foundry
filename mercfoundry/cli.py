@@ -297,6 +297,17 @@ def cmd_mod_sim(args):
     return 1 if problems else 0
 
 
+def cmd_mod_test_contracts(args):
+    """mod test-contracts: contracttest.run on a build."""
+    from .contracttest import run
+    bad, lines = run(args.out, retail=args.retail, only=args.only, map_=(args.map or "").lower() or None,
+                     verbose=args.verbose)
+    for line in lines:
+        print(line)
+    print("all contracts ok" if not bad else f"{bad} contract(s) with problems")
+    return 1 if bad else 0
+
+
 def cmd_mod_build(args):
     from . import buildcache, modbuild, verify as verifier
     buildcache.configure(buildcache.default_folder())
@@ -973,6 +984,17 @@ def main(argv=None):
     m.set_defaults(fn=cmd_mod_sim)
     m.add_argument("out", help="a mod build's output folder (its assets.dsk)")
     m.add_argument("--map", required=True, help="the new map to travel to (it needs a pilot on SW)")
+    m = modsub.add_parser("test-contracts", help="play every contract in a built mod through against a stand-in "
+                                                 "for the game: its start, objectives, payout, mails and fail "
+                                                 "conditions (exits 1 on a problem)")
+    m.set_defaults(fn=cmd_mod_test_contracts)
+    m.add_argument("out", help="a mod build's output folder (its assets.dsk)")
+    m.add_argument("--retail", help="the game's DATAxbox (its scripts tell which functions the game has; "
+                                    "default: the build's own)")
+    m.add_argument("--only", action="append", metavar="ID",
+                   help="only this contract (wildcards ok, e.g. sw_sk2*); repeatable")
+    m.add_argument("--map", help="also start, win and lose this map's side contracts (as mod sim does)")
+    m.add_argument("-v", "--verbose", action="store_true", help="each contract's steps too")
     m = modsub.add_parser("pack", help="copy a mod with game-derived files rewritten as changes, for sharing")
     m.set_defaults(fn=cmd_mod_pack)
     m.add_argument("folder", help="mod project folder")
@@ -1123,7 +1145,11 @@ def main(argv=None):
     s = add("hash", cmd_hash, "hash names the way the game does"); s.add_argument("names", nargs="+")
 
     args = p.parse_args(argv)
-    args.fn(args)
+    # 0.426: a command's return is the exit code (mod sim's and
+    # test-contracts' 1 on a problem were dropped, so a check always passed)
+    code = args.fn(args)
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

@@ -267,6 +267,19 @@ Tested in game (2026-11-15): a radio line's text, a bonus objective shown on its
 
 The editor's Check (`modbuild.check_mission`, `GET /api/missions/check/<id>`) runs these checks on a saved mission without building.
 
+### Testing contracts without the game
+
+`python -m mercfoundry mod test-contracts <build> --retail <DATAxbox> [--map <new map>] [--only <id>] [-v]` (0.426, `mercfoundry/contracttest.py`) plays every contract in a built mod against a stand-in for the game, and exits 1 if any has a problem:
+
+- **Start**: as the giver's yes starts it (free roam on its map, `foundry_Start_<id>`, the level again, the map's script running the contract's in its own Lua state), with the game's own mission scripts from the build.
+- **Played through**: each running objective is done as a player would, 15 s after it starts (its zone entered, targets killed, subdued, used, boarded or brought in, its clock run down); the player also visits every zone a moment waits on and comes near every squad a "near" moment watches. The contract must reach `post_MissionComplete`, pay (mission.ini's ContractFee), post its follow-up mail, take back `delete_mails`, remove `remove`, unlock `unlocks`, and every radio line, wave and order must have come. It must also be noted done in `foundry_contracts`.
+- **Fail runs**: each fail condition gets a run of its own. Once it's armed it happens (the protected one dies, the clock runs out, the player leaves the zone, the alarm, spotted, hostile, escapes), and the contract must fail. One never armed in a full run is a note.
+- **Names**: every actor, zone, path and layer the contract's tables name must be in the build's layers. An `"unnamed": true` layer (the GIS buildings) has no names in game, so its objects can't be targets.
+- **Code**: Lua errors; calls to a function the game doesn't have, or one from a game script the contract didn't load; event callbacks that aren't defined; mails missing from emails.ini or whose subject or body text is missing (blank in game).
+- `--map` also starts, wins and loses that map's side contracts, as `mod sim` does.
+
+Each contract gets a line (`ok`, or `BAD` with its problems; `-v` adds its steps). The engine is a stand-in, so AI, physics, whether a squad really follows and the game's crashes still need a playtest.
+
 ### Mission givers
 
 A mission file's `"contact"` decides who offers it:
