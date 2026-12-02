@@ -82,8 +82,52 @@ export function createMapSettings(ctx) {
     await apply(map, '/api/maps/travel', {op: 'remove', to, index: p.index, on: map});
   }
 
+  // 0.435: the mod's layers on this map and their options (any map)
+  const LOAD_KINDS = 'model, animtable, texture...';
+  function layerOptions() {
+    const ls = st.layers || [];
+    if (!ls.length) return '';
+    return `<h3>Layer options</h3>
+      <p class="hint">The mod's layers on this map. On a new map a contract can bring a layer in ("opens after") or take it
+        away ("gone after": an outpost that changes hands).</p>
+      ${ls.map((l, i) => `<details class="mapset-layer" data-li="${i}"${st.openLayer === l.name ? ' open' : ''}><summary>${esc(l.name)}
+          <span class="hint">${l.objects} objects, ${l.encounters} encounters${l.mission ? ', a mission\'s' : ''}${l.after ? `, after ${esc(l.after)}` : ''}${l.until ? `, until ${esc(l.until)}` : ''}</span></summary>
+        <label class="field" title="Loaded only once this contract is done (a new map's layer)">Opens after <input data-lo="after" value="${esc(l.after || '')}" placeholder="(from the start) a contract id"></label>
+        <label class="field" title="Its named objects are removed once this contract is done (a new map's layer)">Gone after <input data-lo="until" value="${esc(l.until || '')}" placeholder="(never) a contract id"></label>
+        <label class="field">Note <input data-lo="note" value="${esc(l.note || '')}" placeholder="(for you: what it is, what made it)"></label>
+        <label class="field" title="Its objects are written without names, as retail's scenery is: the game's named-object table holds 2048"><input type="checkbox" data-lo="unnamed"${l.unnamed ? ' checked' : ''}> Objects without names</label>
+        <label class="field" title="Off: the objects it copies don't bring their source layers' load lists (each draws its own model)"><input type="checkbox" data-lo="copy_loads"${l.copy_loads === false ? '' : ' checked'}> Copy the sources' load lists</label>
+        <label class="field" title="What else loads with it, one kind a line: kind: name, name (${LOAD_KINDS})">Also loads<textarea rows="2" data-lo="loads">${esc(Object.entries(l.loads || {}).map(([k, v]) => `${k}: ${v.join(', ')}`).join('\n'))}</textarea></label>
+      </details>`).join('')}
+      <div class="buttons"><button id="mapset-layers-save">Save layer options</button></div>`;
+  }
+  const loadsOf = (text) => Object.fromEntries(String(text).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const i = l.indexOf(':');
+    return [l.slice(0, i).trim(), l.slice(i + 1).split(',').map((x) => x.trim()).filter(Boolean)];
+  }).filter(([k, v]) => k && v.length));
+  function readLayers() {
+    return Object.fromEntries([...$('mapset').querySelectorAll('.mapset-layer')].map((d) => {
+      const l = st.layers[+d.dataset.li];
+      const v = (k) => d.querySelector(`[data-lo="${k}"]`);
+      const loads = loadsOf(v('loads').value);
+      return [l.name, {after: v('after').value.trim() || null, until: v('until').value.trim() || null,
+                       note: v('note').value.trim() || null, unnamed: v('unnamed').checked || null,
+                       copy_loads: v('copy_loads').checked ? null : false, loads: Object.keys(loads).length ? loads : null}];
+    }));
+  }
+  async function putLayers(map, layers) {
+    try {
+      const out = await post('/api/layers/save', {map, layers});
+      if (st.map === map) { st.layers = out.layers; draw(); }
+      status(`Saved ${map}'s layer options`);
+    } catch (err) { status(err.message, true); }
+  }
+
   async function load(map) {
     st.map = map;
+    fetch(`/api/layers/${map}`).then((r) => r.json()).then((d) => {
+      if (st.map === map) { st.layers = d.layers || []; draw(); }
+    }).catch((e) => console.warn('layers:', e));
     try {
       const r = await fetch(`/api/mapsettings/${map}`);
       st.data = await r.json();
@@ -150,7 +194,7 @@ export function createMapSettings(ctx) {
           <label class="field">Heading <input id="mapset-pilot-heading" type="number" step="1" value="0"></label>
           <div class="buttons"><button id="mapset-pilot-add" title="The ground at the middle of the view">Put a pilot at the middle of the view</button></div>`;
       }
-      $('mapset-body').innerHTML = `<p class="hint">${esc(st.map)} is one of the game's maps.</p>${travel}${make}`;
+      $('mapset-body').innerHTML = `<p class="hint">${esc(st.map)} is one of the game's maps.</p>${travel}${layerOptions()}${make}`;
       return;
     }
     const s = d.start || {};
@@ -206,11 +250,15 @@ export function createMapSettings(ctx) {
       <div class="buttons"><button id="mapset-tunnel-add" title="Both ends at the middle of the view: move them with Set here">+ Tunnel</button></div>
       <div class="buttons"><button id="mapset-save">Save map settings</button></div>
       <p class="hint">Saved straight away (Undo puts the settings back); the next game start (through the launcher) uses them.</p>
+      ${layerOptions()}
       ${make}`;
     st.tunnels = clone(d.tunnels || []);
     drawTunnels();
   }
   $('mapset').addEventListener('input', (e) => { if (e.target.dataset.t !== undefined) readTunnel(e.target); });
+  $('mapset').addEventListener('toggle', (e) => {          // (toggle doesn't bubble: caught on the way down)
+    if (e.target.classList && e.target.classList.contains('mapset-layer') && e.target.open) st.openLayer = (st.layers[+e.target.dataset.li] || {}).name;
+  }, true);
   $('mapset').addEventListener('change', (e) => { if (e.target.dataset.t !== undefined) readTunnel(e.target); });
 
   $('mapset').addEventListener('click', async (e) => {
@@ -222,6 +270,14 @@ export function createMapSettings(ctx) {
     const here = () => viewCentre().map((v) => Math.round(v * 100) / 100);
     if (id === 'mapset-back-here') $('mapset-back-pos').value = here().join(', ');
     if (id === 'mapset-back-clear') $('mapset-back-pos').value = '';
+    if (id === 'mapset-layers-save') {
+      const map = st.map;
+      const before = Object.fromEntries((st.layers || []).map((l) => [l.name, Object.fromEntries(
+        ['after', 'until', 'note', 'unnamed', 'copy_loads', 'loads'].map((k) => [k, l[k] ?? null]))]));
+      const after = readLayers();
+      await putLayers(map, after);
+      remember && remember(`Saved ${map}'s layer options`, () => putLayers(map, before), () => putLayers(map, after));
+    }
     if (id === 'mapset-tunnel-add') {
       const p = here();
       st.tunnels.push({name: `tunnel${st.tunnels.length + 1}`, ends: [{position: p, heading: 0}, {position: [p[0] + 10, p[1], p[2]], heading: 0}]});

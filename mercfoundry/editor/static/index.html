@@ -540,6 +540,8 @@
         <label>Z <input id="ez" type="number" step="0.1"></label>
         <label id="eh-row">Heading <input id="eh" type="number" step="5"></label>
       </div>
+      <label class="field" id="enc-size-row" title="How many of the squad the game spawns (retail's squad size); empty: all its members">Squad size <input id="enc-size" type="number" min="1" step="1" placeholder="all its members"></label>
+      <label class="field" id="enc-set-row" title="Properties this member has of its own, beside its template's (Faction, GeometryFile, weapon_A...)">Its properties (one a line: Property = value)<textarea id="enc-set" rows="3"></textarea></label>
       <div class="buttons">
         <button id="enc-add-member">Add member</button>
         <button id="enc-add-point">Add spawn point</button>

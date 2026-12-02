@@ -243,6 +243,11 @@ export function createEncounters(ctx) {
     $('enc-add-member').hidden = !mod || !sel.member;
     $('enc-delete-squad').hidden = !mod || !sel.squad;
     $('enc-turn-row').hidden = !mod || !sel.squad;
+    // 0.435: a mod squad's size and a member's own properties
+    $('enc-size-row').hidden = !mod || !sel.squad || !!sel.added;
+    if (sel.squad) $('enc-size').value = sel.squad.size ?? '';
+    $('enc-set-row').hidden = !mod || !sel.member;
+    if (sel.member) $('enc-set').value = Object.entries(sel.member.set || {}).map(([k, v]) => `${k} = ${v}`).join('\n');
     $('enc-delete-enc').hidden = sel.source !== 'mod';
     $('enc-note').textContent = sel.added
       ? `The mod's squad in the game's encounter ${sel.enc.name}: its members are saved in encounters/${sel.file} `
@@ -270,6 +275,24 @@ export function createEncounters(ctx) {
     }
     markEdited(sel);
     select(sel);
+  }
+
+  function squadSize() {
+    const sel = st.selected;
+    if (!ours(sel) || !sel.squad) return;
+    const n = Math.round(+$('enc-size').value);
+    if ($('enc-size').value.trim() === '' || !(n > 0)) delete sel.squad.size; else sel.squad.size = n;
+    markEdited(sel);
+  }
+  function memberSet() {
+    const sel = st.selected;
+    if (!ours(sel) || !sel.member) return;
+    const set = Object.fromEntries($('enc-set').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const i = l.indexOf('=');
+      return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 1).trim()];
+    }).filter(([k]) => k));
+    if (Object.keys(set).length) sel.member.set = set; else delete sel.member.set;
+    markEdited(sel);
   }
 
   // ---------------------------------------------------------------- editing
@@ -599,6 +622,8 @@ export function createEncounters(ctx) {
   deleteSquad = undoable('Deleted a squad', deleteSquad);
   deleteEncounter = undoable('Deleted an encounter', deleteEncounter);
   fromPanel = undoable('Changed a squad member or spawn point', fromPanel);
+  squadSize = undoable('Changed a squad\'s size', squadSize);
+  memberSet = undoable('Changed a squad member\'s properties', memberSet);
   placeClick = undoable('Placed a squad or spawn point', placeClick);
   $('new-squad').onclick = startNewSquad;
   $('sq-file').addEventListener('change', fillEncounters);
@@ -615,6 +640,8 @@ export function createEncounters(ctx) {
   $('enc-delete-squad').onclick = deleteSquad;
   $('enc-delete-enc').onclick = deleteEncounter;
   for (const id of ['ex', 'ey', 'ez', 'eh']) $(id).addEventListener('change', fromPanel);
+  $('enc-size').addEventListener('change', () => squadSize());
+  $('enc-set').addEventListener('change', () => memberSet());
   $('show-squads').addEventListener('change', (e) => { st.show = e.target.checked; if (!st.show) select(null); rebuild(); });
 
   return {

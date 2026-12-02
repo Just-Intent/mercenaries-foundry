@@ -40,6 +40,12 @@ export function createDeck(ctx) {
     if (b) b.disabled = false;
   }
 
+  // keys the build doesn't read (a mod's tools keep their inputs there): kept as they are
+  const CARD_KEYS = new Set(['card', 'name', 'alias', 'role', 'bounty', 'description', 'bio', 'actor', 'layer', 'face', 'where', 'intel']);
+  const toolKeys = (c) => {
+    const ks = Object.keys(c).filter((k) => !CARD_KEYS.has(k));
+    return ks.length ? `<p class="hint">Also kept as they are (the build doesn't read them): ${ks.map(esc).join(', ')}.</p>` : '';
+  };
   function cardRow(f, rank) {
     const doc = f.doc;
     const c = (doc.cards || []).find((x) => String(x.card).toUpperCase() === rank) || {card: rank};
@@ -62,6 +68,14 @@ export function createDeck(ctx) {
           ${c.actor ? `<button data-find="${esc(c.actor)}" title="Look at it">Find</button>` : ''}</label>
         <label class="sky-row"><span>Layer</span><input data-k="layer" value="${esc(c.layer || '')}" placeholder="loaded while it's at large (optional)"></label>`
         : '<p class="hint">Face cards and aces come through contracts: a verify objective with this card.</p>'}
+      <label class="sky-row" title="Where he's said to be: goes in the intel mail made for him"><span>Whereabouts</span><input data-k="where" value="${esc(c.where || '')}" placeholder="(in the intel mail)"></label>
+      <label class="sky-row" title="The portrait file, if not deck/<suit><rank>.png"><span>Portrait file</span><input data-k="face" value="${esc(c.face || '')}" placeholder="deck/${esc(doc.suit || 'suit')}${num}.png"></label>
+      ${isNumber ? `<label class="check" title="The intel mail sent while he's at large (off: none)"><input type="checkbox" data-intel-on${c.intel === false ? '' : ' checked'}> Intel mail</label>
+        ${c.intel === false ? '' : `<label class="sky-row"><span>Subject</span><input data-intel="subject" value="${esc((c.intel || {}).subject || '')}" placeholder="(made from his name)"></label>
+          <label class="field">Body<textarea rows="3" data-intel="body" placeholder="(made from his name, alias, role, description and whereabouts)">${esc((c.intel || {}).body || '')}</textarea></label>
+          <label class="sky-row"><span>Sender</span><input data-intel="sender" value="${esc((c.intel || {}).sender || '')}" placeholder="mail.senders.techgal"></label>
+          <label class="sky-row" title="Sent once this contract is done (else when the suit's cards come in)"><span>Sent after</span><input data-intel="after" value="${esc((c.intel || {}).after || '')}" placeholder="(with the suit) a contract id"></label>`}` : ''}
+      ${toolKeys(c)}
       <div class="buttons"><label class="filebtn">Portrait PNG (128x128)<input type="file" accept="image/png" data-face="${rank}"></label></div>
     </details>`;
   }
@@ -94,6 +108,19 @@ export function createDeck(ctx) {
       <label class="sky-row"><span>Suit</span><select id="deck-suit">${d.suits.map((s) => `<option${doc.suit === s ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
       <label class="sky-row"><span>Map</span><select id="deck-map"><option value="">${d.maps.length === 1 ? `(${esc(d.maps[0])})` : 'choose'}</option>
         ${d.maps.map((m) => `<option${doc.map === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+      <label class="sky-row" title="Its number cards come in once this contract is done (its act begins)"><span>Comes in after</span><input id="deck-after" value="${esc(doc.after || '')}" placeholder="(from the start) a contract id"></label>
+      <label class="sky-row" title="Its act ends once this contract is done: cards still at large leave the map"><span>Gone after</span><input id="deck-until" value="${esc(doc.until || '')}" placeholder="(never) a contract id"></label>
+      <details class="deck-card"><summary><b>Unlock mail</b> <span class="hint">${doc.unlock_mail ? esc(doc.unlock_mail.subject || '') : 'none'}</span></summary>
+        <p class="hint">As retail's ace unlock: posted once the suit's intel reaches the mark.</p>
+        <label class="check"><input type="checkbox" id="deck-mail-on" ${doc.unlock_mail ? 'checked' : ''}> Send one</label>
+        ${doc.unlock_mail ? `<label class="sky-row"><span>Subject</span><input data-mail="subject" value="${esc(doc.unlock_mail.subject || '')}"></label>
+          <label class="field">Body<textarea rows="3" data-mail="body">${esc(doc.unlock_mail.body || '')}</textarea></label>
+          <label class="sky-row"><span>Sender</span><input data-mail="sender" value="${esc(doc.unlock_mail.sender || '')}" placeholder="mail.senders.techgal"></label>
+          <label class="sky-row"><span>Intel mark</span><input type="number" data-mail="mark" value="${esc(doc.unlock_mail.mark ?? '')}" placeholder="80"></label>
+          <label class="sky-row" title="A voice line played with it (bank.cue)"><span>Voice</span><input data-mail="vo" value="${esc(doc.unlock_mail.vo || '')}" placeholder="(none) bank.cue"></label>` : ''}
+      </details>
+      <label class="field">Note <textarea id="deck-note-text" rows="2" placeholder="(for you)">${esc(doc.note || '')}</textarea></label>
+      ${doc.faction ? `<p class="hint">Faction: ${esc(doc.faction)} (kept; the build doesn't read it).</p>` : ''}
       ${d.ranks.map((r) => cardRow(f, r)).join('')}
       <details class="deck-card"><summary><b>Other suits</b> <span class="hint">${others ? 'shown as a stand-in' : 'the game\'s'}</span></summary>
         <p class="hint">On this map, every card of a suit no deck here uses can show one stand-in name, bio and portrait.</p>
@@ -138,6 +165,30 @@ export function createDeck(ctx) {
       const c = card(doc, inp.closest('[data-rank]').dataset.rank);
       const v = inp.type === 'number' ? (inp.value === '' ? null : Math.round(+inp.value)) : inp.value.trim();
       if (v === '' || v === null) delete c[inp.dataset.k]; else c[inp.dataset.k] = v;
+      edited();
+    });
+    box.querySelectorAll('[data-intel-on]').forEach((inp) => inp.onchange = () => {
+      const c = card(doc, inp.closest('[data-rank]').dataset.rank);
+      if (inp.checked) delete c.intel; else c.intel = false;
+      edited(); draw();
+    });
+    box.querySelectorAll('[data-intel]').forEach((inp) => inp.onchange = () => {
+      const c = card(doc, inp.closest('[data-rank]').dataset.rank);
+      const i = c.intel && typeof c.intel === 'object' ? c.intel : {};
+      const v = inp.value.trim();
+      if (v) i[inp.dataset.intel] = v; else delete i[inp.dataset.intel];
+      if (Object.keys(i).length) c.intel = i; else delete c.intel;
+      edited();
+    });
+    for (const [id, k] of [['deck-after', 'after'], ['deck-until', 'until'], ['deck-note-text', 'note']]) {
+      const inp = $(id);
+      if (inp) inp.onchange = () => { const v = inp.value.trim(); if (v) doc[k] = id === 'deck-note-text' ? v : v.toLowerCase(); else delete doc[k]; edited(); };
+    }
+    const mailOn = $('deck-mail-on');
+    if (mailOn) mailOn.onchange = () => { if (mailOn.checked) doc.unlock_mail = {subject: '', body: ''}; else delete doc.unlock_mail; edited(); draw(); };
+    box.querySelectorAll('[data-mail]').forEach((inp) => inp.onchange = () => {
+      const k = inp.dataset.mail, v = inp.value.trim();
+      if (v === '') delete doc.unlock_mail[k]; else doc.unlock_mail[k] = k === 'mark' ? Math.round(+v) : v;
       edited();
     });
     box.querySelectorAll('[data-find]').forEach((b) => b.onclick = (e) => {

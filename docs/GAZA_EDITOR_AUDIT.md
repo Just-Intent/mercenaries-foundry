@@ -40,6 +40,10 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 
 - A Side contracts pane: challenges/*.json, every type and field.
 
+## Fixed in 0.436
+
+- Layer options (Map pane), squad size and member properties (encounters), the Deck's act, unlock mail and card intel.
+
 ## Still missing, in priority order
 
 1. ~~Mission top-level fields~~ (0.433).
@@ -52,10 +56,10 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 5. ~~Shop~~ (0.434, Map rules). shop {open, mood, items[...]} and shop_url. Written by make_shop.py.
 6. ~~Challenges pane~~ (0.435: Side contracts). Was: challenges/*.json, 38 in Gaza (destroy, race, deliver, homerun, taxi). Written by
    make_challenges.py.
-7. **Layer options:**
+7. ~~Layer options~~ (0.436). Was:
    - in mapset.js: after, until, loads, copy_loads, unnamed, note;
    - in encounters.js: squad size and member set.
-8. **Deck extras** (deck.js):
+8. ~~Deck extras~~ (0.436; look / model / textures / landmark / contract / offset / at are Gaza's tools' inputs, not read by the build: kept). Was:
    - faction, after, until, unlock_mail, note;
    - per card: where, look, model, textures, intel, landmark, contract, offset, at, portrait.
 9. **Model specs** (models.js):

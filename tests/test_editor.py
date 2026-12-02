@@ -715,3 +715,34 @@ class LivePaintTests(unittest.TestCase):
         self.assertLess(len(a), 1600)
         with self.assertRaises(ValueError):
             command_line({"op": "paint", "check": [1, 2], "patches": []})
+
+
+class LayerOptionsTests(unittest.TestCase):
+    """0.436: a layer's options from the Map pane (after, until, note,
+    unnamed, copy_loads, loads), checked and written into its file."""
+
+    def test_round_trip(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from mercfoundry.editor.scene import Scene
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "encounters").mkdir()
+            (root / "encounters" / "camp.json").write_text(json.dumps({"map": "ISLE", "load": "map", "objects": [{}],
+                                                                       "copy_loads": False}))
+            (root / "encounters" / "other.json").write_text(json.dumps({"map": "SW"}))
+            sc = Scene.__new__(Scene)
+            sc.mod = root
+            ls = sc.layer_options("isle")
+            self.assertEqual([(l["name"], l["copy_loads"], l["objects"]) for l in ls], [("camp", False, 1)])
+            got = sc.save_layer_options("isle", {"camp": {"after": "SW_SK22", "until": None, "note": "a camp", "unnamed": True,
+                                                          "copy_loads": None, "loads": {"model": ["a", "b"], "texture": []}}})
+            doc = json.loads((root / "encounters" / "camp.json").read_text())
+            self.assertEqual(doc, {"map": "ISLE", "load": "map", "objects": [{}], "after": "sw_sk22", "note": "a camp",
+                                   "unnamed": True, "loads": {"model": ["a", "b"]}})
+            self.assertEqual(got["layers"][0]["after"], "sw_sk22")
+            for bad in ({"camp": {"after": "not an id"}}, {"camp": {"loads": {"model": "a"}}}, {"camp": {"map": "x"}},
+                        {"other": {"note": "x"}}, {"nope": {"note": "x"}}):
+                with self.assertRaises(ValueError):
+                    sc.save_layer_options("isle", bad)

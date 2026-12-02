@@ -582,6 +582,63 @@ class Scene:
             lp.write_text(json.dumps(ld, indent=1) + "\n", encoding="utf-8")
         return self.map_settings(name)
 
+    LAYER_OPTIONS = ("after", "until", "note", "unnamed", "copy_loads", "loads")
+
+    def layer_options(self, map_name):
+        """0.435: the mod's layers on a map (encounters/*.json) and their
+        options: "after" / "until" (a contract begins or ends it, on a new map),
+        "note", "unnamed" (objects written without names), "copy_loads"
+        (false: the objects copied don't bring their source's load lists),
+        "loads" ({kind: [names]}: what else loads with it), and "load"."""
+        out = []
+        folder = self.mod / "encounters"
+        for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            if str(d.get("map") or "").lower() != map_name.lower():
+                continue
+            row = {"name": f.stem, "load": d.get("load"), "mission": (self.mod / "missions" / f.name).exists(),
+                   "objects": len(d.get("objects") or []), "encounters": len(d.get("encounters") or [])}
+            row.update({k: d[k] for k in self.LAYER_OPTIONS if k in d})
+            out.append(row)
+        return out
+
+    def save_layer_options(self, map_name, layers):
+        """layers: {layer name: {option: value or null}} (layer_options' keys):
+        set or remove them in encounters/<layer>.json, checked as the build
+        checks them."""
+        for name, opts in (layers or {}).items():
+            p = self.mod / "encounters" / f"{name}.json"
+            if not re.fullmatch(r"[A-Za-z0-9_]+", str(name)) or not p.exists():
+                raise ValueError(f"no layer {name}")
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if str(doc.get("map") or "").lower() != map_name.lower():
+                raise ValueError(f"{name} isn't on {map_name}")
+            for k, v in (opts or {}).items():
+                if k not in self.LAYER_OPTIONS:
+                    raise ValueError(f"{name}: {k!r} isn't a layer option this panel sets")
+                if k in ("after", "until") and v not in (None, ""):
+                    if not re.fullmatch(r"[A-Za-z0-9_]+", str(v)):
+                        raise ValueError(f"{name}: \"{k}\" names a contract (its id, like sw_sk22)")
+                    v = str(v).lower()
+                if k == "unnamed":
+                    v = True if v else None
+                if k == "copy_loads":
+                    v = None if v in (None, True) else False
+                if k == "loads" and v is not None:
+                    if not isinstance(v, dict) or not all(re.fullmatch(r"[A-Za-z0-9_]+", str(kind)) and isinstance(ns, list)
+                                                          and all(isinstance(n, str) and n for n in ns) for kind, ns in v.items()):
+                        raise ValueError(f"{name}: \"loads\" is {{kind: [names]}} (model: [...], animtable: [...])")
+                    v = {kind: ns for kind, ns in v.items() if ns} or None
+                if v in (None, "", [], {}):
+                    doc.pop(k, None)
+                else:
+                    doc[k] = v
+            p.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        return {"layers": self.layer_options(map_name)}
+
     def _modded_terrain(self):
         """The context mods' terrain steps, applied as a build would (once,
         again when a mod's maps/*.json is added, changed or removed)."""
