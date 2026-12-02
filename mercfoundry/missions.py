@@ -585,6 +585,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             at = zone_centre(o["zone"]) if zone_centre and o.get("marker", True) else None   # "marker": false: none
             mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
             row = f"{{ {head}, zone = {_lua_str(o['zone'])}{mark} }}"
+        if o.get("label") is not None:
+            # 0.427: the objective's text over the people and vehicles it marks
+            # (none by default: a long line hung over a reporter's head)
+            if not isinstance(o["label"], bool):
+                raise ValueError(f"objective {i}: \"label\" is true or false")
+            if o["label"]:
+                row = row[:-1].rstrip() + ", label = true }"
         if not reward and main and o.get("together"):
             # starts with the main objective before it; the next waits for both
             row = row[:-1].rstrip() + ", together = true }"
@@ -1655,7 +1662,7 @@ tFoundryWatch[Utility_GetActorAsInt(o.vehicle)] = o
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
 Objective_SetShortDescription(o.name, o.text)
 Objective_SetType(o.name, sObjType)
-Objective_SetTargetActor(o.name, o.vehicle, o.text, sTargetType, 'blip', true, true, true)
+Objective_SetTargetActor(o.name, o.vehicle, foundry_Caption(o, o.text), sTargetType, 'blip', true, true, true)
 if o.x then
 Objective_SetTargetVector(o.name, o.zone, o.text, sTargetType, 'location', o.x, o.y, o.z, true, true, false)
 end
@@ -1690,7 +1697,7 @@ o.dead = 0
 for j, a in ipairs(o.targets) do
 tFoundryWatch[Utility_GetActorAsInt(a)] = o
 Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
-foundry_Mark(o.name .. 'd' .. j, a, o.text, sObjType, sTargetType)
+foundry_Mark(o.name .. 'd' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text))
 end
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
 o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
@@ -1706,7 +1713,7 @@ end
 elseif o.kind == 'collect' then
 -- pick them up (each marked); done when enough are gone, looked at once a second
 o.got, o.gone = 0, {{}}
-for j, a in ipairs(o.targets) do foundry_Mark(o.name .. 'c' .. j, a, o.text, sObjType, sTargetType) end
+for j, a in ipairs(o.targets) do foundry_Mark(o.name .. 'c' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text)) end
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
                   tCounter = {{ vCurr = 0, vLim = o.need or table.getn(o.targets) }}, sObjective = o.name }}
 foundry_CollectTick()
@@ -1728,10 +1735,16 @@ end
 end
 
 -- A marker on one thing an objective is about (GPS, map and in the world).
-function foundry_Mark(sName, aActor, sText, sObjType, sTargetType)
+-- 0.427: sCap is the text drawn over it ('' none: the default, as retail's
+-- verbs pass no caption; an objective's "label": true puts its text there)
+function foundry_Mark(sName, aActor, sText, sObjType, sTargetType, sCap)
 Objective_SetShortDescription(sName, sText)
 Objective_SetType(sName, sObjType)
-Objective_SetTargetActor(sName, aActor, sText, sTargetType, 'blip', true, true, true)
+Objective_SetTargetActor(sName, aActor, sCap or '', sTargetType, 'blip', true, true, true)
+end
+function foundry_Caption(o, s)
+if o.label then return s end
+return ''
 end
 
 -- Defend: they live until the clock runs out (at least "keep" of them).
@@ -1809,7 +1822,7 @@ local sBring = o.bring and Utility_GetStringById(o.bring) or o.text
 Objective_SetShortDescription(o.name, sBring)
 Objective_SetType(o.name, sObjType)
 if Utility_DoesActorExist(sActor) then
-Objective_SetTargetActor(o.name, sActor, sBring, sTargetType, 'blip', true, true, true)
+Objective_SetTargetActor(o.name, sActor, foundry_Caption(o, sBring), sTargetType, 'blip', true, true, true)
 end
 if o.dx and not o.marked then
 o.marked = true

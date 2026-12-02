@@ -209,7 +209,18 @@ class MissionTests(unittest.TestCase):
         self.assertIn("targets = { 'fuel_depot', 'radar_copy1' } }", lua)          # no squad needed
         self.assertIn("{ kind = 'deliver', name = 'foundry2', key = 'sw.allies11.obj.foundry2', vehicle = 'foundry_truck', "
                       "zone = 'dropoff', x = 1.00, y = 2.00, z = 3.00, lost = 'sw.allies11.obj.foundry2.lost' }", lua)
-        self.assertIn("Objective_SetTargetActor(o.name, o.vehicle, o.text, sTargetType, 'blip', true, true, true)", lua)
+        # 0.427: no objective text over what it marks unless "label": true
+        self.assertIn("Objective_SetTargetActor(o.name, o.vehicle, foundry_Caption(o, o.text), sTargetType, 'blip', "
+                      "true, true, true)", lua)
+        self.assertIn("Objective_SetTargetActor(sName, aActor, sCap or '', sTargetType, 'blip', true, true, true)", lua)
+        self.assertIn("function foundry_Caption(o, s)\nif o.label then return s end\nreturn ''\nend", lua)
+        self.assertNotIn("label = true", lua)
+        labelled = dict(doc, objectives=[doc["objectives"][0], dict(doc["objectives"][1], label=True)])
+        self.assertIn("lost = 'sw.allies11.obj.foundry2.lost', label = true }",
+                      missions.objectives_script("sw_allies11", labelled, lambda squad: [], (), lambda z: [1, 2, 3]))
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_allies11", dict(doc, objectives=[dict(doc["objectives"][1], label="yes")]),
+                                       lambda squad: [], (), lambda z: [1, 2, 3])
         self.assertIn("Event_ActorInBoundary('foundry_Delivered', 'b', o.vehicle, o.zone, true)", lua)
         self.assertIn("elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) end", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
@@ -577,7 +588,7 @@ class MissionTests(unittest.TestCase):
         # (its centre: dx, dy, dz when known) and a line saying where to go
         lua2 = missions.objectives_script("sw_sk20", doc, lambda squad: [], zone_centre=lambda z: (1.0, 2.0, 3.0))
         self.assertIn("dzone = 'home', dx = 1.00, dy = 2.00, dz = 3.00, bring = 'sw.sk20.obj.foundry2.bring' }", lua2)
-        self.assertIn("Objective_SetTargetActor(o.name, sActor, sBring, sTargetType, 'blip', true, true, true)", lua)
+        self.assertIn("Objective_SetTargetActor(o.name, sActor, foundry_Caption(o, sBring), sTargetType, 'blip', true, true, true)", lua)
         self.assertIn("Objective_SetTargetVector(o.name, o.dzone, sBring, sTargetType, 'location', o.dx, o.dy, o.dz, true, true, false)", lua)
         self.assertIn("util_ObjMsgPrint{ sMsg = sBring, sType = sMsg .. 'UPD_POS', vIdx = iIdx, sObjective = o.name }", lua)
         strings, _, _ = missions.text_plan("sw_sk20", dict(doc, objectives=[doc["objectives"][0], dict(doc["objectives"][1], deliver_text="Bring her to the PA HQ.")]), "SW_SK20")
