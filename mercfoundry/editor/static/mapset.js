@@ -13,7 +13,53 @@ export function createMapSettings(ctx) {
     start: d.start && d.start.position ? {position: d.start.position, heading: d.start.heading ?? 0} : null,
     message: d.message || '', weather: d.weather || '',
     layers: Object.fromEntries((d.layers || []).map((l) => [l.name, !!l.loads])),
-    return: d.return && d.return.position ? d.return : null});
+    return: d.return && d.return.position ? d.return : null,
+    scripts: d.scripts || [], travel: (d.travel || []).map((t) => ({prompt: t.prompt || '', question: t.question || ''})),
+    tunnels: d.tunnels || []});
+  const clone = (x) => JSON.parse(JSON.stringify(x ?? null));
+  const xyz = (p) => (p || []).map((v) => Math.round(v * 100) / 100).join(', ');
+  const parseXyz = (raw, what) => {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const nums = s.split(/[\s,]+/).map(Number);
+    if (nums.length !== 3 || nums.some((n) => !Number.isFinite(n))) throw new Error(`${what} is x, y, z`);
+    return nums;
+  };
+
+  // A new map's tunnels: two ends each, the player uses one and comes out of
+  // the other (missions.tunnels). Edited in st.tunnels, saved with the rest.
+  function drawTunnels() {
+    const box = $('mapset-tunnels');
+    if (!box) return;
+    box.innerHTML = (st.tunnels || []).map((t, i) => `
+      <div class="ms-obj"><div class="field"><b>Tunnel ${i + 1}</b> <button data-tunnel-remove="${i}">Remove</button></div>
+        <label class="field">Name <input data-t="${i}" data-k="name" value="${esc(t.name || '')}" placeholder="letters, digits and _"></label>
+        <label class="field">Title <input data-t="${i}" data-k="title" value="${esc(t.title || '')}" placeholder="Tunnel"></label>
+        <label class="field" title="Neither end is offered or marked until this contract is done">Opens after <input data-t="${i}" data-k="after" value="${esc(t.after || '')}" placeholder="(open from the start) a contract id"></label>
+        <label class="field" title="The travel pilots' marker (GPS, PDA map, world) at both ends once open"><input type="checkbox" data-t="${i}" data-k="marker"${t.marker === false ? '' : ' checked'}> Marked</label>
+        ${(t.ends || []).map((e, j) => `
+          <div class="field"><b>End ${j + 1}</b></div>
+          <label class="field">Position <input data-t="${i}" data-e="${j}" data-k="position" value="${esc(xyz(e.position))}" placeholder="x, y, z"></label>
+          <div class="buttons"><button data-tunnel-here="${i}:${j}:position" title="The ground at the middle of the view">Set here</button>
+            <button data-tunnel-here="${i}:${j}:arrive" title="Where the player comes out at this end: the middle of the view">Come out here</button></div>
+          <label class="field">Heading <input type="number" step="5" data-t="${i}" data-e="${j}" data-k="heading" value="${esc(e.heading ?? 0)}"></label>
+          <label class="field" title="Where the player comes out at this end (empty: 2 m out of its mouth along its heading)">Come out at <input data-t="${i}" data-e="${j}" data-k="arrive" value="${esc(xyz(e.arrive))}" placeholder="(2 m out along its heading)"></label>
+          <label class="field">Prompt <input data-t="${i}" data-e="${j}" data-k="prompt" value="${esc(e.prompt || '')}" placeholder="Go through the tunnel"></label>
+          <label class="field">Question <input data-t="${i}" data-e="${j}" data-k="question" value="${esc(e.question || '')}" placeholder="Go through the tunnel?"></label>`).join('')}
+      </div>`).join('') || '<p class="hint">No tunnels.</p>';
+  }
+  function readTunnel(el) {
+    const t = st.tunnels[+el.dataset.t];
+    if (!t) return;
+    const target = el.dataset.e !== undefined ? t.ends[+el.dataset.e] : t;
+    const k = el.dataset.k;
+    if (el.type === 'checkbox') target[k] = el.checked;
+    else if (k === 'position' || k === 'arrive') {
+      try { target[k] = parseXyz(el.value, k === 'position' ? 'A tunnel end' : 'Where the player comes out'); }
+      catch (err) { status(err.message, true); }
+    } else if (k === 'heading') target[k] = Number(el.value) || 0;
+    else target[k] = el.value.trim();
+  }
   async function apply(map, url, body, done) {
     try {
       const out = await post(url, body);
@@ -47,6 +93,21 @@ export function createMapSettings(ctx) {
       console.warn('map settings:', e);
     }
     draw();
+    // the weather presets come on their own (they may wait for the map's ground)
+    if (st.data.new) {
+      try {
+        const {presets} = await (await fetch(`/api/mappresets/${map}`)).json();
+        if (st.map !== map || !st.data.new) return;
+        st.data.presets = presets || [];
+        const box = $('mapset-weather');
+        if (box) {
+          const keep = box.value;
+          box.innerHTML = '<option value="">(none: whatever was on before)</option>' + [...new Set([...st.data.presets,
+            ...(st.data.weather ? [st.data.weather] : [])])].map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+          box.value = keep;
+        }
+      } catch (e) { console.warn('weather presets:', e); }
+    }
   }
 
   function show(on) {
@@ -122,12 +183,35 @@ export function createMapSettings(ctx) {
       <label class="field">Position <input id="mapset-back-pos" value="${esc(back.position ? back.position.join(', ') : '')}" placeholder="x, y, z (empty: no pilot back)"></label>
       <label class="field">Heading <input id="mapset-back-heading" type="number" step="1" value="${esc(back.heading ?? 0)}"></label>
       <label class="field">Back to <select id="mapset-back-to">${['sw', 'nw'].map((m) => `<option${(back.to || 'sw') === m ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
+      <label class="field">Prompt <input id="mapset-back-prompt" value="${esc(back.prompt || '')}" placeholder="(the game's pilot prompt)"></label>
+      <label class="field">Question <input id="mapset-back-question" value="${esc(back.question || '')}" placeholder="(the game's question)"></label>
       <div class="buttons"><button id="mapset-back-here" title="The ground at the middle of the view">Pilot at the middle of the view</button>
         <button id="mapset-back-clear">Clear</button></div>
+      <h3>Pilots that bring the player here</h3>
+      ${(d.travel || []).map((t, k) => `
+        <div class="field">On ${esc(t.map || 'sw')} at ${esc(xyz(t.position))} (place or remove them on that map, in Map)</div>
+        <label class="field">Prompt <input data-travel="${k}" data-k="prompt" value="${esc(t.prompt || '')}" placeholder="(the game's pilot prompt)"></label>
+        <label class="field">Question <input data-travel="${k}" data-k="question" value="${esc(t.question || '')}" placeholder="(the game's question)"></label>`).join('')
+        || '<p class="hint">None yet: open SW or NW and add one in Map.</p>'}
+      <h3>Scripts</h3>
+      <p class="hint">Scripts that run on this map besides its master script (scripts/*.lua: the mod's own, or a game script's name).</p>
+      ${[...new Set([...(d.scripts || []), ...(d.mod_scripts || [])])].map((n) => `
+        <label class="field"><input type="checkbox" data-script="${esc(n)}"${(d.scripts || []).includes(n) ? ' checked' : ''}> ${esc(n)}${
+          (d.mod_scripts || []).includes(n) ? '' : ' <span class="hint">(not in this mod)</span>'}</label>`).join('')
+        || '<p class="hint">The mod has no scripts yet.</p>'}
+      <label class="field">Another (a game script) <input id="mapset-script-more" placeholder="script name"></label>
+      <h3>Tunnels</h3>
+      <p class="hint">Two-way travel on foot on this map: the player uses one end and comes out of the other.</p>
+      <div id="mapset-tunnels"></div>
+      <div class="buttons"><button id="mapset-tunnel-add" title="Both ends at the middle of the view: move them with Set here">+ Tunnel</button></div>
       <div class="buttons"><button id="mapset-save">Save map settings</button></div>
       <p class="hint">Saved straight away (Undo puts the settings back); the next game start (through the launcher) uses them.</p>
       ${make}`;
+    st.tunnels = clone(d.tunnels || []);
+    drawTunnels();
   }
+  $('mapset').addEventListener('input', (e) => { if (e.target.dataset.t !== undefined) readTunnel(e.target); });
+  $('mapset').addEventListener('change', (e) => { if (e.target.dataset.t !== undefined) readTunnel(e.target); });
 
   $('mapset').addEventListener('click', async (e) => {
     const id = e.target.id;
@@ -138,6 +222,20 @@ export function createMapSettings(ctx) {
     const here = () => viewCentre().map((v) => Math.round(v * 100) / 100);
     if (id === 'mapset-back-here') $('mapset-back-pos').value = here().join(', ');
     if (id === 'mapset-back-clear') $('mapset-back-pos').value = '';
+    if (id === 'mapset-tunnel-add') {
+      const p = here();
+      st.tunnels.push({name: `tunnel${st.tunnels.length + 1}`, ends: [{position: p, heading: 0}, {position: [p[0] + 10, p[1], p[2]], heading: 0}]});
+      drawTunnels();
+    }
+    if (e.target.dataset.tunnelRemove !== undefined) {
+      st.tunnels.splice(+e.target.dataset.tunnelRemove, 1);
+      drawTunnels();
+    }
+    if (e.target.dataset.tunnelHere) {
+      const [i, j, k] = e.target.dataset.tunnelHere.split(':');
+      st.tunnels[+i].ends[+j][k] = here();
+      drawTunnels();
+    }
     if (id === 'mapset-pilot-add') {
       const map = st.map, to = $('mapset-pilot-to').value, heading = Number($('mapset-pilot-heading').value) || 0;
       const before = (st.data.pilots || []).length;
@@ -179,12 +277,21 @@ export function createMapSettings(ctx) {
       const backNums = rawBack ? rawBack.split(/[\s,]+/).map(Number) : [];
       if (rawBack && (backNums.length !== 3 || backNums.some((n) => !Number.isFinite(n)))) return status('The position of the pilot back is x, y, z', true);
       const map = st.map, before = settingsOf(st.data);
+      const scripts = [...$('mapset').querySelectorAll('[data-script]')].filter((b) => b.checked).map((b) => b.dataset.script);
+      const more = $('mapset-script-more').value.trim();
+      if (more) scripts.push(more);
+      const travel = (st.data.travel || []).map((_, k) => Object.fromEntries(['prompt', 'question'].map((f) => {
+        const el = $('mapset').querySelector(`[data-travel="${k}"][data-k="${f}"]`);
+        return [f, el ? el.value.trim() : ''];
+      })));
       try {
         st.data = {...await post('/api/maps/save', {map, doc: {
           start: nums.length ? {position: nums, heading: Number($('mapset-heading').value) || 0} : null,
           message: $('mapset-msg').value, weather: $('mapset-weather').value, layers,
           return: backNums.length ? {position: backNums, heading: Number($('mapset-back-heading').value) || 0,
-                                     to: $('mapset-back-to').value} : null}}), game_maps: st.data.game_maps};
+                                     to: $('mapset-back-to').value, prompt: $('mapset-back-prompt').value.trim(),
+                                     question: $('mapset-back-question').value.trim()} : null,
+          scripts, travel, tunnels: st.tunnels}}), game_maps: st.data.game_maps};
         draw();
         reloadMarks();
         status(`Saved ${map}'s settings; the next game start uses them`);

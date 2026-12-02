@@ -74,7 +74,11 @@ export function createMissions(ctx) {
     $('ms-giver-mode').value = g.mode;
     $('ms-giver-who').hidden = g.mode === 'none' || g.mode === 'interior';
     $('ms-giver-placed').hidden = g.mode !== 'placed';
-    $('ms-giver-interior').hidden = g.mode !== 'interior';
+    $('ms-giver-interior').hidden = !(g.mode === 'interior' || (g.mode === 'placed' && g.interior));
+    $('ms-giver-room').checked = !!g.interior;
+    $('ms-giver-map-row').hidden = g.mode === 'none' || g.mode === 'sequence';
+    $('ms-giver-map').value = g.map || '';
+    $('ms-mission-ids').innerHTML = st.list.map((x) => `<option value="${x.id}">${esc(x.doc.title || '')}</option>`).join('');
     $('ms-giver-int-faction').value = g.interior || 'allies';
     $('ms-giver-briefing').value = g.briefing || '';
     $('ms-req-suit').value = (st.requiresCards && st.requiresCards.suit) || 'clubs';
@@ -181,11 +185,12 @@ export function createMissions(ctx) {
     }
     if (contact === false) return {mode: 'none'};
     const c = contact && typeof contact === 'object' ? contact : {};
-    if (c.interior) {
-      return {mode: 'interior', interior: c.interior,
-              briefing: (c.briefing || []).map((l) => (typeof l === 'string' ? l : (l.speaker ? `${l.speaker}: ${l.text || ''}` : (l.text || '')))).join('\n')};
-    }
-    return {mode: c.position ? 'placed' : 'hq', template: c.template || '', name: c.name || '', prompt: c.prompt || '',
+    // an HQ interior's briefing: the giver itself (no position), or the room a
+    // placed giver takes the player into (retail's ace bouncer)
+    const room = c.interior ? {interior: c.interior,
+      briefing: (c.briefing || []).map((l) => (typeof l === 'string' ? l : (l.speaker ? `${l.speaker}: ${l.text || ''}` : (l.text || '')))).join('\n')} : {};
+    if (c.interior && !c.position) return {mode: 'interior', map: c.map || '', ...room};
+    return {mode: c.position ? 'placed' : 'hq', map: c.map || '', ...room, template: c.template || '', name: c.name || '', prompt: c.prompt || '',
             side: c.side || 'civ', marker: c.marker || 'gold',
             stay: !!c.stay, invincible: !!c.invincible, lose_if_killed: !!c.lose_if_killed,
             position: c.position || null, heading: c.heading || 0};
@@ -247,6 +252,8 @@ export function createMissions(ctx) {
       st.unlocks = [];
       $('ms-done-subject').value = '';
       $('ms-done-body').value = '';
+      for (const id of ['ms-mail-subject', 'ms-mail-sender', 'ms-closes', 'ms-intel-suit', 'ms-intel-mark', 'ms-delete-mails', 'ms-remove']) $(id).value = '';
+      $('ms-deck-mail').checked = true;
       st.start = null;
       st.giver = {mode: 'hq'};
       st.requires = [];
@@ -275,6 +282,17 @@ export function createMissions(ctx) {
       st.unlocks = [...(m.doc.unlocks || [])];
       $('ms-done-subject').value = (m.doc.done_mail || {}).subject || '';
       $('ms-done-body').value = (m.doc.done_mail || {}).body || '';
+      const mail = m.doc.mail || {};
+      $('ms-mail-subject').value = mail.subject && mail.subject !== `Contract: '${m.doc.title || m.id}'` ? mail.subject : '';
+      $('ms-mail-sender').value = mail.sender && mail.sender !== 'mail.senders.techgal' ? mail.sender : '';
+      const ca = m.doc.closes_after;
+      $('ms-closes').value = (Array.isArray(ca) ? ca : ca ? [ca] : []).join(', ');
+      const ri = m.doc.requires_intel;
+      $('ms-intel-suit').value = (typeof ri === 'string' ? ri : (ri && ri.suit)) || '';
+      $('ms-intel-mark').value = ri && typeof ri === 'object' && ri.mark ? ri.mark : '';
+      $('ms-deck-mail').checked = m.doc.deck_mail !== false;
+      $('ms-delete-mails').value = (m.doc.delete_mails || []).join(', ');
+      $('ms-remove').value = (m.doc.remove || []).join(', ');
       st.start = m.doc.start ? {...m.doc.start} : null;
       st.giver = giverFrom(m.doc.contact, m.doc.hq);
       st.requires = [...(m.doc.requires || [])];
@@ -1414,6 +1432,17 @@ export function createMissions(ctx) {
     $(id).onchange = () => { st.giver[k] = $(id).checked; edited(); };
   }
   // inside a faction's HQ interior: which faction, and the contract's briefing lines
+  $('ms-giver-room').onchange = () => {
+    st.giver.interior = $('ms-giver-room').checked ? (st.giver.interior || 'allies') : '';
+    if (!st.giver.interior) st.giver.briefing = '';
+    drawGiver(); edited();
+  };
+  $('ms-giver-map').addEventListener('input', () => { st.giver.map = $('ms-giver-map').value.trim(); edited(); });
+  // the contract's other rules: read from their fields on save
+  for (const id of ['ms-mail-subject', 'ms-mail-sender', 'ms-closes', 'ms-intel-mark', 'ms-delete-mails', 'ms-remove']) {
+    $(id).addEventListener('input', edited);
+  }
+  for (const id of ['ms-intel-suit', 'ms-deck-mail']) $(id).addEventListener('change', edited);
   $('ms-giver-int-faction').onchange = () => { st.giver.interior = $('ms-giver-int-faction').value; edited(); };
   $('ms-giver-briefing').onchange = () => { st.giver.briefing = $('ms-giver-briefing').value; edited(); };
   // Deck cards that must be verified first ("requires_cards")
@@ -1530,6 +1559,7 @@ export function createMissions(ctx) {
   $('ms-close').onclick = () => show(false);
 
   // ---------------------------------------------------------------- saving
+  const splitNames = (v) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
   function saveBody() {
     if (!st.dirty) return null;
     const isNew = !st.current;
@@ -1548,6 +1578,11 @@ export function createMissions(ctx) {
       return_to: st.returnTo ?? null,
       start: st.start, giver: st.giver, requires: st.requires || [], requires_cards: st.requiresCards || null, fail: st.fails, radio: st.radio, music: st.music, weather: st.weather, orders: st.orders, waves: st.waves, support: st.support, unlocks: st.unlocks,
       done_mail: {subject: $('ms-done-subject').value.trim(), body: $('ms-done-body').value.trim()},
+      mail_subject: $('ms-mail-subject').value.trim(), mail_sender: $('ms-mail-sender').value.trim(),
+      closes_after: splitNames($('ms-closes').value),
+      requires_intel: $('ms-intel-suit').value ? {suit: $('ms-intel-suit').value, mark: +$('ms-intel-mark').value || 80} : null,
+      deck_mail: $('ms-deck-mail').checked,
+      delete_mails: splitNames($('ms-delete-mails').value), remove: splitNames($('ms-remove').value),
     }};
   }
   async function saved(done) {

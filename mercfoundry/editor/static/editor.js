@@ -416,6 +416,7 @@ async function loadMap(name) {
   // first time, building a big mod's terrain takes a while), and read again
   // once it's there (markers on the ground)
   missions.load(name).catch((err) => console.warn('missions:', err));
+  mapset.load(name).catch((err) => console.warn('map settings:', err));
   const slow = setTimeout(() => {
     if (mine === loadSerial) status(`Loading ${name}: building the mods' ground (the first time can take a minute or two)...`);
   }, 4000);

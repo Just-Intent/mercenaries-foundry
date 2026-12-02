@@ -27,17 +27,15 @@ No. Gaza was made almost entirely by Python generators, not the editor:
   - a wave's objects.
 - The pane lists missions without waiting for the map's ground.
 
+## Fixed in 0.433
+
+- Missions pane: mail subject and sender, closes_after, requires_intel, deck_mail, delete_mails, remove; a placed giver briefing in an HQ interior; the giver's map; briefing speakers kept.
+- Map pane: the pilot back's and travel pilots' prompt and question, the scripts list, tunnels.
+
 ## Still missing, in priority order
 
-1. **Mission top-level fields** (missions.js):
-   - closes_after, requires_intel, deck_mail, delete_mails, remove;
-   - the mail subject and sender fields;
-   - a giver both placed and with an interior briefing;
-   - contact.map.
-2. **Map settings** (mapset.js):
-   - return / travel prompt and question (the save drops return.prompt and question);
-   - the scripts list and tunnels[];
-   - size / like / edge for a new map.
+1. ~~Mission top-level fields~~ (0.433).
+2. **Map settings** (mapset.js): size / like / edge for a new map (prompts, scripts and tunnels: 0.433).
 3. **Map rules** (hq.js or a new section):
    - relations, own_moods, any_captive, collateral_fines, detail;
    - ambience, ambience_default, ambience_add;

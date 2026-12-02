@@ -263,6 +263,15 @@
         <label>SK <input id="ms-mood-sk" type="number" min="-100" max="100" step="5" placeholder="0"></label></div></div>
       <label class="field" title="Normally the game cancels a contract when its own faction turns hostile to you (killing their people or civilians in their area drops their mood). With this, the contract goes on; the faction stays hostile.">
         <input id="ms-keep-hostile" type="checkbox"> Keep the contract if its faction turns hostile</label>
+      <label class="field">Mail subject <input id="ms-mail-subject" type="text" placeholder="Contract: '(the title)'"></label>
+      <label class="field" title="Who the contract mail is from (a text key)">Mail sender <input id="ms-mail-sender" type="text" list="ms-mail-senders" placeholder="mail.senders.techgal"></label>
+      <datalist id="ms-mail-senders"><option value="mail.senders.techgal"><option value="mail.senders.allies"><option value="mail.senders.china"><option value="mail.senders.mafia"><option value="mail.senders.sk"></datalist>
+      <label class="field" title="When any of these contracts is done, this one is no longer offered (retail: an act's ace closes the act's unfinished contracts). One under way runs to its end.">Closes once done <input id="ms-closes" type="text" list="ms-mission-ids" placeholder="contract ids, comma separated"></label>
+      <datalist id="ms-mission-ids"></datalist>
+      <div class="field" title="Retail's ace contracts: offered once the suit's intel (verified cards: their rank for 2-10, 30 for a face card) reaches the mark (retail's: 80)">Offered once intel reaches
+        <select id="ms-intel-suit"><option value="">(no intel needed)</option><option>clubs</option><option>diamonds</option><option>hearts</option><option>spades</option></select>
+        <input id="ms-intel-mark" type="number" min="1" max="144" placeholder="80" style="width:5em"></div>
+      <label class="field" title="Off: no Deck card intel mail when it's done (retail's contracts without a card)"><input id="ms-deck-mail" type="checkbox"> Deck intel mail when it's done</label>
       <div class="field" title="Where the player is once the contract is done (after its success screen), with a fade: outside a faction's HQ (its HQ respawn point, the map's hq_respawn) or a spot of your own. Off: they stay where they finished.">
         After it's done: <select id="ms-return-mode"><option value="stay">stay where they finished</option>
           <option value="hq">back outside an HQ</option><option value="spot">go to a spot</option></select>
@@ -280,6 +289,7 @@
         <option value="sequence">In the faction's HQ contract sequence</option>
         <option value="interior">Inside a faction's HQ (a new map's interior)</option>
         <option value="none">No one (start it with the Lua line)</option></select></label>
+      <label class="field" id="ms-giver-map-row" title="Where the giver stands, if not on the map the contract is played on">Giver's map <input id="ms-giver-map" type="text" placeholder="the map it's played on"></label>
       <div id="ms-giver-seq" hidden>
         <label class="field">After which contract <select id="ms-giver-after"></select></label>
         <p class="hint" id="ms-giver-seq-hint">The faction's own HQ bouncer offers it at this point of its contracts on this map.</p>
@@ -315,6 +325,7 @@
         <label class="field" title="They stand where they're placed (they still turn to talk)"><input id="ms-giver-stay" type="checkbox"> Stays put</label>
         <label class="field" title="Nothing can hurt them"><input id="ms-giver-invincible" type="checkbox"> Can't be hurt</label>
         <label class="field" title="Killing them withdraws the contract for good (otherwise they're back next time the map loads)"><input id="ms-giver-lose" type="checkbox"> Killing them loses the contract</label>
+        <label class="field" title="Talking to them takes the player into a faction's HQ interior (a new map's), whose room briefs this contract alone: retail's ace bouncer"><input id="ms-giver-room" type="checkbox"> Briefs inside an HQ interior</label>
         <div class="buttons"><button id="ms-giver-set" title="The point in the middle of the view">Set here</button>
           <button id="ms-giver-grab" title="Put the gizmo on the cyan figure">Move/turn</button>
           <button id="ms-giver-show">Show</button></div>
@@ -389,6 +400,8 @@
       <div class="buttons"><button id="ms-add-unlock">+ Shop unlock</button></div>
       <label class="field">Follow-up mail subject <input id="ms-done-subject" type="text" placeholder="none: no mail"></label>
       <label class="field">Follow-up mail <textarea id="ms-done-body" rows="2"></textarea></label>
+      <label class="field" title="Mails taken from the inbox when it's done (an earlier contract's follow-up is its id + _done)">Delete mails <input id="ms-delete-mails" type="text" placeholder="sw_allies20_done, ..."></label>
+      <label class="field" title="Actors removed when it's done (someone left behind: a captive, a reporter)">Remove actors <input id="ms-remove" type="text" placeholder="actor names, comma separated"></label>
       </div>
       <div id="ms-layer-tools">
         <p class="hint">The mission's soldiers and zones go in its layer (loaded only during the mission):</p>

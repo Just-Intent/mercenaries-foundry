@@ -42,6 +42,7 @@ POST /api/animtable/save      {"name", "doc"}: animtables/<name>.changes.json (o
 GET  /api/animupdate          xbox.ini's animation update rates by distance: the game's and the mod's
 POST /api/animupdate/save     {"tables": {"AnimUpdateHigh": ["30 1 1", ...]}}: config/xbox.ini.json
 GET  /api/mapsettings/<map>      a mod's new map: what it copies, arrival point, message, its layers
+GET  /api/mappresets/<map>       the weather presets a new map can switch to on arrival
 POST /api/maps/new               {"name", "from"}: a new map (maps/<name>.json) -> {"name"}
 GET  /api/mods                  the game's source mods (folder, name, description, enabled, current)
 POST /api/mods/switch          {"folder"}: edit and save to that mod
@@ -266,10 +267,16 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                     with objects_lock:
                         return self.send(200, scene.map_marks(path[len("/api/marks/"):]))
                 if path.startswith("/api/mapsettings/"):
+                    name = path[len("/api/mapsettings/"):]
                     with objects_lock:
-                        doc = scene.map_settings(path[len("/api/mapsettings/"):])
+                        # (0.433: without the weather presets, which may need the built
+                        # ground: /api/mappresets/<map>, so the pane needn't wait for it)
+                        doc = scene.map_settings(name, presets=False)
                         doc["game_maps"] = scene.game_maps()
-                        return self.send(200, doc)
+                    return self.send(200, doc)
+                if path.startswith("/api/mappresets/"):
+                    with terrain_lock:
+                        return self.send(200, {"presets": scene._arrival_presets(path[len("/api/mappresets/"):])})
                 if path.startswith("/api/sky/"):
                     # (0.432: a new map's sky comes from its built ground: not under the
                     # objects lock, which held the missions list and objects up meanwhile)

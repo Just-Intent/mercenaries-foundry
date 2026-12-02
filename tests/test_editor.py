@@ -175,6 +175,53 @@ class MissionSaveKeepsKeysTests(unittest.TestCase):
         self.assertEqual(doc["mail"], {"subject": "Mine", "body": "b2"})
         self.assertEqual(doc["closes_after"], 2)
 
+    def test_contract_rules_and_ace_giver(self):
+        """0.433: closes_after, requires_intel, deck_mail, delete_mails,
+        remove, the mail's subject and sender, a placed giver briefing in an HQ
+        interior (speakers kept, a line's seconds too) and the giver's map."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from mercfoundry.editor.scene import Scene
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "missions").mkdir()
+            (Path(d) / "missions" / "sw_china9.json").write_text(json.dumps(
+                {"title": "T", "contact": {"interior": "allies", "briefing": [{"speaker": "Gen", "text": "Go.", "seconds": 4}]}}),
+                encoding="utf-8")
+            sc = Scene.__new__(Scene)
+            sc.mod = Path(d)
+            body = {"faction": "china", "number": 9, "title": "T", "briefing": "b", "objectives": [],
+                    "mail_subject": "", "mail_sender": "mail.senders.china",
+                    "closes_after": ["sw_allies21"], "requires_intel": {"suit": "clubs", "mark": 80}, "deck_mail": False,
+                    "delete_mails": ["sw_sk20_done"], "remove": ["sw_china9_officer"],
+                    "giver": {"mode": "placed", "position": [1, 2, 3], "heading": 90, "interior": "allies",
+                              "briefing": "Gen: Go.\nCol. Smith: Now. Quickly.\nNo speaker here", "map": "gaza"}}
+            sc.save_mission("sw", body)
+            doc = json.loads((Path(d) / "missions" / "sw_china9.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["closes_after"], "sw_allies21")
+            self.assertEqual(doc["requires_intel"], "clubs")
+            self.assertIs(doc["deck_mail"], False)
+            self.assertEqual(doc["delete_mails"], ["sw_sk20_done"])
+            self.assertEqual(doc["remove"], ["sw_china9_officer"])
+            self.assertEqual(doc["mail"], {"sender": "mail.senders.china", "subject": "Contract: 'T'", "body": "b"})
+            c = doc["contact"]
+            self.assertEqual((c["position"], c["interior"], c["map"]), ([1.0, 2.0, 3.0], "allies", "gaza"))
+            self.assertEqual(c["briefing"], [{"speaker": "Gen", "text": "Go.", "seconds": 4},
+                                             "Col. Smith: Now. Quickly.", "No speaker here"])
+            body.update(closes_after=[], requires_intel={"suit": "spades", "mark": 60}, deck_mail=True,
+                        delete_mails=[], remove=[], mail_subject="Mine")
+            body["giver"] = {"mode": "placed", "position": [1, 2, 3], "interior": "", "map": ""}
+            sc.save_mission("sw", body)
+            doc = json.loads((Path(d) / "missions" / "sw_china9.json").read_text(encoding="utf-8"))
+            for k in ("closes_after", "deck_mail", "delete_mails", "remove"):
+                self.assertNotIn(k, doc)
+            self.assertEqual(doc["requires_intel"], {"suit": "spades", "mark": 60})
+            self.assertEqual(doc["mail"]["subject"], "Mine")
+            self.assertNotIn("interior", doc["contact"])
+            self.assertNotIn("map", doc["contact"])
+            with self.assertRaises(ValueError):
+                sc.save_mission("sw", dict(body, remove=["bad name!"]))
+
 
 class MissionGiverSaveTests(unittest.TestCase):
     """The Missions panel's giver: the HQ contact, someone placed on the map,
@@ -375,6 +422,46 @@ class TravelPilotTests(unittest.TestCase):
             sc.remove_travel_pilot("isle", 0, "sw")
             sc.save_map_settings("isle", {"return": None})
             self.assertEqual(json.loads((root / "maps" / "isle.json").read_text(encoding="utf-8")), {"from": "blank"})
+
+    def test_prompts_scripts_tunnels(self):
+        """0.433: the pilot back's prompt and question, the travel pilots',
+        the map's scripts and its tunnels, as the Map pane saves them."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from mercfoundry.editor.scene import Scene
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "maps").mkdir()
+            (root / "scripts").mkdir()
+            (root / "scripts" / "isle_life.lua").write_text("")
+            (root / "maps" / "isle.json").write_text(json.dumps(
+                {"from": "blank", "return": {"to": "sw", "position": [1, 2, 3], "prompt": "Fly", "question": "Go?"},
+                 "travel": [{"map": "sw", "position": [4, 5, 6], "prompt": "Old"}]}))
+            sc = Scene.__new__(Scene)
+            sc.mod = root
+            self.assertEqual(sc.map_settings("isle")["mod_scripts"], ["isle_life"])
+            sc.save_map_settings("isle", {"return": {"position": [1, 2, 3], "to": "sw"}})     # no prompt sent: kept
+            self.assertEqual(sc.map_settings("isle")["return"]["question"], "Go?")
+            tunnel = {"name": "t", "after": "sw_allies21", "marker": True, "_open": 1,
+                      "ends": [{"position": [1, 2.004, 3], "heading": 90, "prompt": "In"},
+                               {"position": [9, 9, 9], "arrive": [9, 9, 12], "question": ""}]}
+            got = sc.save_map_settings("isle", {"return": {"position": [1, 2, 3], "to": "sw", "prompt": "", "question": "Back?"},
+                                                "travel": [{"prompt": "", "question": "Go to the isle?"}],
+                                                "scripts": ["isle_life", "isle_life"], "tunnels": [tunnel]})
+            self.assertEqual(got["return"], {"to": "sw", "position": [1.0, 2.0, 3.0], "heading": 0.0, "question": "Back?"})
+            self.assertEqual(got["travel"], [{"map": "sw", "position": [4, 5, 6], "question": "Go to the isle?"}])
+            self.assertEqual(got["scripts"], ["isle_life"])
+            self.assertEqual(got["tunnels"], [{"name": "t", "after": "sw_allies21", "marker": True,
+                                               "ends": [{"position": [1.0, 2.0, 3.0], "heading": 90.0, "prompt": "In"},
+                                                        {"position": [9.0, 9.0, 9.0], "arrive": [9.0, 9.0, 12.0]}]}])
+            with self.assertRaises(ValueError):          # a tunnel has two ends
+                sc.save_map_settings("isle", {"tunnels": [{"name": "t", "ends": [{"position": [1, 2, 3]}]}]})
+            with self.assertRaises(ValueError):
+                sc.save_map_settings("isle", {"scripts": ["bad name"]})
+            sc.save_map_settings("isle", {"return": None, "scripts": [], "tunnels": []})
+            doc = json.loads((root / "maps" / "isle.json").read_text(encoding="utf-8"))
+            self.assertEqual(sorted(doc), ["from", "travel"])
 
 
 class MapMarkTests(unittest.TestCase):

@@ -88,6 +88,32 @@ def _kept(entry, zero=False):
     return out
 
 
+def _briefing_lines(text, old=None):
+    """The pane's briefing box (one line each, "Speaker: text") as the mission
+    file's lines: {speaker, text}, or a plain string where there's no speaker.
+    A line whose text is unchanged keeps its other keys (seconds, sound)."""
+    kept = {}
+    for l in old or []:
+        if isinstance(l, dict) and l.get("text"):
+            kept[(l.get("speaker") or "", l["text"])] = l
+    out = []
+    for raw in str(text or "").split("\n"):
+        s = raw.strip()
+        if not s:
+            continue
+        speaker, sep, rest = s.partition(": ")
+        if sep and rest.strip() and 0 < len(speaker) <= 40 and not any(ch in speaker for ch in ".!?"):
+            key = (speaker.strip(), rest.strip())
+            line = dict(kept.get(key) or {})
+            line.update({"speaker": key[0], "text": key[1]})
+        else:
+            line = dict(kept.get(("", s)) or {}) or s
+            if isinstance(line, dict):
+                line["text"] = s
+        out.append(line)
+    return out
+
+
 def _terrain_rec(data, name):
     """A map's terrain record in a build's data: the game's, or a new map's
     (maps/), which the build added."""
@@ -297,7 +323,7 @@ class Scene:
                for f in (Path(p) / "maps").glob("*.json")}
         return [m for m in self.maps() if m not in new]
 
-    def map_settings(self, name):
+    def map_settings(self, name, presets=True):
         """A mod's new map: what it copies, where the player arrives, its
         message, the layers that load with it, and whether the mod has its
         own master script. {"new": false} for the game's maps."""
@@ -325,7 +351,10 @@ class Scene:
                 "start": doc.get("start") or {}, "message": doc.get("message") or "",
                 "layers": layers, "own_script": (self.mod / "scripts" / f"{name.lower()}.lua").exists(),
                 "return": doc.get("return"), "travel": doc.get("travel") or [],
-                "weather": doc.get("weather") or "", "presets": self._arrival_presets(name)}
+                "weather": doc.get("weather") or "", "presets": self._arrival_presets(name) if presets else [],
+                "scripts": doc.get("scripts") or [], "tunnels": doc.get("tunnels") or [],
+                "mod_scripts": sorted(f.stem for f in (self.mod / "scripts").glob("*.lua")
+                                      if f.stem.lower() != name.lower()) if (self.mod / "scripts").is_dir() else []}
 
     def _arrival_presets(self, name):
         """Weather presets a new map can switch to on arrival: its own config's
@@ -491,9 +520,53 @@ class Scene:
                 to = str(back.get("to") or "sw").lower()
                 if to not in ("sw", "nw"):
                     raise ValueError("the pilot back goes to SW or NW")
-                out["return"] = {"position": pos, "heading": round(float(back.get("heading") or 0), 1), "to": to}
+                old = out.get("return") or {}
+                ret = {"to": to, "position": pos, "heading": round(float(back.get("heading") or 0), 1)}
+                # 0.433: its use prompt and question (kept when not sent)
+                for k in ("prompt", "question"):
+                    v = str(back.get(k) if k in back else old.get(k) or "").strip()
+                    if v:
+                        ret[k] = v
+                out["return"] = ret
             else:
                 out.pop("return", None)
+        if "scripts" in doc:         # the map's scripts besides its master script (the mod's or the game's)
+            names = [str(n).strip() for n in doc.get("scripts") or [] if str(n).strip()]
+            for n in names:
+                if not re.fullmatch(r"[A-Za-z0-9_]+", n):
+                    raise ValueError(f"a script's name is letters, digits and _, not {n!r}")
+            if names:
+                out["scripts"] = list(dict.fromkeys(names))
+            else:
+                out.pop("scripts", None)
+        if "travel" in doc:          # the pilots that bring the player here: their prompt and question
+            travel = out.get("travel") or []
+            for k, t in enumerate(doc.get("travel") or []):
+                if k < len(travel):
+                    for f in ("prompt", "question"):
+                        v = str(t.get(f) or "").strip()
+                        if v:
+                            travel[k][f] = v
+                        else:
+                            travel[k].pop(f, None)
+        if "tunnels" in doc:         # two-way tunnels on the map (missions.tunnels checks them)
+            from .. import missions as ms
+            tunnels = []
+            for t in doc.get("tunnels") or []:
+                t = _kept(t)
+                t["ends"] = [_kept(e) for e in t.get("ends") or []]
+                for e in t["ends"]:
+                    for k in ("position", "arrive"):
+                        if k in e:
+                            e[k] = [round(float(v), 2) for v in e[k]]
+                    if "heading" in e:
+                        e["heading"] = round(float(e["heading"]), 1)
+                tunnels.append(t)
+            ms.tunnels(f"maps/{name.lower()}.json", name, {"tunnels": tunnels})
+            if tunnels:
+                out["tunnels"] = tunnels
+            else:
+                out.pop("tunnels", None)
         p.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         for layer, on in (doc.get("layers") or {}).items():
             lp = self.mod / "encounters" / f"{layer}.json"
@@ -1858,16 +1931,19 @@ class Scene:
             mail = doc.setdefault("mail", {"sender": "mail.senders.techgal"})
             # 0.432: the pane's subject and sender fields; else a subject of the
             # pane's own making follows the title, and one written otherwise stays
-            if mission.get("mail_subject"):
-                mail["subject"] = str(mission["mail_subject"])
-            elif not mail.get("subject") or mail.get("subject") == old_subject:
+            # (an empty field: the subject made from the title, techgal sending)
+            if str(mission.get("mail_subject") or "").strip():
+                mail["subject"] = str(mission["mail_subject"]).strip()
+            elif "mail_subject" in mission or not mail.get("subject") or mail.get("subject") == old_subject:
                 mail["subject"] = f"Contract: '{doc.get('title', asset_id)}'"
-            if mission.get("mail_sender"):
-                mail["sender"] = str(mission["mail_sender"])
+            if str(mission.get("mail_sender") or "").strip():
+                mail["sender"] = str(mission["mail_sender"]).strip()
+            elif "mail_sender" in mission:
+                mail["sender"] = "mail.senders.techgal"
             mail["body"] = mission["briefing"]
         if mission.get("fee") is not None:
             doc.setdefault("ini", {})["ContractFee"] = int(mission["fee"])
-        if mission.get("bonus") is not None:
+        if mission.get("bonus") is not None and (int(mission["bonus"]) or "BonusFee" in (doc.get("ini") or {})):
             doc.setdefault("ini", {})["BonusFee"] = int(mission["bonus"])
         if "unlocks" in mission:
             unlocks = [str(u).strip() for u in mission.get("unlocks") or [] if str(u).strip()]
@@ -1912,6 +1988,37 @@ class Scene:
                 doc["mood"] = mood
             else:
                 doc.pop("mood", None)
+        # 0.433: the contract's other rules, as the pane sets them
+        if "closes_after" in mission:
+            ca = mission.get("closes_after") or []
+            ca = [ca] if isinstance(ca, str) else ca
+            ca = ms._closes_after([str(x).strip() for x in ca if str(x).strip()])
+            if ca:
+                doc["closes_after"] = ca[0] if len(ca) == 1 else ca
+            else:
+                doc.pop("closes_after", None)
+        if "requires_intel" in mission:
+            ri = mission.get("requires_intel")
+            if ri and (ri.get("suit") if isinstance(ri, dict) else ri):
+                suit, mark = ms._required_intel(ri)
+                doc["requires_intel"] = suit if mark == ms.INTEL_MARK else {"suit": suit, "mark": mark}
+            else:
+                doc.pop("requires_intel", None)
+        if "deck_mail" in mission:
+            if mission.get("deck_mail") is False:
+                doc["deck_mail"] = False
+            else:
+                doc.pop("deck_mail", None)
+        for field in ("delete_mails", "remove"):
+            if field in mission:
+                names = [str(n).strip() for n in mission.get(field) or [] if str(n).strip()]
+                for n in names:
+                    if not re.fullmatch(r"[A-Za-z0-9_.]+", n):
+                        raise ValueError(f"{field}: {n!r} isn't a name (letters, digits, _ and .)")
+                if names:
+                    doc[field] = names
+                else:
+                    doc.pop(field, None)
         # 0.432: every key an entry has is kept (the pane's own and any other
         # the build knows: "on_foot", "label", morale's...), only empty ones and
         # the pane's working keys (_...) dropped; the build checks them. (A list
@@ -2027,16 +2134,24 @@ class Scene:
                 old = doc.get("contact") if isinstance(doc.get("contact"), dict) else {}
                 c = {k: v for k, v in old.items() if k not in ("position", "heading", "template", "side", "marker",
                                                                "stay", "invincible", "lose_if_killed",
-                                                               "interior", "briefing")}
-                if mode == "interior":
-                    # offered inside a new map's HQ interior, after its briefing lines
+                                                               "interior", "briefing", "map")}
+                if mode == "interior" or (mode == "placed" and giver.get("interior")):
+                    # offered inside a new map's HQ interior, after its briefing
+                    # lines; placed as well, the giver takes the player into the
+                    # room, which briefs this contract alone (retail's ace bouncer)
                     f = str(giver.get("interior") or "").lower()
                     if f not in ms.HQ_FACTIONS:
                         raise ValueError(f"an HQ interior is one of {', '.join(ms.HQ_FACTIONS)}")
                     c["interior"] = f
-                    lines = [s.strip() for s in str(giver.get("briefing") or "").split("\n") if s.strip()]
+                    lines = _briefing_lines(giver.get("briefing"), old.get("briefing"))
                     if lines:
                         c["briefing"] = lines
+                # the map the giver is on, where it isn't the one it's played on
+                gm = str(giver.get("map") if "map" in giver else old.get("map") or "").strip().lower()
+                if gm:
+                    if not re.fullmatch(r"[a-z0-9_]+", gm):
+                        raise ValueError("the giver's map is a map name (gaza, gaza_tunnels...)")
+                    c["map"] = gm
                 for k in ("name", "prompt"):
                     if (giver.get(k) or "").strip():
                         c[k] = giver[k].strip()
