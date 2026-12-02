@@ -1417,7 +1417,7 @@ export function createMissions(ctx) {
   // (again and again until a moment).
   const ACTION_NAMES = {spawner: 'Troop buildings', alarm: 'Sound alarms', airstrike: 'Airstrike', flyby: 'Plane flies over',
                         traffic: 'Traffic', pay: 'Pay the player', damage: 'Hurt someone', drop: 'Troop drop (lands, they get out)',
-                        spawn: 'Soldiers appear (repeating)'};
+                        spawn: 'Soldiers appear (repeating)', mail: 'Send a mail', popup: 'Tutorial popup'};
   const SPAWNER_STATES = {on: 'On', off: 'Off', danger: 'On alert (danger)', normal: 'Calm (normal)', reset: 'Reset'};
   const AIRSTRIKES = ['template_sam_artillery', 'template_sam_artillery3', 'template_sam_cruisemissile', 'template_sam_smartbomb',
                       'template_sam_tankbuster', 'template_sam_airsuperiority'];
@@ -1428,10 +1428,14 @@ export function createMissions(ctx) {
     if (a.do === 'pay') return a.amount ? `: ${money(a.amount)}` : '';
     if (a.do === 'spawn') return a.template ? `: ${a.count || 1} x ${a.template}${a.every ? ` every ${a.every} s` : ''}` : '';
     if (a.do === 'drop') return a.vehicle ? `: ${a.vehicle}` : '';
+    if (a.do === 'mail') return a.id ? `: ${a.id}` : a.subject ? `: "${a.subject}"` : '';
+    if (a.do === 'popup') return a.title || a.text ? `: "${a.title || a.text}"` : '';
     return t.length ? `: ${t.join(', ')}` : a.target ? `: on ${a.target}` : '';
   }
   const aText = (k, key, v, ph, title, dl) =>
     `<input data-a="${k}" data-k="${key}" data-f="text" type="text" ${dl ? `list="${dl}"` : ''} value="${esc(v)}" placeholder="${esc(ph)}" title="${esc(title || ph)}">`;
+  const aArea = (k, key, v, ph, title) =>
+    `<textarea data-a="${k}" data-k="${key}" data-f="text" rows="3" placeholder="${esc(ph)}" title="${esc(title || ph)}">${esc(v)}</textarea>`;
   const aList = (k, key, v, ph, title) =>
     `<input data-a="${k}" data-k="${key}" data-f="list" type="text" value="${esc(list(v))}" placeholder="${esc(ph)}" title="${esc(title || ph)}">`;
   const aNum = (k, key, v, label, ph, title, step = 1, min = 0) =>
@@ -1485,6 +1489,17 @@ export function createMissions(ctx) {
              aNum(k, 'most', a.most, 'At most', '', 'How many in all', 1, 1));
       if (+a.every > 0) b.push(`<label>until ${whenPick(a.until || '', `data-a="${k}"`, zones, 'until')}</label>`);
       b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
+    } else if (a.do === 'mail') {
+      // 0.439: a mail in the PDA's inbox mid-contract (retail's Mail_Post), new or one the game has
+      b.push(aText(k, 'subject', a.subject, 'subject', 'The new mail\'s subject'));
+      b.push(aText(k, 'sender', a.sender, 'sender (as the contract mail\'s)', 'Who it\'s from (a text key)', 'ms-mail-senders'));
+      b.push(aArea(k, 'body', a.body, 'what it says', 'The new mail\'s text'));
+      b.push(`<label title="Post a mail the game or the mod already has instead (retail's help mails)">or existing
+        ${aText(k, 'id', a.id, 'mail id (help_support, ...)', 'A mail in emails.ini', 'ms-help-mails')}</label>`);
+    } else if (a.do === 'popup') {
+      // 0.439: retail's tutorial box (Utility_MessageBox); the game waits for the player to close it
+      b.push(aText(k, 'title', a.title, 'title', 'The box\'s title'));
+      b.push(aArea(k, 'text', a.text, 'what it says', 'The box\'s text; the game pauses until the player closes it'));
     }
     return `<div class="ms-sub">${b.join(' ')}</div>`;
   }

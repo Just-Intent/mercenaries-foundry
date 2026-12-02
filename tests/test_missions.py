@@ -1162,6 +1162,28 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertIn("every = 20, rcb = 'foundry_Respawn2', untilWhen = 'seen', untilAfter = 'boss'", src)
         self.assertIn("function foundry_Respawn2() foundry_SpawnStep(tFoundryActions[2]) end", src)
 
+    def test_mails_and_popups(self):
+        """0.439: a mail posted in mid-contract (its own, or an existing one) and a tutorial popup."""
+        acts = [{"when": "start", "do": "mail", "subject": "S", "body": "B", "sender": "mail.senders.ivan"},
+                {"when": "done:1", "do": "mail", "id": "help_support"},
+                {"when": "start", "do": "popup", "title": "T", "text": "X"}]
+        src = self.script(actions=acts)
+        self.assertIn("act = 'mail', mail = 'sw_sk30_m1'", src)
+        self.assertIn("act = 'mail', mail = 'help_support'", src)
+        self.assertIn("act = 'popup', ttl = 'sw.sk30.popup.foundry3.title', txt = 'sw.sk30.popup.foundry3'", src)
+        self.assertIn("Utility_MessageBox(Utility_GetStringById(a.ttl), Utility_GetStringById(a.txt), true)", src)
+        doc = {"objectives": self.BASE, "actions": acts}
+        self.assertEqual(missions.action_mails("sw_sk30", doc, "SWSK30"),
+                         [("sw_sk30_m1", "mail.senders.ivan", "MissionInfo.FoundryMail.SWSK30M1.Subject",
+                           "MissionInfo.FoundryMail.SWSK30M1.Body", "S", "B")])
+        strings = missions.text_plan("sw_sk30", doc, "SW_SK30")[0]
+        self.assertEqual(strings["MissionInfo.FoundryMail.SWSK30M1.Body"], "B")
+        self.assertEqual(strings["sw.sk30.popup.foundry3.title"], "T")
+        self.assertEqual(strings["sw.sk30.popup.foundry3"], "X")
+        for bad in ({"do": "mail"}, {"do": "mail", "id": "a b"}, {"do": "popup", "title": "T"}):
+            with self.assertRaises(ValueError):
+                self.script(actions=[dict(bad, when="start")])
+
     def test_objective_options(self):
         objs = [{"type": "escort", "text": "e", "squad": "e:s", "zone": "lz", "too_far": 40, "far_fail": 15},
                 {"type": "defend", "text": "d", "targets": ["v"], "seconds": 60, "bar": True},

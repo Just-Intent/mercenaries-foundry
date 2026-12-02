@@ -109,6 +109,30 @@ def done_mail(asset_id, doc, key):
             f"MissionInfo.FoundryMail.{key}.Subject", f"MissionInfo.FoundryMail.{key}.Body")
 
 
+def action_mails(asset_id, doc, key):
+    """0.439: (mail id, sender, subject key, body key, subject, body) of each
+    mail a "mail" action writes ("subject" / "body"; one naming an existing
+    mail's "id", as retail's help_* mails, writes none). Their strings go in
+    the always-loaded missioninfo text, as the follow-up mail's: the inbox is
+    read after the mission's own text has gone."""
+    out = []
+    for k, a in enumerate(doc.get("actions") or [], 1):
+        if not isinstance(a, dict) or a.get("do") != "mail" or a.get("id"):
+            continue
+        if not (a.get("subject") or a.get("body")):
+            continue
+        out.append((f"{asset_id}_m{k}", a.get("sender") or (doc.get("mail") or {}).get("sender", "mail.senders.techgal"),
+                    f"MissionInfo.FoundryMail.{key}M{k}.Subject", f"MissionInfo.FoundryMail.{key}M{k}.Body",
+                    a.get("subject") or doc.get("title", asset_id), a.get("body") or ""))
+    return out
+
+
+def popup_key(asset_id, k):
+    """0.439: a "popup" action's strings: sw.allies9.popup.foundry1(.title)."""
+    map_, faction, number = parse_id(asset_id)
+    return f"{map_}.{faction}{number}.popup.foundry{k}"
+
+
 def add_mail(emails_ini, mail_id, sender, subject_key, body_key, folder=""):
     """DATAPOD/emails.ini with a [Mail] block (Id, Sender, Subject, Body are
     string keys).  mission_GenericInit posts '<mission>_initial' when the
@@ -178,6 +202,12 @@ def text_plan(asset_id, doc, section):
             # the last radio line's, so the mail came blank)
             line_key = f"vo.{line['sound']}" if line.get("sound") else radio_key(asset_id, k)
             strings[line_key] = line["text"]
+    for m in action_mails(asset_id, doc, key):
+        strings[m[2]], strings[m[3]] = m[4], m[5]
+    for k, a in enumerate(doc.get("actions") or [], 1):
+        if isinstance(a, dict) and a.get("do") == "popup":
+            strings[popup_key(asset_id, k) + ".title"] = a.get("title") or ""
+            strings[popup_key(asset_id, k)] = a.get("text") or ""
     done = done_mail(asset_id, doc, key)
     if done:
         strings[done[2]] = (doc.get("done_mail") or {}).get("subject") or f"Re: {doc.get('title', asset_id)}"
@@ -266,7 +296,7 @@ AFTER_MOMENTS = ("dead", "near") + EVENT_MOMENTS
 # Building_Spawner*, Building_AlarmSetAlarmActive, Mission_SpawnAirstrike,
 # Mission_SpawnAirplaneFlyby, Traffic_*, Player_AdjustMoney,
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
-ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn")
+ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup")
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
 AIRSTRIKES = ("template_sam_artillery", "template_sam_artillery3", "template_sam_cruisemissile",
@@ -490,6 +520,21 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not amount:
                 raise ValueError(f"{what}: \"amount\" is the money paid (taken, if less than 0)")
             row += f", amount = {float(amount):g}"
+        elif act == "mail":
+            # 0.439: a mail posted now (Mail_Post), its own or an existing one's id
+            if a.get("id"):
+                if not isinstance(a["id"], str) or not re.fullmatch(r"[A-Za-z0-9_]+", a["id"]):
+                    raise ValueError(f"{what}: \"id\" is a mail's id in emails.ini (help_support, ...)")
+                row += f", mail = {_lua_str(a['id'])}"
+            elif a.get("subject") or a.get("body"):
+                row += f", mail = {_lua_str(f'{asset_id}_m{k}')}"
+            else:
+                raise ValueError(f"{what}: give the mail a \"subject\" and \"body\", or an existing mail's \"id\"")
+        elif act == "popup":
+            # 0.439: retail's tutorial box (Utility_MessageBox), the game paused under it
+            if not a.get("text"):
+                raise ValueError(f"{what}: a popup needs \"text\" (and a \"title\")")
+            row += f", ttl = {_lua_str(popup_key(asset_id, k) + '.title')}, txt = {_lua_str(popup_key(asset_id, k))}"
         elif act == "damage":
             targets = names(a, "targets", what, need=False)
             if a.get("squad"):
@@ -2793,6 +2838,10 @@ end
 for j, sPath in ipairs(a.paths) do Traffic_SetPathEnabled(sPath, a.on ~= false) end
 elseif a.act == 'pay' then
 Player_AdjustMoney(a.amount)
+elseif a.act == 'mail' then
+Mail_Post(a.mail)
+elseif a.act == 'popup' then
+Utility_MessageBox(Utility_GetStringById(a.ttl), Utility_GetStringById(a.txt), true)
 elseif a.act == 'damage' then
 for j, t in ipairs(a.targets) do
 if Utility_DoesActorExist(t) and Actor_IsAlive(t) then

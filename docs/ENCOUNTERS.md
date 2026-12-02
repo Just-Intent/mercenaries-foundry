@@ -295,6 +295,12 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
 - `spawn`: `"template"` at `"at"` or `"target"`, `"count"` (1 to 20) at a time, `"attack"` (default true). With
   `"every"` (5 s or more) it comes again until `"until"` (a moment) or `"most"` in all; one of the two is needed.
   Named `<id>_s<k>_<n>` (Mission_Spawn): retail's endless waves until something is destroyed.
+- `mail` (0.439): a mail in the inbox now (Mail_Post). `"subject"`, `"body"` and `"sender"` (default the
+  contract mail's) make a new one (`<id>_m<k>` in emails.ini, its text in the always-loaded missioninfo text, since
+  the inbox is read after the mission's text has gone); `"id"` posts one the game or the mod already has instead
+  (retail's help mails: help_support, help_laser, help_disguise, ...).
+- `popup` (0.439): retail's tutorial box with `"title"` and `"text"` (Utility_MessageBox; the game pauses until the
+  player closes it). Its strings are the mission's own (`<map>.<faction><n>.popup.foundry<k>` and `.title`).
 
 New moments, for `"when"`, `"reveal"` and `"from"`:
 

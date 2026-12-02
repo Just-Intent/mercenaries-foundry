@@ -156,5 +156,7 @@ actions and `"alarm:"` moments; 2 a repeating `spawn` with `"until"`; 3 defend's
 `"sold:"`; 10 the `identify` objective, `"seen:"` and `"filmed"`. Played through by the contract tester, not yet in
 game.
 
+0.439 adds the two smaller ones: the `mail` and `popup` world events.
+
 Smaller gaps: mid-mission mails (Mail_Post) and tutorial popups (Utility_MessageBox). A radio text line is the nearest
 substitute today.

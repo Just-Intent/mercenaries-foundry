@@ -2021,7 +2021,8 @@ def _apply_missions(data, folder, result, files=None):
                 f"on can add {missions.MAX_MISSIONS - 52} new contracts in all")
         data.files[path] = ini.encode("latin-1")
         done = missions.done_mail(asset_id, doc, probe_section.replace("_", ""))      # as text_plan keyed it
-        for m in [x for x in (mail, done) if x]:
+        extra = [m[:4] for m in missions.action_mails(asset_id, doc, probe_section.replace("_", ""))]
+        for m in [x for x in (mail, done) if x] + extra:
             mpath = "DATAxbox/DATAPOD/emails.ini"
             mails = data.files[mpath].decode("latin-1") if mpath in data.files else \
                 (data.dir / "DATAPOD" / "emails.ini").read_bytes().decode("latin-1")

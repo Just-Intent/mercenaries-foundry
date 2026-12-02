@@ -337,6 +337,23 @@ class RetailMechanicsTests(unittest.TestCase):
             self.assertIn(f"radio sw.sk30.radio.foundry{k}", steps)
         self.assertIn("paid 30,000", rep.steps[-1])          # the fee and the mid-contract payment
 
+    def test_mails_and_popups_in_mid_contract(self):
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "mail", "subject": "Change of plan", "body": "Go north."},
+                           {"when": "done:1", "do": "mail", "id": "help_support"},
+                           {"when": "start", "do": "popup", "title": "Tip", "text": "Press Y."}]}
+        scripts, world = build(doc)
+        world.emails["sw_sk30_m1"] = ("mail.a.subject", "mail.a.body")
+        world.emails["help_support"] = ("mail.a.subject", "mail.a.body")
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("action mail", "action popup", "COMPLETE"):
+            self.assertIn(s, steps)
+        del world.emails["help_support"]                     # a mail the build doesn't have is caught
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertTrue(any("help_support" in p for p in rep.problems), rep.problems)
+
 
 if __name__ == "__main__":
     unittest.main()
