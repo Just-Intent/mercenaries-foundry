@@ -190,6 +190,29 @@ class ContractTestTests(unittest.TestCase):
         self.assertNotIn("post_MissionComplete", g.flags)
         self.assertIn("foundry2 (defend) starts", " ".join(g.notes))
 
+    def test_attack_works_through_a_squad(self):
+        # 0.430: "target_squad": one member at a time, the next once it's down
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["tank1"], "do": "attack", "target_squad": "enc:Foes"},
+                          {"when": "start", "squad": "enc:Idf", "do": "attack", "target": "doc"}]}
+        members = {"enc:Foes": ["f1", "f2"], "enc:Idf": ["s1"]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"f1", "f2", "s1"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        notes = " | ".join(g.notes)
+        self.assertIn("order attack: tank1 on f1", notes)
+        self.assertIn("order attack to enc:Idf", notes)
+        g.kill("f1")
+        g.advance(4)
+        self.assertIn("order attack: tank1 on f2", " | ".join(g.notes))
+        g.kill("f2")
+        g.advance(4)
+        self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
+
     def test_contracts_in_finds_generated_scripts(self):
         scripts, _ = build()
         self.assertEqual([c for c, _ in ct.contracts_in(scripts)], ["sw_sk30"])

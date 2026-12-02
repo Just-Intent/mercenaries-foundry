@@ -847,6 +847,31 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
                 raise ValueError(f"{what}: \"target\" is the actor to follow (default player0)")
             row += f", target = {_lua_str(target)}"
+        if o.get("target_squad") is not None and act != "attack":
+            raise ValueError(f"{what}: \"target_squad\" is for \"attack\"")
+        if o.get("target") is not None and act not in ("attack", "follow"):
+            raise ValueError(f"{what}: \"target\" is for \"attack\" and \"follow\"")
+        if act == "attack":
+            # 0.430: someone other than the player (retail: sw_china5's tank on the
+            # vehicles, sw_mafia2's squads on the helicopter), or a squad's members
+            # one at a time, the next once the last is down (foundry_AttackTick)
+            if o.get("target") is not None and o.get("target_squad") is not None:
+                raise ValueError(f"{what}: give \"target\" or \"target_squad\", not both")
+            if o.get("target") is not None:
+                target = str(o["target"])
+                if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
+                    raise ValueError(f"{what}: \"target\" is the actor to attack (default player0)")
+                row += f", target = {_lua_str(target)}"
+            elif o.get("target_squad") is not None:
+                ts = str(o["target_squad"])
+                tenc, _, tsq = ts.rpartition(":")
+                if not tenc or not tsq:
+                    raise ValueError(f"{what}: \"target_squad\" is \"encounter:squad\"")
+                foes = squad_members(ts)
+                row += f", foesquad = {_lua_str(ts)}, foes = {{ {', '.join(_lua_str(m) for m in foes)} }}"
+                fwave = wave_of.get((tenc.lower(), tsq.lower()))
+                if fwave:
+                    row += f", fwave = {_lua_str(fwave[1])}"
         if act == "board":
             if not o.get("vehicle") or not re.fullmatch(r"[A-Za-z0-9_\-]+", str(o["vehicle"])):
                 raise ValueError(f"{what}: \"board\" needs \"vehicle\" (its name)")
@@ -1265,7 +1290,11 @@ foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. 
 if o.faction then
 for j, a in ipairs(o.members) do if Utility_DoesActorExist(a) then Ai_SetFaction(a, o.faction) end end
 end
-if o.act == 'attack' and o.enc then Squad_Command(o.enc, o.squad, 'Attack', 'player0', 'hiPri')
+if o.act == 'attack' and o.foes then
+o.hunting = true
+foundry_AttackNext(o)
+if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
+elseif o.act == 'attack' then foundry_AttackAt(o, o.target or 'player0')
 elseif o.act == 'hold' and o.enc then Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')
 elseif o.act == 'move' then Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, 'hiPri')
 elseif o.act == 'close' then Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')
@@ -1275,8 +1304,7 @@ foundry_StrikeStep(o)
 else
 for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) then
-if o.act == 'attack' then Ai_CommandQueue(a, 'Attack', 'player0', 'hiPri')
-elseif o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
+if o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
 -- a vehicle takes it itself, its crew driving or flying (retail's convoys and helicopters)
 elseif o.act == 'path' and o.oneway then Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')
 elseif o.act == 'path' then Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'hiPri')
@@ -1291,6 +1319,41 @@ end
 end
 end
 end
+end
+-- Attack (0.430): a squad by Squad_Command, named actors (crewed vehicles: the
+-- gunner fires) each by Ai_CommandQueue, after what they're doing (a path),
+-- as retail's sw_china5 tank. "target_squad": the first of its members still
+-- alive, and the next once that one is down (looked at every 3 s, as
+-- sw_china5's KillEmAll), until they all are.
+function foundry_AttackAt(o, sTarget)
+if o.enc then Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri') return end
+for j, a in ipairs(o.members) do
+if Utility_DoesActorExist(a) then Ai_CommandQueue(a, 'Attack', sTarget, 'hiPri') end
+end
+end
+function foundry_AttackNext(o)
+o.cur = nil
+if o.fwave and not tFoundryWaveUp[o.fwave] then return end      -- they haven't arrived yet
+for j, a in ipairs(o.foes) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then o.cur = a break end
+end
+if not o.cur then
+o.hunting = nil
+foundry_Note('order attack: ' .. o.foesquad .. ' all down')
+return
+end
+foundry_Note('order attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. o.cur)
+foundry_AttackAt(o, o.cur)
+end
+function foundry_AttackTick()
+local bAny = false
+for i, o in ipairs(tFoundryOrders) do
+if o.hunting then
+if not (o.cur and Utility_DoesActorExist(o.cur) and Actor_IsAlive(o.cur)) then foundry_AttackNext(o) end
+if o.hunting then bAny = true end
+end
+end
+if bAny then Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) else bFoundryAttackTick = false end
 end
 -- A strike (0.394): each target blown up in turn, "spacing" seconds apart
 -- (retail's Actor_KillWithMortar: the explosion, then it's destroyed).

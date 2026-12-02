@@ -907,7 +907,7 @@ class MissionTests(unittest.TestCase):
         for call in ("Ai_SetFaction(a, o.faction)", "Ai_CommandClearAll(a)",
                      "Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')", "Ai_Command(a, 'Exit', 'hiPri')", "Ai_CommandDefault(a, 'Follow', o.target, 'medPri')",
                      "Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')",
-                     "Ai_CommandQueue(a, 'Attack', 'player0', 'hiPri')", "Actor_KillWithMortar(a)",
+                     "Ai_CommandQueue(a, 'Attack', sTarget, 'hiPri')", "Actor_KillWithMortar(a)",
                      "if Ai_IsPassenger(a) then n = n + 1 end"):
             self.assertIn(call, lua)
         # 0.425: boarding is everyone aboard at once (looked at twice a second), so
@@ -951,7 +951,7 @@ class MissionTests(unittest.TestCase):
         self.assertIn("{ when = 'zone', zone = 'ridge', act = 'path', enc = 'camp', squad = 'Patrol', to = 'foundry_path1', "
                       "speed = '1.0', members = { 'P1' } }", lua)
         # retail's own verbs
-        self.assertIn("Squad_Command(o.enc, o.squad, 'Attack', 'player0', 'hiPri')", lua)
+        self.assertIn("Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')", lua)
@@ -959,8 +959,20 @@ class MissionTests(unittest.TestCase):
         self.assertIn("foundry_Orders('start')", lua)
         self.assertIn("foundry_Orders('done', o.name)", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
+        # 0.430: attack someone else, or a squad's members in turn
+        lua = missions.objectives_script("sw_allies11", dict(doc, orders=[
+            {"when": "start", "targets": ["tank1"], "do": "attack", "target_squad": "camp:Patrol"},
+            {"when": "start", "squad": "camp:Guards", "do": "attack", "target": "boss"}]), lambda squad: members[squad])
+        self.assertIn("act = 'attack', enc = false, squad = 'tank1', foesquad = 'camp:Patrol', foes = { 'P1' }, "
+                      "members = { 'tank1' } }", lua)
+        self.assertIn("act = 'attack', enc = 'camp', squad = 'Guards', target = 'boss' }", lua)
+        self.assertIn("foundry_AttackAt(o, o.target or 'player0')", lua)
         for bad in ({"squad": "camp:Guards", "do": "dance"}, {"squad": "Guards", "do": "hold"},
-                    {"squad": "camp:Guards", "do": "move"}, {"squad": "camp:Guards", "do": "path"}):
+                    {"squad": "camp:Guards", "do": "move"}, {"squad": "camp:Guards", "do": "path"},
+                    {"squad": "camp:Guards", "do": "attack", "target": "a", "target_squad": "camp:Patrol"},
+                    {"squad": "camp:Guards", "do": "attack", "target_squad": "Patrol"},
+                    {"squad": "camp:Guards", "do": "hold", "target_squad": "camp:Patrol"},
+                    {"squad": "camp:Guards", "do": "hold", "target": "a"}):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", dict(doc, orders=[bad]), lambda squad: members.get(squad, ["X"]))
 
