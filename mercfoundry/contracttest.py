@@ -700,6 +700,19 @@ def _act(g, o):
                 g.get_out(t)
             g.advance(1.0)
         g.advance(float(o.get("seconds") or 0) + 2)
+    elif kind == "morale":
+        # 0.431: stay where it wants the player, and kill each foe as it shows up
+        # (every 5 s) until it holds out or they're all down; a meter that
+        # still empties is the contract failing
+        if o.get("stay") is not None:
+            g.enter("player0", _s(o.get("stay")))
+        foes = [_s(t) for t in _items(o.get("foes"))]
+        end = g.time + float(o.get("seconds") or 600) + 2
+        while g.time < end and not truthy(o.get("done")) and "lose" not in g.flags and g.mission is not None:
+            for t in foes:
+                if t not in g.dead and t not in g.removed and (not g.world.known or t.lower() in g.world.actors):
+                    g.kill(t)
+            g.advance(5.0)
     elif kind == "collect":
         for t in live:
             g.removed.add(t)

@@ -213,6 +213,71 @@ class ContractTestTests(unittest.TestCase):
         g.advance(4)
         self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
 
+    def morale_game(self, **extra):
+        obj = dict({"type": "morale", "text": "Hold", "foes": "enc:Foes", "friends": ["enc:Idf"], "zone": "lz",
+                    "seconds": 60, "meter": "Settler morale"}, **extra)
+        doc = {"objectives": [obj], "fail": []}
+        members = {"enc:Foes": ["f1", "f2"], "enc:Idf": ["s1"]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"f1", "f2", "s1"}
+        world.strings["sw.sk30.obj.foundry1.meter"] = "[yellow]Settler morale:[n][bar%02d]"
+        world.strings["sw.sk30.obj.foundry1.leave"] = "Back!"
+        world.strings["sw.sk30.obj.foundry1.lost"] = "Morale gone"
+        return scripts, world
+
+    def test_morale_held_out(self):
+        # 0.431: the player kills the foes as they come and stays: it holds
+        scripts, world = self.morale_game()
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("foundry1: f1 down, morale", steps)
+        self.assertIn("foundry1: held out", steps)
+
+    def test_morale_meter_moves_and_empties(self):
+        scripts, world = self.morale_game(start=40, seconds=600)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.enter("player0", "lz")
+        g.advance(3)
+        g.enter("f1", "lz")                      # a foe gets in: -12.5 once
+        g.advance(2)
+        g.kill("s1")                             # a friend down: -3
+        g.advance(2)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry1: f1 got into lz, morale", notes)
+        self.assertIn("foundry1: s1 down, morale", notes)
+        g.kill("f1")                             # a foe down: +2
+        g.advance(2)
+        self.assertIn("foundry1: f1 down, morale", " | ".join(g.notes))
+        g.leave("player0", "lz")                 # away: after 5 s, -10 a second
+        g.advance(12)
+        self.assertIn("foundry1: the player left lz", " | ".join(g.notes))
+        self.assertIn("foundry1: morale gone", " | ".join(g.notes))
+        self.assertIn("lose", g.flags)
+
+    def test_morale_foes_dead_and_carried_on(self):
+        doc = {"objectives": [{"type": "morale", "text": "A", "foes": "enc:Foes", "foes_dead": True, "start": 50},
+                              {"type": "morale", "text": "B", "seconds": 10, "drain": 1}]}
+        lua = missions.objectives_script("sw_sk30", doc, lambda n: ["f1"], [], lambda z: [1.0, 2.0, 3.0])
+        self.assertIn("foes = { 'f1' }, friends = {  }, start = 50, drain = 0.5, gain = 2, loss = 3, breach = 12.5, "
+                      "abandon = 10, meter = 'sw.sk30.obj.foundry1.meter'", lua)
+        self.assertIn("foesdead = true", lua)
+        self.assertIn("drain = 1, gain = 2", lua)
+        self.assertIn("o.value = o.start or fFoundryMorale or 100", lua)
+        strings, _, _ = missions.text_plan("sw_sk30", dict(doc, objectives=[dict(doc["objectives"][0], meter="Settlers")]),
+                                           "SW_SK30")
+        self.assertEqual(strings["sw.sk30.obj.foundry1.meter"], "[yellow]Settlers:[n][bar%02d]")
+        for bad in ({"type": "morale", "text": "x", "foes": "enc:Foes"},                 # no end
+                    {"type": "morale", "text": "x", "foes_dead": True},                   # no foes
+                    {"type": "morale", "text": "x", "seconds": 5, "start": 0},
+                    {"type": "morale", "text": "x", "seconds": 5, "foes": "Foes"},
+                    {"type": "morale", "text": "x", "seconds": 5, "bonus": 100}):
+            with self.assertRaises(ValueError, msg=bad):
+                missions.objectives_script("sw_sk30", {"objectives": [bad]}, lambda n: ["f1"], [], lambda z: [1.0, 2.0, 3.0])
+
     def test_contracts_in_finds_generated_scripts(self):
         scripts, _ = build()
         self.assertEqual([c for c, _ in ct.contracts_in(scripts)], ["sw_sk30"])

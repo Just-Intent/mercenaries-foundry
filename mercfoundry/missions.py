@@ -155,6 +155,11 @@ def text_plan(asset_id, doc, section):
         if o.get("type") == "defend" and o.get("on_foot"):
             # 0.428: shown while one of them is aboard a vehicle ("foot_text")
             strings[foot_key(asset_id, i)] = o.get("foot_text") or FOOT_TEXT
+        if o.get("type") == "morale":
+            # 0.431: the meter's line, as retail's sw.sk1.skMorale ('[bar%02d]': the bar, its percent)
+            strings[objective_key(asset_id, i) + ".meter"] = f"[yellow]{o.get('meter') or MORALE_METER}:[n][bar%02d]"
+            strings[escort_lost_key(asset_id, i)] = o.get("lost") or FAIL_TEXT["morale"]
+            strings[objective_key(asset_id, i) + ".leave"] = o.get("leave_text") or MORALE_LEAVE
     for k, c in enumerate(doc.get("fail") or [], 1):
         strings[fail_key(asset_id, k)] = c.get("text") or FAIL_TEXT.get(c.get("type"), "The mission failed.")
     for k, line in enumerate(doc.get("radio") or [], 1):
@@ -234,7 +239,7 @@ def _lua_str(s):
 
 
 OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "use", "verify", "fast", "defend",
-                   "collect", "kill", "board")
+                   "collect", "kill", "board", "morale")
 # A verify objective's marker on its targets (retail's blipType: the card suits
 # are the Deck of 52's).
 VERIFY_BLIPS = ("human", "scope", "blip", "clubs", "diamond", "hearts", "spades")
@@ -249,7 +254,14 @@ FAIL_TEXT = {"dies": "A target you had to protect was killed.", "timer": "You ra
              "deliver": "The vehicle was destroyed.", "subdue": "The target was killed.",
              "use": "What you had to use was destroyed.", "alarm": "The alarm was raised.",
              "spotted": "You were spotted.", "hostile": "They turned on you.",
-             "defend": "What you had to defend was destroyed.", "escapes": "The target got away."}
+             "defend": "What you had to defend was destroyed.", "escapes": "The target got away.",
+             "morale": "The defenders' morale collapsed."}
+MORALE_METER = "Morale"
+MORALE_LEAVE = "Get back to the defence!"
+# 0.431: retail's Kaesong meter (sw_sk1) on a 0 to 100 scale: it ran 200 to
+# 0, a point a second; an NK soldier killed +4, a jeep +8, an SK soldier -6, an
+# enemy getting into the city -25, the player 5 s out of it -20 a second
+MORALE_DEFAULTS = {"start": 100.0, "drain": 0.5, "gain": 2.0, "loss": 3.0, "breach": 12.5, "abandon": 10.0}
 
 
 def bonus_amount(o):
@@ -590,6 +602,66 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
             row = (f"{{ {head}, vehicle = {_lua_str(o['vehicle'])}, zone = {_lua_str(o['zone'])}{mark}, "
                    f"lost = {_lua_str(escort_lost_key(asset_id, i))} }}")
+        elif kind == "morale":
+            # 0.431: retail's Kaesong meter (sw_sk1): it drains, foes killed raise it,
+            # friends killed, foes getting into "zone" and the player away from
+            # "stay" lower it; empty fails the contract. Done after "seconds" or
+            # once every foe is dead ("foes_dead"). Unless "start" is given it
+            # carries on from the last morale objective's value
+            if reward:
+                raise ValueError(f"objective {i}: a morale objective can't be a bonus")
+
+            def squads(key):
+                v = o.get(key) or []
+                v = [v] if isinstance(v, str) else v
+                if not isinstance(v, list) or not all(isinstance(s, str) and ":" in s for s in v):
+                    raise ValueError(f"objective {i}: \"{key}\" is \"encounter:squad\" or a list of them")
+                out = []
+                for s in v:
+                    out += [m for m in squad_members(s) if m not in out]
+                return out
+            foes, friends = squads("foes"), squads("friends")
+            nums = {}
+            for k, d in MORALE_DEFAULTS.items():
+                v = o.get(k, None if k == "start" else d)
+                if v is None:
+                    continue
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0 or (k == "start" and not 0 < v <= 100):
+                    raise ValueError(f"objective {i}: \"{k}\" is a number" + (" above 0, at most 100" if k == "start" else ", 0 or more"))
+                nums[k] = float(v)
+            seconds = o.get("seconds")
+            if seconds is not None and (not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0):
+                raise ValueError(f"objective {i}: \"seconds\" is how long to hold out")
+            if o.get("foes_dead") is not None and not isinstance(o["foes_dead"], bool):
+                raise ValueError(f"objective {i}: \"foes_dead\" is true or false")
+            if not seconds and not o.get("foes_dead"):
+                raise ValueError(f"objective {i}: a morale objective ends after \"seconds\" or with \"foes_dead\": true")
+            if o.get("foes_dead") and not foes:
+                raise ValueError(f"objective {i}: \"foes_dead\" needs \"foes\"")
+            row = (f"{head}, foes = {{ {', '.join(_lua_str(m) for m in foes)} }}, "
+                   f"friends = {{ {', '.join(_lua_str(m) for m in friends)} }}, "
+                   + ", ".join(f"{k} = {v:g}" for k, v in nums.items())
+                   + f", meter = {_lua_str(objective_key(asset_id, i) + '.meter')}"
+                   + f", lost = {_lua_str(escort_lost_key(asset_id, i))}")
+            if seconds:
+                row += f", seconds = {float(seconds):g}"
+            if o.get("foes_dead"):
+                row += ", foesdead = true"
+            for key in ("zone", "stay"):
+                z = o.get(key)
+                if z is None:
+                    continue
+                if not isinstance(z, str) or not re.fullmatch(r"[A-Za-z0-9_\-]+", z):
+                    raise ValueError(f"objective {i}: \"{key}\" is a zone's name")
+                at = zone_centre(z) if zone_centre else None     # (checks it; its layer loads with the script)
+                row += f", {key} = {_lua_str(z)}"
+                if key == "zone" and at and o.get("marker", True):
+                    row += f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}"
+            if o.get("stay") is None and o.get("zone"):
+                row += f", stay = {_lua_str(o['zone'])}"
+            if o.get("zone") or o.get("stay"):
+                row += f", leavetext = {_lua_str(objective_key(asset_id, i) + '.leave')}"
+            row = f"{{ {row} }}"
         else:
             if not o.get("zone"):
                 raise ValueError(f"objective {i}: a goto objective needs a \"zone\"")
@@ -1452,6 +1524,7 @@ if tFoundryTimer and tFoundryTimer.hud then HUD_RemoveTrayDisplay(tFoundryTimer.
 if tFoundryFast and tFoundryFast.hud then HUD_RemoveTrayDisplay(tFoundryFast.hud) tFoundryFast.hud = nil end
 for sName, o in pairs(tFoundryActive) do
 if o.kind == 'defend' and o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+if o.kind == 'morale' and o.watching then foundry_MoraleEnd(o) end
 end
 end
 -- Finish fast: the clock ran out first; the bonus is lost.
@@ -1794,6 +1867,21 @@ else
 o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
                                 fCallback = foundry_DefendDone }} }}
 end
+elseif o.kind == 'morale' then
+-- 0.431: retail's Kaesong meter (sw_sk1), looked at once a second (foundry_MoraleTick)
+util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
+if o.x then
+Objective_SetShortDescription(o.name, o.text)
+Objective_SetType(o.name, sObjType)
+Objective_SetTargetVector(o.name, o.zone, o.text, sTargetType, 'location', o.x, o.y, o.z, true, true, false)
+end
+o.value = o.start or fFoundryMorale or 100
+o.since = Mission_GetTime()
+o.last = o.since
+o.seen, o.gone, o.breached = {{}}, {{}}, {{}}
+o.watching = true
+foundry_MoraleShow(o)
+if not bFoundryMoraleTick then bFoundryMoraleTick = true Event_RelativeTimer('foundry_MoraleTick', 'b', 1.0) end
 elseif o.kind == 'kill' then
 -- so many of some kinds (models) killed, however they die (counted as retail's destroy challenges do)
 o.got, o.events = 0, {{}}
@@ -1837,6 +1925,90 @@ end
 function foundry_Caption(o, s)
 if o.label then return s end
 return ''
+end
+
+-- Morale (0.431), as retail's sw_sk1 MoraleUpdate: each second it drains;
+-- a foe seen alive and then gone raises it, a friend lowers it, a foe inside
+-- "zone" lowers it once, and the player outside "stay" for over 5 s (once
+-- they've been in it) lowers it each second. Shown as retail's bar
+-- (Ui_ObjectiveTrayPrint); empty fails.
+function foundry_MoraleShow(o)
+Ui_ObjectiveTrayPrint(Utility_StringFormat(Utility_GetStringById(o.meter), o.value))
+end
+function foundry_MoraleAdd(o, fBy, sWhy)
+o.value = o.value + fBy
+if o.value < 0 then o.value = 0 elseif o.value > 100 then o.value = 100 end
+foundry_Note(o.name .. ': ' .. sWhy .. ', morale ' .. o.value)
+end
+function foundry_MoraleCount(o, tList, fEach, bFoe)
+local iLeft = 0
+for j, a in ipairs(tList) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+o.seen[a] = true
+if bFoe and o.zone and o.breach > 0 and not o.breached[a] and foundry_InZone(a, o.zone) then
+o.breached[a] = true
+foundry_MoraleAdd(o, -o.breach, a .. ' got into ' .. o.zone)
+end
+elseif o.seen[a] and not o.gone[a] then
+o.gone[a] = true
+if fEach ~= 0 then foundry_MoraleAdd(o, fEach, a .. ' down') end
+end
+if not o.gone[a] then iLeft = iLeft + 1 end
+end
+return iLeft
+end
+function foundry_MoraleTick()
+bFoundryMoraleTick = false
+if bFoundryOver then return end
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'morale' and o.watching and not o.done then
+bFoundryMoraleTick = true
+foundry_MoraleStep(o)
+end
+end
+if bFoundryMoraleTick and not bFoundryOver then Event_RelativeTimer('foundry_MoraleTick', 'b', 1.0) end
+end
+function foundry_MoraleStep(o)
+local now = Mission_GetTime()
+local dt = now - o.last
+o.last = now
+local iFoes = foundry_MoraleCount(o, o.foes, o.gain, true)
+foundry_MoraleCount(o, o.friends, -o.loss, false)
+if o.stay and o.abandon > 0 then
+if foundry_InZone('player0', o.stay) then
+o.wasIn = true
+if o.outSince then o.outSince = nil foundry_Note(o.name .. ': the player is back') end
+elseif not o.wasIn then
+-- (not there yet: getting there costs nothing)
+elseif not o.outSince then
+o.outSince = now
+foundry_Note(o.name .. ': the player left ' .. o.stay)
+util_ObjMsgPrint{{ sMsg = Utility_GetStringById(o.leavetext), sType = 'GENERAL' }}
+elseif now - o.outSince > 5 then
+o.value = o.value - o.abandon * dt
+end
+end
+o.value = o.value - o.drain * dt
+if o.value < 0 then o.value = 0 elseif o.value > 100 then o.value = 100 end
+fFoundryMorale = o.value
+foundry_MoraleShow(o)
+if o.value <= 0 then
+foundry_Note(o.name .. ': morale gone')
+foundry_MoraleEnd(o)
+foundry_Fail(o.lost)
+elseif o.seconds and now - o.since >= o.seconds then
+foundry_Note(o.name .. ': held out')
+foundry_MoraleEnd(o)
+foundry_Done(o)
+elseif o.foesdead and iFoes == 0 then
+foundry_Note(o.name .. ': every foe down')
+foundry_MoraleEnd(o)
+foundry_Done(o)
+end
+end
+function foundry_MoraleEnd(o)
+o.watching = false
+Ui_ObjectiveTrayPrint('')
 end
 
 -- Defend: they live until the clock runs out (at least "keep" of them).
