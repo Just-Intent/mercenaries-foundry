@@ -22,6 +22,7 @@ const TOOLS = [
   ['sound-mode', 'sound', 'snd-close'],
   ['models-mode', 'models', 'models-close'],
   ['scripts-mode', 'scripts', 'scripts-close'],
+  ['placement-mode', 'placement', 'pl-close'],
 ];
 
 export function exclusivePanels($) {

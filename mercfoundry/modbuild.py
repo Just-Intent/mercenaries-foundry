@@ -707,6 +707,63 @@ def _apply_scripts(data, folder, result):
 ACTIONS = ("set", "move", "position", "turn", "copy", "remove")
 
 
+_COPIES = {}      # maps/<map>.json path -> (mtime, {game template (lower): its copy})
+
+
+def map_copies(map_file):
+    """0.441: maps/<map>.json "use_copies": the map's template copies its
+    missions, encounters and challenges name in place of the game's templates.
+    true: each copy named template_<map>_<rest> stands for template_<rest>
+    (as Gaza's tools name them); or {"template_nk_soldier":
+    "template_gaza_nk_soldier", ...}. {} when the map has no such rule."""
+    try:
+        mtime = map_file.stat().st_mtime
+    except OSError:
+        return {}
+    hit = _COPIES.get(str(map_file))
+    if hit and hit[0] == mtime:
+        return hit[1]
+    doc = json.loads(map_file.read_text(encoding="utf-8"))
+    rule, out = doc.get("use_copies"), {}
+    copies = {str(t.get("as")).lower(): t for t in doc.get("templates") or [] if isinstance(t, dict) and t.get("as")}
+    if rule is True:
+        head = f"template_{map_file.stem.lower()}_"
+        for as_, t in copies.items():
+            if as_.startswith(head) and str(t.get("template", "")).lower() == "template_" + as_[len(head):]:
+                out[str(t["template"]).lower()] = t["as"]
+    elif isinstance(rule, dict):
+        for base, copy in rule.items():
+            if str(copy).lower() not in copies:
+                raise ValueError(f"maps/{map_file.name}: \"use_copies\" names {copy!r}, which isn't one of its \"templates\" copies")
+            out[str(base).lower()] = copy
+    elif rule not in (None, False):
+        raise ValueError(f"maps/{map_file.name}: \"use_copies\" is true or {{game template: its copy}}")
+    _COPIES[str(map_file)] = (mtime, out)
+    return out
+
+
+def use_copies(doc, rename):
+    """doc with every string naming a game template in `rename` naming its copy."""
+    if isinstance(doc, dict):
+        return {k: use_copies(v, rename) for k, v in doc.items()}
+    if isinstance(doc, list):
+        return [use_copies(v, rename) for v in doc]
+    if isinstance(doc, str) and doc[:9].lower() == "template_":
+        return rename.get(doc.lower(), doc)
+    return doc
+
+
+def _doc(f):
+    """A mod's missions/, encounters/ or challenges/ file, its game templates
+    swapped for its map's copies where the map says "use_copies" (0.441)."""
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    if isinstance(doc, dict) and doc.get("map") and f.parent.name in ("missions", "encounters", "challenges"):
+        rename = map_copies(f.parent.parent / "maps" / f"{str(doc['map']).lower()}.json")
+        if rename:
+            doc = use_copies(doc, rename)
+    return doc
+
+
 def _rules(folder, skip=()):
     for f in sorted((folder / "objects").glob("*.json")):
         if f.name in skip:
@@ -1337,7 +1394,7 @@ def _apply_encounters(data, folder, result):
     givers = []
     mission_docs = {}            # mission id -> its file (for squads that appear later: "waves")
     for mf in sorted((folder / "missions").glob("*.json")) if (folder / "missions").is_dir() else []:
-        mdoc = json.loads(mf.read_text(encoding="utf-8"))
+        mdoc = _doc(mf)
         mission_docs[mf.stem.lower()] = mdoc
         c = mdoc.get("contact")
         if isinstance(c, dict) and c.get("position"):
@@ -1357,7 +1414,7 @@ def _apply_encounters(data, folder, result):
     data.challenges = getattr(data, "challenges", [])
     cdir = folder / "challenges"
     for cf in sorted(cdir.glob("*.json")) if cdir.is_dir() else []:
-        ch = _chal.parse(f"challenges/{cf.name}", cf.stem.lower(), json.loads(cf.read_text(encoding="utf-8")), new_maps_)
+        ch = _chal.parse(f"challenges/{cf.name}", cf.stem.lower(), _doc(cf), new_maps_)
         if any(o["name"] == ch["name"] for o in data.challenges):
             raise ValueError(f"challenges/{cf.name}: {ch['name']} twice")
         data.challenges.append(ch)
@@ -1450,7 +1507,7 @@ def _apply_encounters(data, folder, result):
         layer = f.stem
         if name_hash(layer) in existing:
             raise ValueError(f"encounters/{f.name}: the game already has a layer named {layer!r}")
-        doc = json.loads(f.read_text(encoding="utf-8"))
+        doc = _doc(f)
         named = len(encounters.member_names(doc)) - (len(doc.get("objects", [])) if doc.get("unnamed") else 0)
         if named > MAX_LAYER_NAMES:
             raise ValueError(
@@ -1845,7 +1902,7 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
     load only in free roam, so the script loads them)."""
     layers = []
     for lf in sorted((folder / "encounters").glob("*.json")) if (folder / "encounters").is_dir() else []:
-        ldoc = json.loads(lf.read_text(encoding="utf-8"))
+        ldoc = _doc(lf)
         if lf.stem.lower() == asset_id or ((ldoc.get("map") or "").lower() == map_ and ldoc.get("load") == "map"):
             layers.append((lf.stem, ldoc))
     used = set()
@@ -1897,7 +1954,7 @@ def check_mission(folder, asset_id, known=None):
     p = folder / "missions" / f"{asset_id}.json"
     if not p.exists():
         return {"problems": [f"no mission file missions/{asset_id}.json yet (save it first)"], "notes": []}
-    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc = _doc(p)
     try:
         map_, faction, number = missions.parse_id(asset_id)
     except ValueError as e:
@@ -1933,7 +1990,7 @@ def check_mission(folder, asset_id, known=None):
     if doc.get("waves"):
         lp = folder / "encounters" / f"{asset_id}.json"
         try:
-            missions.split_waves(asset_id, doc, json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else {})
+            missions.split_waves(asset_id, doc, _doc(lp) if lp.exists() else {})
         except ValueError as e:
             problems.append(str(e))
     contact = doc.get("contact")
@@ -1964,7 +2021,7 @@ def _apply_missions(data, folder, result, files=None):
     for f in files:
         asset_id = f.stem.lower()
         map_, faction, number = missions.parse_id(asset_id)
-        doc = json.loads(f.read_text(encoding="utf-8"))
+        doc = _doc(f)
         play = missions.play_map(asset_id, doc)
         if play:
             if play in missions.MAPS:

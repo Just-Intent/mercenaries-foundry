@@ -7,7 +7,7 @@
 const FACTIONS = ['allies', 'china', 'mafia', 'sk', 'nk', 'civ'];
 const HQ = ['allies', 'china', 'mafia', 'sk'];
 const KEYS = ['relations', 'own_moods', 'any_captive', 'collateral_fines', 'detail', 'ambience', 'ambience_default',
-              'ambience_add', 'template_overrides', 'templates', 'shop', 'shop_url'];
+              'ambience_add', 'template_overrides', 'templates', 'use_copies', 'shop', 'shop_url'];
 const SHOP_FIELDS = [
   ['id', 'Id', 'letters, digits and _'], ['from', 'Made from', 'a game shop item: template_support_...'],
   ['name', 'Name', ''], ['short', 'Short text', '(the name)'], ['long', 'Long text', '(the short text)'],
@@ -130,6 +130,7 @@ export function createRules(ctx) {
       || JSON.stringify(t).toLowerCase().includes(st.filter.toLowerCase()));
     h += det('templates', `Template copies (${(k.templates || []).length})`, `${genNote('templates')}
       <p class="hint">Copies of game templates under a name of their own, with properties of their own (GeometryFile: the model it draws), loaded with this map: its own vehicles, characters, weapons.</p>
+      <label class="field" title="0.441: the build swaps each game template this map's missions, encounters and side contracts name for its copy named template_${esc(st.map || '<map>')}_<rest> (template_nk_soldier becomes template_${esc(st.map || '<map>')}_nk_soldier); the files keep the game's names${k.use_copies && typeof k.use_copies === 'object' ? '. This map lists its own pairs: edit them in the json' : ''}"><input type="checkbox" data-p="use_copies" data-type="bool"${k.use_copies ? ' checked' : ''}> Missions, encounters and side contracts use these copies</label>
       <label class="field">Find <input id="rules-tfilter" type="search" value="${esc(st.filter)}" placeholder="name, model, property"></label>
       ${tl.slice(0, 60).map(([t, i]) => typeof t === 'string' ? `<div class="field">${esc(t)} (as it is) <button data-act="tmpl-remove" data-i="${i}">&times;</button></div>`
         : det(`t${i}`, `${esc(t.as || t.template)} <span class="hint">from ${esc(t.template)}</span>`, `

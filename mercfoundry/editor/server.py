@@ -87,7 +87,7 @@ POST /api/trafficzones/save    {"layer", "zone", "spec": {density, urgency, civ_
 POST /api/modelspecs/copy      {"name", "base", "textures"?}: a re-skin of a game model (models/<name>.new.json "copy")
 GET  /api/placeables           everything Place can copy, any map: templates, named objects, model:<model>
 POST /api/encounters/save      {"map", "files": {file: [encounter, ...]}}
-POST /api/placed/save          {"map", "files": {file: [{from, name, position, rotation}]}}: objects placed from templates
+POST /api/placed/save          {"map", "files": {file: [{from, name, position, rotation or yaw}]}}: objects placed from templates
 POST /api/terrain/save         {"map", "samples": [[column, row, height units], ...]}: painted ground heights
 GET  /api/missions/<map>        the mod's missions on the map (+ their layer's squads and zones)
 GET  /api/missions/check/<id>   what would stop the mission's script being written (the build's checks)
@@ -97,6 +97,15 @@ POST /api/missions/delete      {"id"}: its files go to the mod's .trash/ -> {"mo
 POST /api/missions/save        {"map", "mission": {faction, number, title, description, briefing, fee, objectives}}
 POST /api/terrain/paint        {"map", "layers": {layer: {"texture", "pixels": [[col, row, opacity]]}}}
 POST /api/terrain/roads        {"map", "roads": [{"texture", "span", "points": [[x, z], ...]}]}
+POST /api/place/open           {"map", "at": [x, y, z], "near"?, "far"? (60), "clear"? (1.5), "roads"? (true)}:
+                               the nearest open ground (off footprints, water and, with roads, the drawn roads)
+                               -> {"position": [x, y, z]}
+POST /api/place/sight          {"map", "from": [x, y, z], "to": [x, y, z], "eye"? (1.7)}: a clear sight line?
+                               -> {"clear", "blocked_by"?, "at"?, "distance"}
+POST /api/place/roadpath       {"map", "from": [x, y, z], "to": [x, y, z], "step"? (12)}: along the drawn roads
+                               -> {"points": [[x, y, z], ...], "length", "from_road", "to_road"}
+POST /api/place/name           {"map", "name", "object"? (its name) or "at"? [x, z], "layer"? (<map>_targets)}:
+                               a building of an unnamed layer moved to a named one -> {"name", "layer", ...}
 POST /api/save                 {"moved": {...}, "copies": [...], "removed": [...]}
                                -> objects/editor.json
 GET  /api/git                  the mod's own git repository: changed files (each marked if the
@@ -564,6 +573,30 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                     with objects_lock, terrain_lock:
                         return self.send(200, scene.add_ground_layer(doc["map"], doc["texture"],
                                                                      doc.get("scale"), doc.get("axis")))
+                if path.startswith("/api/place/"):
+                    # 0.441: placement helpers (editor/placement.py)
+                    from . import placement as pl
+                    what = path.rsplit("/", 1)[1]
+                    with objects_lock, terrain_lock:
+                        if what == "name":
+                            done = pl.name_building(scene, doc["map"], doc.get("name"), doc.get("object"),
+                                                    doc.get("at"), doc.get("layer"))
+                            scene._objects = None
+                            return self.send(200, done)
+                        p = scene.placement(doc["map"])
+                    pt = lambda k: [float(doc[k][0]), float(doc[k][1]) if len(doc[k]) == 3 and doc[k][1] is not None
+                                    else None, float(doc[k][-1])]
+                    if what == "open":
+                        a = pt("at")
+                        return self.send(200, {"position": p.open_ground(a[0], a[2], float(doc.get("near") or 0),
+                                                                         float(doc.get("far") or 60),
+                                                                         float(doc.get("clear") or 1.5),
+                                                                         doc.get("roads", True) is not False)})
+                    if what == "sight":
+                        return self.send(200, p.sight(pt("from"), pt("to"), float(doc.get("eye") or 1.7)))
+                    if what == "roadpath":
+                        return self.send(200, p.road_path(pt("from"), pt("to"), float(doc.get("step") or 12)))
+                    return self.send(404, {"error": f"no placement helper {what!r}"})
                 if path == "/api/terrain/roads":
                     with objects_lock, terrain_lock:      # not while a ground read is building
                         return self.send(200, scene.save_roads(doc["map"], doc.get("roads", [])))

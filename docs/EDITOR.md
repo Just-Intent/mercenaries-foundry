@@ -293,6 +293,26 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   out). Adding, changing and removing layers go on the undo history. Removing
   one moves its paint to the mod's `.trash/`, and Undo brings the layer
   and its paint back.
+- **Placement** (0.441): where things can stand and the ways between
+  them. Set points A and B (the view's centre or the selected object), then:
+  **Open ground near A** finds the nearest point between Near and Far metres
+  that is Clear metres off every footprint (each model's own box on the
+  map's layers, turned by its yaw: buildings, walls, trees, parked vehicles;
+  a template's object moves, so it doesn't count), off water zones and, with
+  Off the roads, off the drawn roads; Look, move the selected object there
+  (Undo puts it back), make it A or B, or copy it. **Sight line** checks
+  from 1.7 m above A to 1.7 m above B and names the footprint or "the
+  ground" in the way. **Road path** follows the roads drawn with Terrain
+  (joined where one road comes within its tarmac's width of another) from
+  the road nearest A to the one nearest B, a point every Step metres, and
+  **Add as a path** makes it a path (Save keeps it). **Name a map
+  building** moves the selected building (or the one nearest A) of an
+  unnamed layer (GIS buildings: their names aren't in the game) to a named
+  layer (default `<map>_targets`, loaded with the map) under the name you
+  give, so destroy objectives, strikes and moments can name it; its files
+  change at once and the map reloads. A tool that regenerates the unnamed
+  layer may bring the building back. The first use on a map waits for its
+  ground to be read.
 - **New maps**: **Map** > New map makes one: `maps/<name>.json`, a copy
   of a game map (blank: flat and nearly empty), and switches to it. **Ground**
   picks its size: as the copy's, or flat ground 256, 512 or 1024 cells a side
@@ -918,6 +938,16 @@ changing the game's anywhere else (these are files, not editor tools yet):
   as only verifiable targets (the Deck's cards) can elsewhere. Foundry
   Console turns the game's own switch for it on while the map is loaded
   (`Foundry_MapCaptives`); other maps stay as the game has them.
+- **Missions name the map's copies:** `maps/<name>.json`
+  `"use_copies": true` (Map rules > Template copies: Missions, encounters
+  and side contracts use these copies): the map's `missions/`,
+  `encounters/` and `challenges/` files are built with each game template
+  that has a copy named `template_<map>_<rest>` (of `template_<rest>`)
+  naming the copy instead, so a contract's spawns, squads and targets get
+  the map's look without each file naming it. Or explicit pairs:
+  `"use_copies": {"template_china_jeep": "template_gaza_technical"}`, each
+  one of the map's `"templates"` copies. The files on disk are left as they
+  are; Lua scripts the mod writes itself aren't changed.
 - **Rules for one map:** an objects rule with `"map"` changes only that map:
   `"map": "<a mod's new map>"` changes (`"set"` only) the map's template
   copies it matches by `"template"` or `"model"` (a template every map loads
@@ -1082,7 +1112,14 @@ header), `/api/layout/<map>` (paths and zones),
 `/api/encounters/<map>`, `/api/templates`, `/api/context/<map>` (other mods'
 objects), the live link (`/api/live/poll` for the plugin, `/api/live/state` and
 `/api/live/send` for the page; the line protocol is in `live.py`), and `POST /api/save`,
-`/api/layout/save` and `/api/encounters/save`. Saving refuses requests from
+`/api/layout/save` and `/api/encounters/save`; the placement helpers
+(0.441): `POST /api/place/open` `{"map", "at": [x, y, z], "near", "far", "clear",
+"roads"}` -> `{"position"}`, `/api/place/sight` `{"map", "from", "to", "eye"}` ->
+`{"clear", "blocked_by", "at", "distance"}` (a null y is the ground),
+`/api/place/roadpath` `{"map", "from", "to", "step"}` -> `{"points", "length",
+"from_road", "to_road"}` and `/api/place/name` `{"map", "name", "object" or
+"at": [x, z], "layer"}`; `/api/placed/save` takes `"yaw"` (degrees) as well as
+`"rotation"`. Saving refuses requests from
 other web origins. Requests take one of three locks (objects, terrain, other
 mods), so a slow first build of one doesn't hold up the others; models and
 textures take none.

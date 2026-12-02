@@ -36,7 +36,7 @@ def _generated_keys(mod, rel):
 
 # 0.433: maps/<name>.json keys the Map rules panel edits
 RULE_KEYS = ("relations", "own_moods", "any_captive", "collateral_fines", "detail", "ambience", "ambience_default",
-             "ambience_add", "template_overrides", "templates", "shop", "shop_url")
+             "ambience_add", "template_overrides", "templates", "use_copies", "shop", "shop_url")
 
 
 def map_keys(mod, name, keys=MAP_KEYS):
@@ -99,6 +99,8 @@ def check_map_rules(mod, name, keys):
     for k, default in (("any_captive", False), ("collateral_fines", True)):
         if keys.get(k, default) not in (True, False):
             raise ValueError(f"{where}: \"{k}\" is true or false")
+    if keys.get("use_copies") not in (None, True, False) and not isinstance(keys.get("use_copies"), dict):
+        raise ValueError(f"{where}: \"use_copies\" is true, false or {{game template: its copy}}")
     url = keys.get("shop_url")
     if url is not None and not (isinstance(url, str) and len(url) <= SHOP_URL_MAX and url.count("%") == 1
                                 and "%s" in url and url.isascii()):

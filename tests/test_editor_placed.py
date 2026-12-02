@@ -55,6 +55,25 @@ class PlacedSaveTests(unittest.TestCase):
             self.assertEqual(doc["objects"][0]["position"], [2.0, 2.25, 3.125])
             self.assertEqual(doc["objects"][1], {"from": "model:hut", "name": "gis_2", "position": [9, 0, 9], "yaw": 0})
 
+    def test_yaw_in_degrees_and_270_kept(self):
+        """0.441: "yaw" instead of a rotation; an unmoved 270 isn't rewritten as -90."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "encounters").mkdir()
+            p = root / "encounters" / "gis.json"
+            p.write_text(json.dumps({"map": "ISLE", "objects": [
+                {"from": "model:hut", "name": "gis_1", "position": [1, 2, 3], "yaw": 270}]}, indent=1) + "\n", encoding="utf-8")
+            sc = self.scene(root)
+            os.utime(p, (1, 1))
+            sc.save_placed("isle", {"gis.json": [{"from": "model:hut", "name": "gis_1", "position": [1, 2, 3],
+                                                  "rotation": turned(270)}]})
+            self.assertEqual(p.stat().st_mtime, 1)                      # the same turn: not written
+            sc.save_placed("isle", {"gis.json": [{"from": "model:hut", "name": "gis_1", "position": [1, 2, 3], "yaw": 270},
+                                                 {"from": "model:hut", "name": "gis_9", "position": [5, 0, 5], "yaw": 45.5}]})
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            self.assertEqual(doc["objects"][0]["yaw"], 270)
+            self.assertEqual(doc["objects"][1], {"from": "model:hut", "name": "gis_9", "position": [5, 0, 5], "yaw": 45.5})
+
 
 if __name__ == "__main__":
     unittest.main()

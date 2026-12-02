@@ -33,6 +33,7 @@ import {createGenerators} from './gen.js';
 import {createSounds} from './sound.js';
 import {createModels} from './models.js';
 import {createScripts} from './scripts.js';
+import {createPlacement} from './placement.js';
 import {exclusivePanels} from './panels.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1782,6 +1783,26 @@ createSounds({$, status, post: postJSON});
 createModels({$, status, post: postJSON});
 createScripts({$, status, post: postJSON,
   reloadMap: async () => { if (state.dirty && !confirm('Reload the map? Unsaved changes are lost.')) return; setDirty(false); await loadMap(state.map); }});
+// Placement (0.441): open ground, sight lines, road paths, map buildings named.
+createPlacement({$, status, post: postJSON, mapName: () => state.map, viewCentre: viewCentreGame,
+  lookAt: (p) => lookAt(p, 40), encounterFiles: () => encs.files(), isDirty: () => state.dirty,
+  addPath: (name, points, file) => layout.addPath(name, points, file),
+  selectedObject: () => {
+    const r = state.selected;
+    return r ? {name: r.copyName || r.name || null, kind: r.type || '', model: r.geometry || r.model || ''} : null;
+  },
+  selectedPosition: () => { const r = selectionRecs().filter((x) => !x.deleted)[0]; return r ? [...r.position] : null; },
+  moveSelectedTo: (p) => {
+    const recs = selectionRecs().filter((r) => !r.deleted && !r.context);
+    if (recs.length !== 1) return false;
+    const rec = recs[0];
+    const before = [[rec, snap(rec)]];
+    putTransform(rec, {position: [...p], rotation: [...rec.rotation]});
+    rememberMoves('Moved to open ground', before);
+    showSelected();
+    return true;
+  },
+  reloadMap: async () => { setDirty(false); await loadMap(state.map); }});
 // Generators: kits stamped on free ground, zones filled, traffic laid on roads.
 function placeMany(items, label) {
   const added = items.map((it) => addPlaced(it.from, freshPlacedName(it.from), state.layerFile, it.position, it.rotation, false, it.set));

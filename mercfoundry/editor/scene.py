@@ -992,6 +992,23 @@ class Scene:
                     taken[f].add(n)
         return taken
 
+    def placement(self, map_name):
+        """0.441: the map's placement helpers (editor/placement.py), built again
+        when the mod's layers, roads, map zones or models change."""
+        from . import placement as pl
+        stamp = [getattr(self, "_terrain_gen", 0)]
+        for d, pat in (("encounters", "*.json"), ("models", "*.glb"), ("models", "*.new.json")):
+            folder = self.mod / d
+            stamp.append(max((f.stat().st_mtime_ns for f in folder.glob(pat)), default=0) if folder.is_dir() else 0)
+        for f in (self.mod / "terrain" / f"{map_name.lower()}.decals.json",
+                  self.mod / "maps" / map_name.lower() / "boundaries.json"):
+            stamp.append(f.stat().st_mtime_ns if f.exists() else 0)
+        cache = self.__dict__.setdefault("_placement", {})
+        hit = cache.get(map_name.lower())
+        if not hit or hit[0] != stamp:
+            hit = cache[map_name.lower()] = (stamp, pl.Placement(self, map_name))
+        return hit[1]
+
     def height_at(self, map_name, x, z):
         """The ground's height at (x, z) on a map (bilinear, as drawn)."""
         meta, raw = self.terrain(map_name)
@@ -3155,12 +3172,19 @@ class Scene:
             old = {str(o.get("name") or "").lower(): o for o in doc.get("objects") or [] if isinstance(o, dict)}
             out = []
             for o in objs:
-                rows = from_three(o["rotation"])
                 item = {"from": o["from"], "name": o["name"],
-                        "position": [round(float(v), 3) for v in o["position"]],
-                        "yaw": round(math.degrees(math.atan2(-rows[0][2], rows[0][0])), 2)}
-                if tilted(rows):        # leaning (to the ground's slope): the whole rotation
-                    item["rotation"] = [[round(v, 6) for v in row] for row in rows]
+                        "position": [round(float(v), 3) for v in o["position"]]}
+                if o.get("rotation") is not None:
+                    rows = from_three(o["rotation"])
+                    item["yaw"] = round(math.degrees(math.atan2(-rows[0][2], rows[0][0])), 2)
+                    if tilted(rows):        # leaning (to the ground's slope): the whole rotation
+                        item["rotation"] = [[round(v, 6) for v in row] for row in rows]
+                else:
+                    # 0.441: or a yaw in degrees (the API's callers), upright
+                    try:
+                        item["yaw"] = round(float(o.get("yaw") or 0), 2)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{o['name']}: \"yaw\" is degrees") from None
                 if o.get("set"):
                     item["set"] = o["set"]
                 for k, v in (old.get(o["name"].lower()) or {}).items():
@@ -3170,7 +3194,8 @@ class Scene:
                 if prev and prev.get("from") == item["from"] and "rotation" not in item and "rotation" not in prev:
                     # unmoved: keep its numbers as written (the editor's round trip can differ in the last digit)
                     if all(abs(float(a) - float(b)) < 1e-3 for a, b in zip(prev.get("position") or [], item["position"])) \
-                            and abs(float(prev.get("yaw") or 0) - item["yaw"]) < 0.01:
+                            and abs((float(prev.get("yaw") or 0) - item["yaw"] + 180) % 360 - 180) < 0.01:
+                        # (0.441: the same turn written another way, 270 and -90, is unmoved too)
                         item["position"], item["yaw"] = prev["position"], prev.get("yaw", item["yaw"])
                 out.append(item)
             if out:

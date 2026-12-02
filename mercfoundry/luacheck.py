@@ -455,7 +455,10 @@ def unknown(source, known):
     if the game's scripts call them too: its Lua is cut down (no string
     library, for one)."""
     defined, called, callbacks = names(source)
-    have = set(defined) | set(known)
+    # 0.441: a call made only after checking it exists ("if Foundry_Log then Foundry_Log(...)",
+    # "if foundry_DeckMeter then ...": another script's, or Foundry Console's) is safe
+    guarded = set(re.findall(r"\bif\s+([A-Za-z_][A-Za-z0-9_]*)\s+then\b", source))
+    have = set(defined) | set(known) | guarded | set(PLUGIN_COMMANDS)
     out, seen = [], set()
     for n, line in called:
         if n not in have and n not in seen:

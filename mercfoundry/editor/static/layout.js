@@ -861,7 +861,29 @@ export function createLayout(ctx) {
     for (const it of st.items) if (it.water) it.water.visible = st.showWater;
   });
 
+  // 0.441: a path made from points (Placement's road path): as one drawn, in a
+  // mod layer file (the editor's own by default)
+  function addPath(name, points, file) {
+    if (!/^[A-Za-z0-9_\-]+$/.test(name || '')) throw new Error('Names use letters, digits, _ and - only');
+    if (st.items.some((x) => x.kind === 'path' && x.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`There is already a path named ${name}`);
+    }
+    if (!points || points.length < 2) throw new Error('A path needs at least 2 points');
+    file = file || `${slug(ctx.modName())}_${st.map}.json`;
+    const pts = points.map((p) => [...p]);
+    const it = {id: `mod:${file}:path:${name}`, source: 'mod', file, layer: file.replace(/\.json$/, ''),
+                kind: 'path', name, points: pts, properties: {}, spec: {points: pts}};
+    if (!st.files.includes(file)) st.files.push(file);
+    st.items.push(it);
+    it.original = it.points.map((p) => [...p]);
+    buildVisual(it);
+    edited(it);
+    select(it);
+    ctx.remember && ctx.remember(`Added path ${name}`, () => removeItem(it), () => restoreItem(it));
+    return it;
+  }
   return {
+    addPath,
     load, pick, select, handleMoved, hoverText, drawClick, finishDraw, cancelDraw, saveBody, saved, find,
     isDrawing: () => !!st.draw,
     names: () => st.items.map((x) => x.name),
