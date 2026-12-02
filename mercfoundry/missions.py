@@ -152,6 +152,9 @@ def text_plan(asset_id, doc, section):
         if o.get("type") == "subdue" and o.get("deliver"):
             # 0.404: shown once the captive is down ("deliver_text")
             strings[bring_key(asset_id, i)] = o.get("deliver_text") or BRING_TEXT
+        if o.get("type") == "defend" and o.get("on_foot"):
+            # 0.428: shown while one of them is aboard a vehicle ("foot_text")
+            strings[foot_key(asset_id, i)] = o.get("foot_text") or FOOT_TEXT
     for k, c in enumerate(doc.get("fail") or [], 1):
         strings[fail_key(asset_id, k)] = c.get("text") or FAIL_TEXT.get(c.get("type"), "The mission failed.")
     for k, line in enumerate(doc.get("radio") or [], 1):
@@ -195,6 +198,14 @@ BRING_TEXT = "Bring the prisoner to the marked area."
 def bring_key(asset_id, i):
     """A subdue-and-deliver objective's line once the captive is down."""
     return objective_key(asset_id, i) + ".bring"
+
+
+FOOT_TEXT = "Get them out of the vehicle."
+
+
+def foot_key(asset_id, i):
+    """A defend "on_foot" objective's line while one of them rides."""
+    return objective_key(asset_id, i) + ".foot"
 
 
 def escort_lost_key(asset_id, i):
@@ -585,6 +596,16 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             at = zone_centre(o["zone"]) if zone_centre and o.get("marker", True) else None   # "marker": false: none
             mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
             row = f"{{ {head}, zone = {_lua_str(o['zone'])}{mark} }}"
+        if o.get("on_foot") is not None:
+            # 0.428: defend's clock runs only while they're all on foot; an escort
+            # member riding in a vehicle hasn't arrived
+            if not isinstance(o["on_foot"], bool):
+                raise ValueError(f"objective {i}: \"on_foot\" is true or false")
+            if o["on_foot"] and kind not in ("defend", "escort"):
+                raise ValueError(f"objective {i}: \"on_foot\" is for defend and escort objectives, not {kind}")
+            if o["on_foot"]:
+                extra = f", foot = true, foottext = {_lua_str(foot_key(asset_id, i))}" if kind == "defend" else ", foot = true"
+                row = row[:-1].rstrip() + extra + " }"
         if o.get("label") is not None:
             # 0.427: the objective's text over the people and vehicles it marks
             # (none by default: a long line hung over a reporter's head)
@@ -1414,6 +1435,7 @@ function foundry_EscortIn(aActor, boundaryName)
 local k = Utility_GetActorAsInt(aActor)
 local o = tFoundryWatch[k]
 if not o or o.kind ~= 'escort' or o.done or o.zone ~= boundaryName or o.inZone[k] then return end
+if o.foot and Ai_IsPassenger(aActor) then return end   -- 0.428 "on_foot": riding in doesn't count (the look each second finds them on foot)
 o.inZone[k] = true
 o.arrived = o.arrived + 1
 foundry_Note(o.name .. ': ' .. tostring(aActor) .. ' reached ' .. boundaryName .. ' (' .. o.arrived .. ' there)')
@@ -1700,8 +1722,15 @@ Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
 foundry_Mark(o.name .. 'd' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text))
 end
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
+if o.foot then
+-- 0.428 "on_foot": the clock runs only while every living one is on foot
+-- (it starts paused; foundry_FootTick runs and stops it)
+o.left, o.paused, o.watching = o.seconds, true, true
+if not bFoundryFootTick then bFoundryFootTick = true Event_RelativeTimer('foundry_FootTick', 'b', 0.5) end
+else
 o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
                                 fCallback = foundry_DefendDone }} }}
+end
 elseif o.kind == 'kill' then
 -- so many of some kinds (models) killed, however they die (counted as retail's destroy challenges do)
 o.got, o.events = 0, {{}}
@@ -1757,6 +1786,39 @@ foundry_Done(o)
 return
 end
 end
+end
+-- Defend "on_foot" (0.428): any living one aboard a vehicle stops the clock
+-- (what's left is kept) and says so; all on foot again starts it from there.
+function foundry_FootTick()
+bFoundryFootTick = false
+local waiting = false
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'defend' and o.foot and o.watching and not o.done then
+waiting = true
+local aboard = false
+for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) and Ai_IsPassenger(a) then aboard = true end
+end
+if aboard and not o.said then
+o.said = true
+foundry_Note(o.name .. ': one of them is in a vehicle, clock stopped')
+util_ObjMsgPrint{{ sMsg = Utility_GetStringById(o.foottext), sType = 'GENERAL' }}
+end
+if aboard and not o.paused then
+o.paused = true
+o.left = o.left - (Mission_GetTime() - o.since)
+if o.left < 1 then o.left = 1 end
+if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+elseif not aboard and o.paused then
+o.paused, o.said = false, false
+o.since = Mission_GetTime()
+foundry_Note(o.name .. ': all on foot, clock running')
+o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.left, nLimit = 0,
+                                fCallback = foundry_DefendDone }} }}
+end
+end
+end
+if waiting and not bFoundryOver then bFoundryFootTick = true Event_RelativeTimer('foundry_FootTick', 'b', 0.5) end
 end
 function foundry_DefendEnd(o)
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end

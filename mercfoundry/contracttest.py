@@ -623,6 +623,11 @@ class ContractGame(Game):
         self.zones.setdefault(who, set()).discard(zone)
         self.pulses.append(("left", who, zone))
 
+    def get_out(self, who):
+        if who in self.passengers:
+            self.passengers.discard(who)
+            self.pulses.append(("out", who))
+
     def kill(self, who):
         if who not in self.dead:
             self.dead.add(who)
@@ -670,6 +675,8 @@ def _act(g, o):
                 g.verified.add(t)
     elif kind == "escort":
         for t in live:
+            if truthy(o.get("foot")):
+                g.get_out(t)
             g.enter(t, zone)
     elif kind == "deliver":
         g.enter(_s(o.get("vehicle")), zone)
@@ -688,6 +695,10 @@ def _act(g, o):
         for t in live:
             g.pulses.append(("used", t))
     elif kind == "defend":
+        if truthy(o.get("foot")):           # "on_foot": the player gets them out first
+            for t in live:
+                g.get_out(t)
+            g.advance(1.0)
         g.advance(float(o.get("seconds") or 0) + 2)
     elif kind == "collect":
         for t in live:

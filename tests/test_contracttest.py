@@ -169,6 +169,27 @@ class ContractTestTests(unittest.TestCase):
         rep = self.run_one(scripts, world)
         self.assertTrue(any(p.startswith("no payout") for p in rep.problems), rep.problems)
 
+    def test_on_foot_defend_waits_for_them_out(self):
+        # 0.428: aboard, the clock stops (and says so); out, it runs from there
+        doc = {"objectives": [{"type": "board", "text": "In", "targets": ["tank1"]},
+                              {"type": "defend", "text": "Film", "targets": ["tank1"], "seconds": 30,
+                               "on_foot": True}]}
+        scripts, world = build(doc)
+        world.strings["sw.sk30.obj.foundry2.foot"] = "Get them out"
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("foundry2: one of them is in a vehicle, clock stopped | foundry2: all on foot, clock running", steps)
+        self.assertIn("foundry2 done", steps)
+        # without getting out it never ends
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(5)
+        g.passengers.add("tank1")
+        g.advance(200)
+        self.assertNotIn("post_MissionComplete", g.flags)
+        self.assertIn("foundry2 (defend) starts", " ".join(g.notes))
+
     def test_contracts_in_finds_generated_scripts(self):
         scripts, _ = build()
         self.assertEqual([c for c, _ in ct.contracts_in(scripts)], ["sw_sk30"])

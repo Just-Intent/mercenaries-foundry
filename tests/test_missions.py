@@ -202,6 +202,24 @@ class MissionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", dict(doc, radio=[bad]), lambda squad: [])
 
+    def test_on_foot(self):
+        # 0.428: defend's clock only while they're all on foot; escort riders don't count
+        doc = {"objectives": [{"type": "defend", "text": "Film", "targets": ["rep"], "seconds": 45, "on_foot": True,
+                               "foot_text": "Get the crew out of the car"},
+                              {"type": "escort", "text": "Walk", "targets": ["rep"], "zone": "st", "on_foot": True}]}
+        lua = missions.objectives_script("sw_sk20", doc, lambda squad: [], (), lambda z: [1, 2, 3])
+        self.assertIn("keep = 1, lost = 'sw.sk20.obj.foundry1.lost', foot = true, foottext = 'sw.sk20.obj.foundry1.foot' }", lua)
+        self.assertIn("lost = 'sw.sk20.obj.foundry2.lost', foot = true }", lua)
+        self.assertIn("function foundry_FootTick()", lua)
+        self.assertIn("if o.foot and Ai_IsPassenger(aActor) then return end", lua)
+        strings, _, _ = missions.text_plan("sw_sk20", doc, "SW_SK20")
+        self.assertEqual(strings["sw.sk20.obj.foundry1.foot"], "Get the crew out of the car")
+        self.assertNotIn("sw.sk20.obj.foundry2.foot", strings)
+        for bad in ({"type": "goto", "text": "x", "zone": "st", "on_foot": True},
+                    dict(doc["objectives"][0], on_foot="yes")):
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_sk20", {"objectives": [bad]}, lambda squad: [], (), lambda z: [1, 2, 3])
+
     def test_deliver_and_destroy_objects(self):
         doc = {"objectives": [{"type": "destroy", "text": "Blow up the depot", "targets": ["fuel_depot", "radar_copy1"]},
                               {"type": "deliver", "text": "Bring the truck", "vehicle": "foundry_truck", "zone": "dropoff"}]}
