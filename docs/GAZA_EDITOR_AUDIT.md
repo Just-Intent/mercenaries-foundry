@@ -1,0 +1,72 @@
+# Can all of Mercenaries Gaza be made in the editor? (2026-12-02, toolkit 0.432)
+
+This is an audit of the Gaza mod's files against what the Foundry editor can create and change. A subagent read the
+mod, its git history and the editor's code; spot checks confirmed it.
+
+## The short answer
+
+No. Gaza was made almost entirely by Python generators, not the editor:
+- 260 of the mod's 282 commits change `tools/*.py`. That folder holds 74 generators, chained by
+  `tools/after_gis.py` after `mercfoundry gis build`.
+- `mod.json` "generated" marks as tool-written:
+  - every mission and the gaza_* / sw_* encounters;
+  - the gaza_* scripts;
+  - `terrain/gaza.decals.json` and the heights;
+  - the gaza_* models and textures, `gis/gaza*.json` and the deck portraits;
+  - maps/gaza.json's hqs, interiors, medevac and template overrides.
+
+## Fixed in 0.432
+
+- Saving a mission from the Missions pane dropped every objective, order, wave, radio and fail key not on a fixed
+  list, and rewrote the mail subject. Now every key is kept. All 22 Gaza missions round-trip with nothing lost.
+- The Missions pane has these now:
+  - objective types **board** and **morale**;
+  - lost, on_foot / foot_text, deliver_text and label;
+  - orders follow / board / exit / strike, with targets, target, target_squad, faction, vehicle, seat, speed, oneway
+    and spacing;
+  - a wave's objects.
+- The pane lists missions without waiting for the map's ground.
+
+## Still missing, in priority order
+
+1. **Mission top-level fields** (missions.js):
+   - closes_after, requires_intel, deck_mail, delete_mails, remove;
+   - the mail subject and sender fields;
+   - a giver both placed and with an interior briefing;
+   - contact.map.
+2. **Map settings** (mapset.js):
+   - return / travel prompt and question (the save drops return.prompt and question);
+   - the scripts list and tunnels[];
+   - size / like / edge for a new map.
+3. **Map rules** (hq.js or a new section):
+   - relations, own_moods, any_captive, collateral_fines, detail;
+   - ambience, ambience_default, ambience_add;
+   - template_overrides.
+4. **Template copies:** maps "templates" [{template, as, set}], 131 in Gaza. Written by make_look.py today.
+5. **Shop:** shop {open, mood, items[...]} and shop_url. Written by make_shop.py.
+6. **Challenges pane (new):** challenges/*.json, 38 in Gaza (destroy, race, deliver, homerun, taxi). Written by
+   make_challenges.py.
+7. **Layer options:**
+   - in mapset.js: after, until, loads, copy_loads, unnamed, note;
+   - in encounters.js: squad size and member set.
+8. **Deck extras** (deck.js):
+   - faction, after, until, unlock_mail, note;
+   - per card: where, look, model, textures, intel, landmark, contract, offset, at, portrait.
+9. **Model specs** (models.js):
+   - collision "mesh", nocoll[], copy + textures re-skins, joints, centre_line;
+   - new animation tables (animtables/*.new.json) and clip import.
+10. **Ground:**
+    - height painting over a heights.png map (the save refuses today);
+    - selecting, editing and deleting existing roads (tidy, unsquared, ribbons, junctions_at, mesh);
+    - layers.json max_patch_layers and keep_patch_layers;
+    - surfaces.json.
+11. **Traffic** (gen.js): spawn weights, urgency, civ_density, air zones (drones, helicopters).
+12. **Scripts and bulk generation:**
+    - the 7 generated Lua scripts (events, pager, moto, life, extraction, drones, border);
+    - about 40 after_gis generators (ruins, camps, peds, bases, events, ambience, radar, roads).
+
+    The smallest editor answer is a Scripts pane (edit scripts/*.lua, checked by luacheck) plus a "Run generator"
+    section that runs `gis build` and named tools. Rebuilding each generator as its own pane is far larger.
+
+Procedural models, textures and sounds can stay external: the editor already imports them (models/new, texture
+upload, sound save).
