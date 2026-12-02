@@ -301,6 +301,17 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   (retail's help mails: help_support, help_laser, help_disguise, ...).
 - `popup` (0.439): retail's tutorial box with `"title"` and `"text"` (Utility_MessageBox; the game pauses until the
   player closes it). Its strings are the mission's own (`<map>.<faction><n>.popup.foundry<k>` and `.title`).
+- 0.440: `relation`: `"factions"` (two of allies, china, mafia, sk, nk) set to `"value"` (-100 to 100;
+  Faction_SetRelation), put back when the contract ends unless `"keep": true` (sw_china5's China against SK).
+- 0.440: `mood`: `"faction"`'s mood toward the player changed by `"amount"` now (Faction_ModifyRelation), as
+  nw_mafia1's hideouts.
+- 0.440: `invincible`: `"targets"` or `"squad"` can't be killed (`"on": false`: can again; Actor_SetInvincible).
+- 0.440: `zones`: `"zones"`' events on or off (`"on"`, default true; Boundary_Enable): a zone moment armed later.
+- 0.440: `jammer`: the player's GPS jammed (`"on"`; Mission_EnableGlobalGpsJammer), off when the contract ends.
+- 0.440: `shop`: the faction's shop `"open"` (default true) or closed (Shop_SetShopLocked).
+- 0.440: `time`: `"seconds"` added to the running time limit and finish-fast clocks (less than 0: taken).
+- 0.440: `complete`: `"objective"` N done now; one not started yet is done as it starts (skip ahead).
+- 0.440: `lose`: bonus `"objective"` N lost now (one not shown yet never will be).
 
 New moments, for `"when"`, `"reveal"` and `"from"`:
 
@@ -310,6 +321,11 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
 - `"seen:<actor>"`: the player looks at them (Event_ActorInFocus).
 - `"arrived:<vehicle>"`: a vehicle given a one-way `path` order (or a drop) reaches its end (Event_AiCommandStatus).
 - `"sold:<kind>"`: one of that kind is sold at a shop (Event_OdfSold).
+- 0.440: `"destroyed:<actor>"`: it's destroyed or killed (a bridge, a building; Event_ActorHitPointsLessThan).
+- 0.440: `"hostile:<actor>"`: they turn hostile to the player (Event_ActorIsHostileToward).
+- 0.440: `"boarded:<vehicle>"`: the player gets into it (Event_AiInNamedVehicle).
+- 0.440: `"entered:<zone>:<actor>"` or `"entered:<zone>:<encounter>:<squad>"`: one of them enters the zone
+  (Event_ActorInBoundary on each, once they're there): "the line is breached".
 
 New objectives and options:
 
@@ -322,6 +338,14 @@ New objectives and options:
   behind.").
 - Defend's `"bar": true` (or a label, default "Health"): their hit points as retail's bar (`[bar%02d]`).
 - Fast's `"scaled": true`: the bonus paid is scaled by the share of its time left (retail's sw_allies5).
+- 0.440: `"either": true` on a main objective: it and the main objective before it start together, and the first
+  one done completes the step; the other is dropped (its markers taken down, unpaid). Retail's nw_sk1: destroy the
+  KIFV or recover it.
+- 0.440: any fail condition's `"bonus": N` (a bonus objective's number): instead of failing the contract it loses
+  that bonus, as retail's "evade detection" bonuses.
+- 0.440: `{"type": "casualties", "kinds": ["civ_hum_man", ...], "most": 3, "label": "Civilians"}`: deaths of
+  those kinds (however they die) are counted on screen (`"label": n of most allowed`); one more than `"most"` fails
+  (or, with `"bonus"`, loses a bonus).
 
 The Missions pane has these as World events (each with a "Set here" for a point) and in every moment picker. The
 contract tester plays them all through; they haven't been tried in game yet.

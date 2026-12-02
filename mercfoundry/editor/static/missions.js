@@ -404,7 +404,8 @@ export function createMissions(ctx) {
     if (+o.seconds > 0) bits.push(clock(+o.seconds));
     if (+o.need > 0) bits.push(o.type === 'escort' || o.type === 'defend' ? `at least ${o.need}` : `${o.need} of them`);
     if (+o.bonus > 0) bits.push(money(o.bonus));
-    if (o.together) bits.push('with the one before');
+    if (o.either) bits.push('or the one before');
+    else if (o.together) bits.push('with the one before');
     return bits.join(' · ');
   }
   function pushObjective(o) {           // a new objective, open to fill in
@@ -460,7 +461,9 @@ export function createMissions(ctx) {
       const firstMain = st.objectives.findIndex((x) => !(+x.bonus > 0));
       const together = !(+o.bonus > 0) && firstMain >= 0 && i > firstMain
         ? `<label title="Starts with the main objective before it, in any order; the next one waits until both are done">`
-          + `<input data-i="${i}" data-k="together" type="checkbox" ${o.together ? 'checked' : ''}> Together with the one before</label>` : '';
+          + `<input data-i="${i}" data-k="together" type="checkbox" ${o.together ? 'checked' : ''}> Together with the one before</label>`
+          + `<label title="0.440: it or the main objective before it: either one done completes the step, and the other is dropped (destroy it, or bring it home)">`
+          + `<input data-i="${i}" data-k="either" type="checkbox" ${o.either ? 'checked' : ''}> Or the one before</label>` : '';
       const needText = {destroy: ['Done after this many (blank: all of them)', 'How many', 'all', ''],
                         escort: ['The mission fails once fewer than this many can still arrive (blank: one)', 'At least', '1', ' must arrive'],
                         defend: ['How many must still be alive when the clock runs out (blank: all of them)', 'At least', 'all', ' must live'],
@@ -694,7 +697,7 @@ export function createMissions(ctx) {
     // main objectives in groups: one, then any "together" after it
     const groups = [];
     for (const i of main) {
-      if (objs[i].together && groups.length) groups[groups.length - 1].push(i); else groups.push([i]);
+      if ((objs[i].together || objs[i].either) && groups.length) groups[groups.length - 1].push(i); else groups.push([i]);
     }
     for (const g of groups) {
       for (const i of g) {
@@ -764,7 +767,7 @@ export function createMissions(ctx) {
       if (n) o.bounty = n; else delete o.bounty;
       edited(); return;
     }
-    if (k === 'extract' || k === 'together' || k === 'breakable') {
+    if (k === 'extract' || k === 'together' || k === 'breakable' || k === 'either') {
       if (e.target.checked) o[k] = true; else delete o[k];
       queueOutline(); edited(); return;
     }
@@ -906,7 +909,7 @@ export function createMissions(ctx) {
   // objective is done ("until": "done:N").
   const FAIL_NAMES = {dies: 'Protect squad (fail if one dies)', timer: 'Time limit', leave: 'Stay in zone (fail on leaving)',
                       alarm: 'Alarm raised', spotted: 'Spotted trespassing', hostile: 'Someone turns hostile',
-                      escapes: 'Target escapes (fail if they reach a zone)'};
+                      escapes: 'Target escapes (fail if they reach a zone)', casualties: 'Too many casualties'};
   function drawFails() {
     const m = st.current;
     const squads = m ? m.squads : (st.shared || {}).squads || [], zones = m ? m.zones : (st.shared || {}).zones || [];
@@ -923,6 +926,10 @@ export function createMissions(ctx) {
         : c.type === 'spotted'
           ? `<label>By <select data-k="faction" data-f="${k}"><option value="">(faction)</option>${MOOD_FACTIONS.map((f) =>
               `<option value="${f}" ${f === c.faction ? 'selected' : ''}>${f === 'sk' ? 'SK' : f[0].toUpperCase() + f.slice(1)}</option>`).join('')}</select></label>`
+        : c.type === 'casualties'
+          ? `<input data-k="kinds" data-f="${k}" type="text" value="${esc((c.kinds || []).join(', '))}" placeholder="kinds that count (models: civ_hum_man, ...)" title="Deaths of these kinds count, however they die">
+             <label title="More than this many dead fails">Allowed <input data-k="most" data-f="${k}" type="number" min="0" step="1" value="${c.most ?? ''}"></label>
+             <input data-k="label" data-f="${k}" type="text" value="${esc(c.label)}" placeholder="Casualties" title="The counter's label">`
         : c.type === 'leave' || c.type === 'escapes'
           ? (c.type === 'escapes' ? squadPick + targets : '') + `<select data-k="zone" data-f="${k}"><option value="">(${c.type === 'escapes' ? 'zone they run for' : 'zone'})</option>${zones.map((z) =>
               `<option ${z === c.zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>`
@@ -932,6 +939,8 @@ export function createMissions(ctx) {
       return `<div class="ms-obj"><b>${FAIL_NAMES[c.type] || c.type}</b>
         <input data-k="text" data-f="${k}" type="text" value="${esc(c.text)}" placeholder="What the failure screen says">
         ${pick} <label>Begins ${whenPick(c.from, `data-f="${k}"`, zones, 'from')}</label> ${until}
+        ${st.objectives.some((o) => +o.bonus > 0) ? `<label title="0.440: instead of failing the contract, it loses this bonus objective">Instead <select data-k="bonus" data-f="${k}"><option value="">fail the contract</option>${st.objectives.map((o, j) =>
+          +o.bonus > 0 ? `<option value="${j + 1}" ${+c.bonus === j + 1 ? 'selected' : ''}>lose bonus ${j + 1}</option>` : '').join('')}</select></label>` : ''}
         <span class="buttons"><button data-f="${k}" data-a="del">Delete</button></span></div>`;
     }).join('') || '<p class="hint">None: the mission can only end in success.</p>';
   }
@@ -940,6 +949,12 @@ export function createMissions(ctx) {
     if (k === undefined || !key) return;
     const c = st.fails[+k];
     if (key === 'seconds') c.seconds = Math.max(0, +e.target.value || 0);
+    else if (key === 'kinds') {
+      const l = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (l.length) c.kinds = l; else delete c.kinds;
+    } else if (key === 'most' || key === 'bonus') {
+      if (e.target.value === '' || isNaN(+e.target.value)) delete c[key]; else c[key] = Math.max(0, Math.round(+e.target.value));
+    }
     else if (key === 'from') {
       const zones = (st.current || st.shared || {}).zones || [];
       if (e.target.value === 'start') delete c.from;
@@ -980,7 +995,11 @@ export function createMissions(ctx) {
   const WORLD_MOMENTS = [['alarm', 'When an alarm sounds', 'alarm name'], ['detected', 'When a faction detects the player', 'faction (nk, china...)'],
                          ['filmed', 'When the press films the player', ''], ['seen', 'When the player looks at someone', 'actor'],
                          ['arrived', 'When someone reaches a one-way path\'s end (or a drop lands)', 'actor or vehicle'],
-                         ['sold', 'When a vehicle of a kind is sold', 'vehicle kind (model)']];
+                         ['sold', 'When a vehicle of a kind is sold', 'vehicle kind (model)'],
+                         ['destroyed', 'When something is destroyed (or someone killed)', 'actor, building or bridge'],
+                         ['hostile', 'When someone turns hostile to the player', 'actor'],
+                         ['boarded', 'When the player gets into a vehicle', 'vehicle'],
+                         ['entered', 'When someone enters a zone', 'zone:actor or zone:encounter:squad']];
   const WORLD_KINDS = new Set(WORLD_MOMENTS.map((w) => w[0]));
   const worldMoment = (old, v) => `${String(old || '').split(':')[0]}:${String(v || '').trim()}`;
   function worldPick(r, attrs, key) {
@@ -1417,7 +1436,10 @@ export function createMissions(ctx) {
   // (again and again until a moment).
   const ACTION_NAMES = {spawner: 'Troop buildings', alarm: 'Sound alarms', airstrike: 'Airstrike', flyby: 'Plane flies over',
                         traffic: 'Traffic', pay: 'Pay the player', damage: 'Hurt someone', drop: 'Troop drop (lands, they get out)',
-                        spawn: 'Soldiers appear (repeating)', mail: 'Send a mail', popup: 'Tutorial popup'};
+                        spawn: 'Soldiers appear (repeating)', mail: 'Send a mail', popup: 'Tutorial popup',
+                        relation: 'Two factions\' relation', mood: 'Faction mood now', invincible: 'Invincible',
+                        zones: 'Zones on or off', jammer: 'GPS jammer', shop: 'Shop open or closed',
+                        time: 'Add time to the clock', complete: 'Objective done now (skip ahead)', lose: 'Bonus objective lost'};
   const SPAWNER_STATES = {on: 'On', off: 'Off', danger: 'On alert (danger)', normal: 'Calm (normal)', reset: 'Reset'};
   const AIRSTRIKES = ['template_sam_artillery', 'template_sam_artillery3', 'template_sam_cruisemissile', 'template_sam_smartbomb',
                       'template_sam_tankbuster', 'template_sam_airsuperiority'];
@@ -1496,6 +1518,31 @@ export function createMissions(ctx) {
       b.push(aArea(k, 'body', a.body, 'what it says', 'The new mail\'s text'));
       b.push(`<label title="Post a mail the game or the mod already has instead (retail's help mails)">or existing
         ${aText(k, 'id', a.id, 'mail id (help_support, ...)', 'A mail in emails.ini', 'ms-help-mails')}</label>`);
+    } else if (a.do === 'relation') {
+      // 0.440: for the contract (put back after, unless kept)
+      b.push(aList(k, 'factions', a.factions, 'two factions (china, nk)', 'allies, china, mafia, sk or nk'));
+      b.push(aNum(k, 'value', a.value, 'Relation', '-100', '-100 (war) to 100', 10, -100));
+      b.push(aBool(k, 'keep', a.keep, 'Keep after', 'Not put back when the contract ends'));
+    } else if (a.do === 'mood') {
+      b.push(`<label>Faction ${aSel(k, 'faction', a.faction, MOOD_FACTIONS.map((x) => [x, x === 'sk' ? 'SK' : x[0].toUpperCase() + x.slice(1)]), '(faction)')}</label>`);
+      b.push(aNum(k, 'amount', a.amount, 'Change', '-10', 'Its mood toward the player, -100 to 100', 5, -100));
+    } else if (a.do === 'invincible') {
+      b.push(aList(k, 'targets', a.targets, 'who (actors)', 'Named people or vehicles'));
+      b.push(`<label>or squad <select data-a="${k}" data-k="squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
+        `<option ${s === a.squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
+      b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Can be killed again']], 'Can\'t be killed'));
+    } else if (a.do === 'zones') {
+      b.push(aList(k, 'zones', a.zones, 'zones', 'Their events (and moments) on or off: a trigger armed later'));
+      b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Off']], 'On'));
+    } else if (a.do === 'jammer') {
+      b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Off']], 'On (GPS jammed; off when the contract ends)'));
+    } else if (a.do === 'shop') {
+      b.push(aSel(k, 'open', a.open === false ? 'false' : '', [['false', 'Closed']], 'Open'));
+    } else if (a.do === 'time') {
+      b.push(aNum(k, 'seconds', a.seconds, 'Seconds', '30', 'Added to the time limit and finish-fast clocks (less than 0: taken)', 5, -3600));
+    } else if (a.do === 'complete' || a.do === 'lose') {
+      b.push(`<label>Objective <select data-a="${k}" data-k="objective" data-f="obj"><option value="">(pick)</option>${st.objectives.map((o, j) =>
+        a.do === 'lose' && !(+o.bonus > 0) ? '' : `<option value="${j + 1}" ${+a.objective === j + 1 ? 'selected' : ''}>${j + 1}: ${esc(o.text || OBJ_NAMES[o.type] || o.type)}</option>`).join('')}</select></label>`);
     } else if (a.do === 'popup') {
       // 0.439: retail's tutorial box (Utility_MessageBox); the game waits for the player to close it
       b.push(aText(k, 'title', a.title, 'title', 'The box\'s title'));
@@ -1527,7 +1574,8 @@ export function createMissions(ctx) {
       else if (f === 'list') {
         const l = v.split(',').map((s) => s.trim()).filter(Boolean);
         if (l.length) a[key] = l; else delete a[key];
-      } else if (key === 'on') { if (v === '') delete a.on; else a.on = v === 'true'; }
+      } else if (key === 'on' || key === 'open') { if (v === '') delete a[key]; else a[key] = v === 'true'; }
+      else if (f === 'obj') { if (v === '') delete a.objective; else a.objective = +v; }
       else if (v.trim()) a[key] = v.trim(); else delete a[key];
       if (key === 'target' && a.target) delete a.at;
       if (key === 'lose' && a.lose) delete a.hp;
@@ -1578,6 +1626,7 @@ export function createMissions(ctx) {
   $('ms-add-spotted').onclick = () => { st.fails.push({type: 'spotted', faction: ''}); drawFails(); edited(); };
   $('ms-add-hostile').onclick = () => { st.fails.push({type: 'hostile', squad: '', targets: []}); drawFails(); edited(); };
   $('ms-add-escapes').onclick = () => { st.fails.push({type: 'escapes', squad: '', targets: [], zone: ''}); drawFails(); edited(); };
+  $('ms-add-casualties').onclick = () => { st.fails.push({type: 'casualties', kinds: [], most: 3}); drawFails(); edited(); };
 
   // ---------------------------------------------------------------- the rest of the panel
   for (const id of ['ms-title', 'ms-description', 'ms-briefing', 'ms-fee', 'ms-bonus', ...MOOD_FACTIONS.map((f) => `ms-mood-${f}`)]) {

@@ -1162,6 +1162,49 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertIn("every = 20, rcb = 'foundry_Respawn2', untilWhen = 'seen', untilAfter = 'boss'", src)
         self.assertIn("function foundry_Respawn2() foundry_SpawnStep(tFoundryActions[2]) end", src)
 
+    def test_more_mechanics_written(self):
+        """0.440: either/or, bonus-only fail conditions, casualties, world changes, new moments."""
+        from mercfoundry import luacheck
+        objs = [{"type": "goto", "text": "a", "zone": "lz"},
+                {"type": "goto", "text": "b", "zone": "lz2", "either": True},
+                {"type": "goto", "text": "c", "zone": "lz3", "bonus": 100}]
+        src = self.script(objectives=objs,
+                          fail=[{"type": "casualties", "kinds": "civ_hum_man", "most": 3, "label": "Civilians"},
+                                {"type": "dies", "targets": ["v"], "bonus": 3}],
+                          actions=[{"when": "start", "do": "relation", "factions": ["china", "nk"], "value": -100},
+                                   {"when": "start", "do": "mood", "faction": "sk", "amount": -10},
+                                   {"when": "start", "do": "invincible", "squad": "e:s", "on": False},
+                                   {"when": "start", "do": "zones", "zones": ["lz3"]},
+                                   {"when": "start", "do": "jammer", "on": True},
+                                   {"when": "start", "do": "shop", "open": False},
+                                   {"when": "start", "do": "time", "seconds": -20},
+                                   {"when": "destroyed:bridge1", "do": "complete", "objective": 2},
+                                   {"when": "hostile:v", "do": "lose", "objective": 3}],
+                          radio=[{"when": "boarded:heli1", "text": "x"}, {"when": "entered:lz:e:s", "text": "y"}])
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("together = true, either = true", src)
+        self.assertIn("kinds = { 'civ_hum_man' }, most = 3, ccb = 'foundry_Casualty1', count = 'sw.sk30.fail.foundry1.count'", src)
+        self.assertIn("function foundry_Casualty1(s, h, b, a, n) foundry_CasualtyHit(1, n) end", src)
+        self.assertIn("cb = 'foundry_Failed2', targets = { 'v' }, lose = 'foundry3'", src)
+        self.assertIn("act = 'relation', fa = 'china', fb = 'nk', value = -100", src)
+        self.assertIn("act = 'invincible', targets = { 'm1', 'm2' }, on = false", src)
+        self.assertIn("act = 'shop', on = false", src)
+        self.assertIn("when = 'destroyed', after = 'bridge1', act = 'complete', obj = 'foundry2'", src)
+        self.assertIn("kind = 'entered', name = 'lz:e:s', cb = 'foundry_Moment2', zone = 'lz', targets = { 'm1', 'm2' }", src)
+        strings = missions.text_plan("sw_sk30", {"objectives": objs, "fail": [
+            {"type": "casualties", "kinds": ["x"], "most": 1, "label": "Civilians"}]}, "SW_SK30")[0]
+        self.assertEqual(strings["sw.sk30.fail.foundry1.count"], "Civilians: %d of %d allowed")
+        for bad in ({"fail": [{"type": "casualties", "kinds": ["x"]}]},
+                    {"fail": [{"type": "dies", "targets": ["v"], "bonus": 1}]},
+                    {"actions": [{"when": "start", "do": "relation", "factions": ["china", "china"], "value": 0}]},
+                    {"actions": [{"when": "start", "do": "lose", "objective": 1}]},
+                    {"actions": [{"when": "start", "do": "complete", "objective": 9}]},
+                    {"actions": [{"when": "start", "do": "time"}]},
+                    {"radio": [{"when": "entered:lz", "text": "x"}]},
+                    {"objectives": [{"type": "goto", "text": "a", "zone": "lz", "either": True}]}):
+            with self.assertRaises(ValueError, msg=bad):
+                self.script(**dict({"objectives": objs}, **bad))
+
     def test_mails_and_popups(self):
         """0.439: a mail posted in mid-contract (its own, or an existing one) and a tutorial popup."""
         acts = [{"when": "start", "do": "mail", "subject": "S", "body": "B", "sender": "mail.senders.ivan"},

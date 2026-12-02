@@ -195,6 +195,8 @@ def text_plan(asset_id, doc, section):
             strings[objective_key(asset_id, i) + ".leave"] = o.get("leave_text") or MORALE_LEAVE
     for k, c in enumerate(doc.get("fail") or [], 1):
         strings[fail_key(asset_id, k)] = c.get("text") or FAIL_TEXT.get(c.get("type"), "The mission failed.")
+        if c.get("type") == "casualties":
+            strings[fail_key(asset_id, k) + ".count"] = f"{c.get('label') or 'Casualties'}: %d of %d allowed"
     for k, line in enumerate(doc.get("radio") or [], 1):
         if line.get("text"):
             # a voiced line's subtitle (vo.<bank>.<cue>, as retail's), or a line's text
@@ -290,13 +292,16 @@ OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "us
 # player (Event_PlayerIsBeingFilmed), the player looks at someone
 # (Event_ActorInFocus), someone reaches the end of a one-way path or a drop
 # lands (Event_AiCommandStatus), a vehicle of a kind is sold (Event_OdfSold).
-EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold")
+EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
+                 "destroyed", "hostile", "boarded", "entered")      # 0.440: the last four
 AFTER_MOMENTS = ("dead", "near") + EVENT_MOMENTS
 # 0.438: "actions", things done to the world at a moment (retail's
 # Building_Spawner*, Building_AlarmSetAlarmActive, Mission_SpawnAirstrike,
 # Mission_SpawnAirplaneFlyby, Traffic_*, Player_AdjustMoney,
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
-ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup")
+ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
+                "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose")
+ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
 AIRSTRIKES = ("template_sam_artillery", "template_sam_artillery3", "template_sam_cruisemissile",
@@ -306,7 +311,7 @@ FAR_TEXT = "You're too far from them: go back."
 # A verify objective's marker on its targets (retail's blipType: the card suits
 # are the Deck of 52's).
 VERIFY_BLIPS = ("human", "scope", "blip", "clubs", "diamond", "hearts", "spades")
-FAIL_TYPES = ("dies", "timer", "leave", "alarm", "spotted", "hostile", "escapes")
+FAIL_TYPES = ("dies", "timer", "leave", "alarm", "spotted", "hostile", "escapes", "casualties")
 # Squad orders (retail's own commands): attack the player, hold, move to one
 # of the encounter's point sets, close in on the player, or walk a path.
 ORDER_TYPES = ("attack", "hold", "move", "close", "path", "follow", "board", "exit", "strike")
@@ -359,13 +364,17 @@ def when_of(text, count, what, own=0):
         return ("near", near_of(rest, what))
     if r == "filmed":
         return ("filmed", "")
-    if when in ("alarm", "seen", "arrived", "sold") and re.fullmatch(r"[A-Za-z0-9_\-]+", rest):
+    if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded") \
+            and re.fullmatch(r"[A-Za-z0-9_\-]+", rest):
         return (when, rest)
+    if when == "entered" and re.fullmatch(r"[A-Za-z0-9_\-]+:[^:]+(:[^:]+)?", rest):
+        return (when, rest)            # 0.440: "<zone>:<actor>" or "<zone>:<encounter>:<squad>"
     if when == "detected" and re.fullmatch(r"[A-Za-z]+", rest):
         return (when, rest.lower())
     raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad>, "
                      f"near:<metres>:<squad>, alarm:<alarm>, detected:<faction>, filmed, seen:<actor>, "
-                     f"arrived:<actor> or sold:<kind>, not {r!r}")
+                     f"arrived:<actor>, sold:<kind>, destroyed:<actor>, hostile:<actor>, boarded:<vehicle> "
+                     f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
 
 
 def near_of(rest, what):
@@ -535,6 +544,52 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             if not a.get("text"):
                 raise ValueError(f"{what}: a popup needs \"text\" (and a \"title\")")
             row += f", ttl = {_lua_str(popup_key(asset_id, k) + '.title')}, txt = {_lua_str(popup_key(asset_id, k))}"
+        elif act == "relation":
+            # 0.440: two factions' relation for the contract (Faction_SetRelation), put back after
+            fs = a.get("factions")
+            if not isinstance(fs, list) or len(fs) != 2 or not all(f in ALL_FACTIONS for f in fs) or fs[0] == fs[1]:
+                raise ValueError(f"{what}: \"factions\" is two of {', '.join(ALL_FACTIONS)}")
+            value = num(a, "value", what, -100, None, 100)
+            if value is None:
+                raise ValueError(f"{what}: \"value\" is their relation, -100 (war) to 100")
+            row += f", fa = '{fs[0]}', fb = '{fs[1]}', value = {float(value):g}" + (", keep = true" if a.get("keep") else "")
+        elif act == "mood":
+            # 0.440: a faction's mood toward the player changed now
+            if a.get("faction") not in FACTIONS:
+                raise ValueError(f"{what}: \"faction\" is one of {', '.join(FACTIONS)}")
+            amount = num(a, "amount", what, -100, None, 100)
+            if not amount:
+                raise ValueError(f"{what}: \"amount\" is the change, -100 to 100")
+            row += f", faction = '{a['faction']}', amount = {float(amount):g}"
+        elif act == "invincible":
+            # 0.440: can't be killed until turned off (Actor_SetInvincible)
+            targets = names(a, "targets", what, need=False) + (squad_members(a["squad"]) if a.get("squad") else [])
+            if not targets:
+                raise ValueError(f"{what}: give \"targets\" or \"squad\"")
+            row += f", targets = {lua_list(targets)}, on = {'false' if a.get('on') is False else 'true'}"
+        elif act == "zones":
+            # 0.440: zones' events on or off (Boundary_Enable): a trigger armed later
+            row += f", zones = {lua_list(names(a, 'zones', what))}, on = {'false' if a.get('on') is False else 'true'}"
+        elif act == "jammer":
+            # 0.440: the player's GPS jammed (Mission_EnableGlobalGpsJammer); off when the contract ends
+            row += f", on = {'false' if a.get('on') is False else 'true'}"
+        elif act == "shop":
+            # 0.440: the faction's shop opened or closed (Shop_SetShopLocked)
+            row += f", on = {'false' if a.get('open') is False else 'true'}"
+        elif act == "time":
+            # 0.440: seconds added to the running clocks (a timer fail condition's, finish fast's)
+            s = num(a, "seconds", what, -3600, None, 3600)
+            if not s:
+                raise ValueError(f"{what}: \"seconds\" are added to the clocks (taken, if less than 0)")
+            row += f", seconds = {float(s):g}"
+        elif act in ("complete", "lose"):
+            # 0.440: an objective done now (skip ahead), or a bonus one lost
+            n = a.get("objective")
+            if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= len(objs):
+                raise ValueError(f"{what}: \"objective\" is an objective's number (1 to {len(objs)})")
+            if act == "lose" and not bonus_amount(objs[n - 1]):
+                raise ValueError(f"{what}: only a bonus objective can be lost")
+            row += f", obj = 'foundry{n}'"
         elif act == "damage":
             targets = names(a, "targets", what, need=False)
             if a.get("squad"):
@@ -965,6 +1020,12 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if not reward and main and o.get("together"):
             # starts with the main objective before it; the next waits for both
             row = row[:-1].rstrip() + ", together = true }"
+        if o.get("either"):
+            # 0.440: it and the main objective before it are alternatives: either one done
+            # completes the step, and the other is dropped (retail's nw_sk1: destroy or recover)
+            if reward or not main:
+                raise ValueError(f"objective {i}: \"either\" is for a main objective after another")
+            row = row[:-1].rstrip() + (", either = true }" if o.get("together") else ", together = true, either = true }")
         (bonus if reward else main).append(row)
         if not reward:
             main_at[i] = len(main)
@@ -994,6 +1055,18 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if seconds <= 0:
                 raise ValueError(f"fail condition {k}: a timer needs \"seconds\"")
             row += f", seconds = {seconds:g}"
+        elif kind == "casualties":
+            # 0.440: so many of some kinds killed, however they die (retail's nw_allies2 civilians)
+            kinds = c.get("kinds")
+            if isinstance(kinds, str):
+                kinds = [kinds]
+            if not isinstance(kinds, list) or not kinds or not all(isinstance(x, str) and x for x in kinds):
+                raise ValueError(f"fail condition {k}: \"casualties\" needs \"kinds\" (models, as kill's)")
+            most = c.get("most")
+            if not isinstance(most, int) or isinstance(most, bool) or most < 0:
+                raise ValueError(f"fail condition {k}: \"most\" is how many may die (0 or more)")
+            row += (f", kinds = {{ {', '.join(_lua_str(x) for x in kinds)} }}, most = {most}, "
+                    f"ccb = 'foundry_Casualty{k}', count = {_lua_str(fail_key(asset_id, k) + '.count')}")
         elif kind == "escapes":
             # one of them reaches a zone (a target running for it: a chase)
             targets = list(c.get("targets") or []) + (squad_members(c["squad"]) if c.get("squad") else [])
@@ -1025,10 +1098,18 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not m or not 1 <= int(m.group(1)) <= len(objs):
                 raise ValueError(f"fail condition {k}: \"until\" is done:<objective number>, not {c['until']!r}")
             row += f", untilObj = 'foundry{int(m.group(1))}'"
+        if c.get("bonus") is not None:
+            # 0.440: it loses that bonus objective instead of failing the contract
+            n = c["bonus"]
+            if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= len(objs) or not bonus_amount(objs[n - 1]):
+                raise ValueError(f"fail condition {k}: \"bonus\" is the number of a bonus objective")
+            row += f", lose = 'foundry{n}'"
         fails.append(f"{{ {row} }}")
     fail_table = ",\n".join("  " + r for r in fails)
     # each condition's own callback (the events don't say which one they're for)
     fail_cbs = "".join(f"function foundry_Failed{k}() foundry_FailIf({k}) end\n" for k in range(1, len(fails) + 1))
+    fail_cbs += "".join(f"function foundry_Casualty{k}(s, h, b, a, n) foundry_CasualtyHit({k}, n) end\n"
+                        for k, c in enumerate(doc.get("fail") or [], 1) if c.get("type") == "casualties")
     radio = []
     for k, line in enumerate(doc.get("radio") or [], 1):
         # "end": as the contract completes (it waits for the line)
@@ -1267,7 +1348,14 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
     near_table = ",\n".join("  " + r for r in near_rows)
     moment_rows, arrive_cbs = [], []
     for (mk, mn), n in sorted(moments.items(), key=lambda kv: kv[1]):
-        moment_rows.append(f"{{ kind = '{mk}', name = {_lua_str(mn)}, cb = 'foundry_Moment{n}' }}")
+        extra = ""
+        if mk == "entered":
+            zone, _, who = mn.partition(":")
+            members = squad_members(who) if ":" in who else [who]
+            extra = f", zone = {_lua_str(zone)}, targets = {{ {', '.join(_lua_str(m) for m in members)} }}"
+            if zone_centre:
+                zone_centre(zone)
+        moment_rows.append(f"{{ kind = '{mk}', name = {_lua_str(mn)}, cb = 'foundry_Moment{n}'{extra} }}")
         later_cbs.append(f"function foundry_Moment{n}() foundry_MomentHit({n}) end")
         if mk == "arrived":
             arrive_cbs.append(f"[{_lua_str(mn)}] = 'foundry_Moment{n}'")
@@ -1341,7 +1429,7 @@ tFoundryOrders = {{        -- squad orders, given when their moment comes
 tFoundryActions = {{       -- 0.438: things done to the world when their moment comes
 {action_table}
 }}
-tFoundryMoments = {{       -- 0.438: world moments watched (alarm, detected, filmed, seen, arrived, sold)
+tFoundryMoments = {{       -- world moments watched (0.438, 0.440)
 {moment_table}
 }}
 tFoundryArriveCb = {{ {", ".join(arrive_cbs)} }}   -- someone whose arrival is a moment -> its callback
@@ -1511,12 +1599,12 @@ end
 -- ('starts' / 'done', its name), or when the player enters a zone.
 function foundry_Reveal(sWhen, sName)
 for i, o in ipairs(tFoundryBonus) do
-if o.reveal == sWhen and o.after == sName and not tFoundryActive[o.name] then foundry_Start(o) end
+if o.reveal == sWhen and o.after == sName and not tFoundryActive[o.name] and not o.done then foundry_Start(o) end
 end
 end
 function foundry_RevealZone(playerActor, boundaryName)
 for i, o in ipairs(tFoundryBonus) do
-if o.reveal == 'zone' and o.rzone == boundaryName and not tFoundryActive[o.name] then foundry_Start(o) end
+if o.reveal == 'zone' and o.rzone == boundaryName and not tFoundryActive[o.name] and not o.done then foundry_Start(o) end
 end
 end
 
@@ -1803,6 +1891,9 @@ elseif f.kind == 'spotted' then
 Event_ActorSpottedTrespassing(f.cb, 'b', 'player0', f.faction, true)
 elseif f.kind == 'escapes' then
 for j, a in ipairs(f.targets) do Event_ActorInBoundary(f.cb, 'b', a, f.zone, true) end
+elseif f.kind == 'casualties' then
+f.events = {{}}
+for j, k in ipairs(f.kinds) do table.insert(f.events, Event_OdfHitPointsLessThan(f.ccb, 'b', k, 1, true)) end
 elseif f.kind == 'timer' then
 tFoundryTimer = f
 f.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = f.seconds, nLimit = 0,
@@ -1823,7 +1914,7 @@ mission_MissionFailure()
 end
 function foundry_FailIf(i)
 local f = tFoundryFail[i]
-if f and not f.off then foundry_Fail(f.reason) end
+if f and not f.off then foundry_FailCond(f) end
 end
 function foundry_StopTimer()
 if tFoundryTimer and tFoundryTimer.hud then HUD_RemoveTrayDisplay(tFoundryTimer.hud) tFoundryTimer.hud = nil end
@@ -1851,15 +1942,15 @@ if not w then return end
 if w.kind == 'escort' then foundry_EscortLost(w, aActor)
 elseif w.kind == 'defend' then foundry_DefendLost(w)
 elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) end
-elseif not w.off then foundry_Fail(w.reason) end
+elseif not w.off then foundry_FailCond(w) end
 end
 function foundry_TimeUp(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT then return end
-if tFoundryTimer and not tFoundryTimer.off then foundry_Fail(tFoundryTimer.reason) end
+if tFoundryTimer and not tFoundryTimer.off then foundry_FailCond(tFoundryTimer) end
 end
 function foundry_Left(playerActor, boundaryName)
 for i, f in ipairs(tFoundryFail) do
-if f.kind == 'leave' and f.zone == boundaryName and f.armed and not f.off then foundry_Fail(f.reason) end
+if f.kind == 'leave' and f.zone == boundaryName and f.armed and not f.off then foundry_FailCond(f) end
 end
 end
 -- An objective is done: the fail conditions that last until then end.
@@ -2017,7 +2108,10 @@ iFoundryStep = iFoundryStep + 1
 table.insert(tGroup, tFoundryObjectives[iFoundryStep])
 end
 iFoundryGroupLeft = table.getn(tGroup)
-for i, g in ipairs(tGroup) do foundry_Start(g) end
+local bEither = false
+for i, g in ipairs(tGroup) do if g.either then bEither = true end end
+if bEither then for i, g in ipairs(tGroup) do g.peers = tGroup end end
+for i, g in ipairs(tGroup) do if not g.done then foundry_Start(g) end end
 end
 
 -- Main objectives are primary (vIdx 1); bonus ones secondary (vIdx 2), as retail's.
@@ -2030,6 +2124,7 @@ function foundry_Start(o)
 o.text = Utility_GetStringById(o.key)
 o.down = 0
 tFoundryActive[o.name] = o
+if o.skip then foundry_Note(o.name .. ' skipped') foundry_Done(o) return end
 foundry_Note((o.bonus and 'bonus ' or '') .. o.name .. ' (' .. o.kind .. ') starts')
 -- its targets arrive with a later layer (a "waves" entry, loaded at this
 -- very moment, perhaps): wired up once they're there (foundry_WavesUp)
@@ -2543,6 +2638,11 @@ foundry_Orders('done', o.name)
 foundry_Actions('done', o.name)
 if o.bonus then
 iFoundryEarned = iFoundryEarned + o.bonus
+elseif o.peers then
+-- 0.440: either of them: the others are dropped and the step is done
+for i, p in ipairs(o.peers) do if p ~= o and not p.done then foundry_Drop(p) end end
+iFoundryGroupLeft = 0
+foundry_NextObjective()
 else
 iFoundryGroupLeft = iFoundryGroupLeft - 1
 if iFoundryGroupLeft <= 0 then foundry_NextObjective() end
@@ -2674,6 +2774,7 @@ end
 -- radar). Every marker the objectives can have and every use prompt goes.
 function pre_MissionCleanup()
 foundry_StopTimer()
+foundry_RestoreWorld()
 if bFoundryMusic then foundry_NormalMusic() end
 foundry_NormalWeather()
 for k, tList in ipairs({{ tFoundryObjectives, tFoundryBonus }}) do
@@ -2755,10 +2856,26 @@ m.watching = true
 if not bFoundryDetectTick then bFoundryDetectTick = true Event_RelativeTimer('foundry_DetectTick', 'b', 1.0) end
 elseif m.kind == 'arrived' then
 m.watching = true                -- its path order or drop watches it
+elseif m.kind == 'entered' then
+-- 0.440: each of them watched once they're there (a wave's, later)
+m.seen = m.seen or {}
+local all = true
+for j, a in ipairs(m.targets) do
+if not m.seen[j] then
+if Utility_DoesActorExist(a) then m.seen[j] = true Event_ActorInBoundary(m.cb, 'b', a, m.zone, true)
+else all = false end
+end
+end
+m.watching = all
+elseif m.kind == 'boarded' then
+m.watching = true
+Event_AiInNamedVehicle(m.cb, 'b', 'player0', m.name, true)
 elseif Utility_DoesActorExist(m.name) then
 m.watching = true
 if m.kind == 'alarm' then Event_AlarmUsed(m.cb, 'b', m.name, true)
-elseif m.kind == 'seen' then Event_ActorInFocus(m.cb, 'b', m.name) end
+elseif m.kind == 'seen' then Event_ActorInFocus(m.cb, 'b', m.name)
+elseif m.kind == 'destroyed' then Event_ActorHitPointsLessThan(m.cb, 'b', m.name, 1)
+elseif m.kind == 'hostile' then Event_ActorIsHostileToward(m.cb, 'b', m.name, 'player0', true) end
 end
 end
 end
@@ -2840,6 +2957,29 @@ elseif a.act == 'pay' then
 Player_AdjustMoney(a.amount)
 elseif a.act == 'mail' then
 Mail_Post(a.mail)
+elseif a.act == 'relation' then
+if not a.keep and not a.old then a.old = Faction_GetRelation(a.fa, a.fb) end
+Faction_SetRelation(a.fa, a.fb, a.value)
+bFoundryRelations = bFoundryRelations or not a.keep
+elseif a.act == 'mood' then
+Faction_ModifyRelation(a.faction, HERO_FACTION, a.amount)
+elseif a.act == 'invincible' then
+for j, t in ipairs(a.targets) do
+if Utility_DoesActorExist(t) then Actor_SetInvincible(t, a.on) end
+end
+elseif a.act == 'zones' then
+for j, z in ipairs(a.zones) do Boundary_Enable(z, a.on) end
+elseif a.act == 'jammer' then
+Mission_EnableGlobalGpsJammer(a.on)
+if a.on then bFoundryJammer = true end
+elseif a.act == 'shop' then
+Shop_SetShopLocked(not a.on)
+elseif a.act == 'time' then
+foundry_AddTime(a.seconds)
+elseif a.act == 'complete' then
+foundry_Complete(a.obj)
+elseif a.act == 'lose' then
+foundry_LoseBonus(a.obj)
 elseif a.act == 'popup' then
 Utility_MessageBox(Utility_GetStringById(a.ttl), Utility_GetStringById(a.txt), true)
 elseif a.act == 'damage' then
@@ -2865,6 +3005,100 @@ foundry_SpawnStep(a)
 end
 end
 -- A drop's vehicle is down: its riders get out (and attack), and it has arrived.
+-- 0.440: a bonus objective lost (a fail condition with "bonus", or a "lose" event);
+-- one not shown yet never will be.
+function foundry_LoseBonus(sName)
+for i, o in ipairs(tFoundryBonus) do
+if o.name == sName and not o.done then
+o.done, o.lost = true, true
+foundry_Note(o.name .. ' lost')
+if tFoundryActive[o.name] then
+if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+util_ObjMsgPrint{ sMsg = o.text, sType = 'BON_OBJ_FAIL', vIdx = 2, sObjective = o.name }
+foundry_Unmark(o)
+end
+end
+end
+end
+-- A fail condition happened: the contract fails, or (0.440, "bonus") a bonus is lost.
+function foundry_FailCond(f)
+if not f or f.off or bFoundryOver then return end
+if f.lose then
+f.off = true
+if f.hud then HUD_RemoveTrayDisplay(f.hud) f.hud = nil end
+foundry_LoseBonus(f.lose)
+else
+foundry_Fail(f.reason)
+end
+end
+-- Casualties (0.440): one of the kinds died; more than "most" fails.
+function foundry_CasualtyHit(i, n)
+local f = tFoundryFail[i]
+if not f or not f.armed or f.off or bFoundryOver then return end
+f.got = (f.got or 0) + (n or 1)
+foundry_Note('casualties: ' .. f.got .. ' of ' .. f.most .. ' allowed')
+util_ObjMsgPrint{ sMsg = Utility_StringFormat(Utility_GetStringById(f.count), f.got, f.most), sType = 'GENERAL' }
+if f.got > f.most then
+for e, h in ipairs(f.events or {}) do Event_CancelEvent(h) end
+foundry_FailCond(f)
+end
+end
+-- Every marker an objective put up, taken down.
+function foundry_Unmark(o)
+Objective_Remove(o.name)
+mission_RemoveObjective(o.name)
+for j, a in ipairs(o.targets or {}) do
+Objective_Remove(o.name .. 'v' .. j)
+Objective_Remove(o.name .. 'd' .. j)
+Objective_Remove(o.name .. 'c' .. j)
+Objective_Remove(o.name .. 'i' .. j)
+end
+end
+-- An "either" objective's other one, done first (0.440): dropped, unpaid.
+function foundry_Drop(o)
+o.done, o.dropped = true, true
+foundry_Note(o.name .. ' dropped')
+if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+if o.barOn then o.barOn = false Ui_ObjectiveTrayPrint('') end
+foundry_Unmark(o)
+end
+-- "complete" (0.440): an objective done now; one not started yet is done as it starts.
+function foundry_Complete(sName)
+for k, tList in ipairs({ tFoundryObjectives, tFoundryBonus }) do
+for i, o in ipairs(tList) do
+if o.name == sName and not o.done then
+if tFoundryActive[o.name] then
+if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+foundry_Done(o)
+else
+o.skip = true
+foundry_Note(o.name .. ' will be done as it starts')
+end
+end
+end
+end
+end
+-- "time" (0.440): seconds added to the running clocks.
+function foundry_AddTime(s)
+for k, o in ipairs({ tFoundryTimer or {}, tFoundryFast or {} }) do
+if o.hud then
+local d = HUD_GetTrayDisplay(o.hud)
+if d and d[1] and d[1].nStart then d[1].nStart = d[1].nStart + s end
+if o.seconds then o.seconds = o.seconds + s end
+foundry_Note('clock ' .. (o.name or o.kind or '') .. ' ' .. s .. ' s')
+end
+end
+end
+-- However the contract ends: relations it set put back, the jammer off.
+function foundry_RestoreWorld()
+if bFoundryRelations then
+for i, a in ipairs(tFoundryActions) do
+if a.act == 'relation' and a.old then Faction_SetRelation(a.fa, a.fb, a.old) a.old = nil end
+end
+bFoundryRelations = false
+end
+if bFoundryJammer then Mission_EnableGlobalGpsJammer(false) bFoundryJammer = false end
+end
 function foundry_Dropped(a)
 if a.landed then return end
 a.landed = true

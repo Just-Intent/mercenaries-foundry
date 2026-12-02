@@ -158,5 +158,7 @@ game.
 
 0.439 adds the two smaller ones: the `mail` and `popup` world events.
 
+0.440 adds: a fail condition that loses only a bonus, casualty limits, either/or objectives, skip ahead (`complete`), a bonus lost at a moment, relations for the contract, mood at once, invincible windows, zones armed later, the GPS jammer, the shop opened, time added, and the destroyed / hostile / boarded / entered moments. Still not covered: one of several sites picked at random, a progress bar filled while people hold their posts, and morale that completes at empty scored by kind (sw_mafia4).
+
 Smaller gaps: mid-mission mails (Mail_Post) and tutorial popups (Utility_MessageBox). A radio text line is the nearest
 substitute today.

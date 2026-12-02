@@ -525,7 +525,8 @@ class ContractGame(Game):
                      "Event_ActorToActorProximity", "Event_OdfHitPointsLessThan", "Event_ActorUsed",
                      "Event_AlarmUsed", "Event_ActorIsHostileToward", "Event_ActorSpottedTrespassing",
                      "Event_ActorIsSubdued", "Event_ActorCaptured", "Event_ActorVerified",
-                     "Event_ActorInFocus", "Event_OdfSold", "Event_PlayerIsBeingFilmed", "Event_AiCommandStatus"):
+                     "Event_ActorInFocus", "Event_OdfSold", "Event_PlayerIsBeingFilmed", "Event_AiCommandStatus",
+                     "Event_AiInNamedVehicle"):
             if name not in engine:
                 engine[name] = register(name)
         g.update(engine)
@@ -611,6 +612,9 @@ class ContractGame(Game):
             return (who,)
         if k == "Event_ActorIsHostileToward":
             return (who, "player0") if ("hostile", who) in pulses else None
+        if k == "Event_AiInNamedVehicle":          # 0.440: someone (the player) gets into that vehicle
+            vehicle = a[1] if len(a) > 1 else None
+            return (who, vehicle) if ("boarded", vehicle) in pulses else None
         if k == "Event_ActorSpottedTrespassing":
             faction = a[1] if len(a) > 1 else None
             return ("player0", faction) if ("spotted", faction) in pulses else None
@@ -772,6 +776,18 @@ def _visit_moments(g):
             g.pulses.append(("filmed",))
         elif kind == "detected":
             g.detected.add(name)
+        # 0.440: something destroyed, someone turning hostile, the player boarding, someone entering a zone
+        elif kind == "destroyed":
+            if name not in g.dead:
+                g.kill(name)
+        elif kind == "hostile":
+            g.pulses.append(("hostile", name))
+        elif kind == "boarded":
+            g.pulses.append(("boarded", name))
+        elif kind == "entered":
+            who = [_s(t) for t in _items(m.get("targets"))]
+            if who and who[0] not in g.dead:
+                g.enter(who[0], _s(m.get("zone")))
 
 
 def _active(g):
@@ -1103,7 +1119,21 @@ def _fail_run(cid, i, scripts, world, retail, rows, rep):
     elif kind == "leave":
         g.enter("player0", _s(f.get("zone")))
         g.leave("player0", _s(f.get("zone")))
+    elif kind == "casualties":             # 0.440: one more dies than may
+        kinds = [_s(k) for k in _items(f.get("kinds"))]
+        for _ in range(int(float(f.get("most") or 0)) + 1):
+            g.pulses.append(("odf", kinds[0]))
+            g.advance(1.0)
     g.advance(5.0)
+    lose = _s(f.get("lose")) if f.get("lose") else None
+    if lose:
+        # 0.440: it loses a bonus objective, and the contract goes on
+        if "lose" in g.flags:
+            return [f"fail condition {i} ({kind}) should lose bonus {lose}, but the contract failed"]
+        bonus = [o for o in _items(_tbl(g.mission_globals().get("tFoundryBonus"))) if _s(o.get("name")) == lose]
+        if not bonus or not truthy(bonus[0].get("lost")):
+            return [f"fail condition {i} ({kind}) happened, but bonus {lose} wasn't lost"]
+        return [f"fail run {i} ({kind}): {p}" for p in _code_problems(g, retail["engine"])]
     if "lose" not in g.flags:
         return [f"fail condition {i} ({kind}) happened, but the contract didn't fail"]
     return [f"fail run {i} ({kind}): {p}" for p in _code_problems(g, retail["engine"])]

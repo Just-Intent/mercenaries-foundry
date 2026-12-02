@@ -337,6 +337,37 @@ class RetailMechanicsTests(unittest.TestCase):
             self.assertIn(f"radio sw.sk30.radio.foundry{k}", steps)
         self.assertIn("paid 30,000", rep.steps[-1])          # the fee and the mid-contract payment
 
+    def test_more_contract_mechanics(self):
+        """0.440: either/or, skip ahead, bonus-only losses, casualty limits, world changes, new moments."""
+        doc = {"objectives": [
+                   {"type": "goto", "text": "Go", "zone": "lz"},
+                   {"type": "destroy", "text": "Kill it", "targets": ["tank1"]},
+                   {"type": "goto", "text": "Or take it home", "zone": "lz", "either": True},
+                   {"type": "destroy", "text": "Bonus", "targets": ["tank2"], "bonus": 5000},
+                   {"type": "hold", "text": "Hold", "zone": "lz", "seconds": 600}],
+               "fail": [{"type": "casualties", "kinds": ["civ_hum_man"], "most": 2},
+                        {"type": "spotted", "faction": "sk", "bonus": 4}],
+               "actions": [{"when": "start", "do": "relation", "factions": ["china", "sk"], "value": -100},
+                           {"when": "start", "do": "mood", "faction": "sk", "amount": -5},
+                           {"when": "start", "do": "invincible", "targets": ["doc"]},
+                           {"when": "start", "do": "zones", "zones": ["z2"], "on": False},
+                           {"when": "start", "do": "jammer"},
+                           {"when": "start", "do": "shop"},
+                           {"when": "start", "do": "time", "seconds": 30},
+                           {"when": "done:1", "do": "complete", "objective": 5}],
+               "radio": [{"when": "destroyed:tank3", "text": "a"}, {"when": "hostile:doc", "text": "b"},
+                         {"when": "boarded:heli1", "text": "c"}, {"when": "entered:lz:vip", "text": "d"}]}
+        scripts, world = build(doc)
+        world.actors |= {"vip", "heli1", "tank3"}
+        world.zones |= {"z2"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("moment: destroyed tank3", "moment: hostile doc", "moment: boarded heli1", "moment: entered lz:vip",
+                  "dropped", "foundry5 will be done as it starts", "foundry5 skipped", "action relation",
+                  "action jammer", "COMPLETE"):
+            self.assertIn(s, steps)
+
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
                "actions": [{"when": "start", "do": "mail", "subject": "Change of plan", "body": "Go north."},
