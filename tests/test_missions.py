@@ -1141,6 +1141,54 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RetailMechanicsScriptTests(unittest.TestCase):
+    """0.438: world moments, actions, identify / sell, too far, the bar, pay by time."""
+    BASE = [{"type": "goto", "text": "Go", "zone": "lz"}]
+
+    def script(self, **doc):
+        doc.setdefault("objectives", self.BASE)
+        return missions.objectives_script("sw_sk30", doc, lambda n: ["m1", "m2"], [], lambda z: [1.0, 2.0, 3.0])
+
+    def test_moments_and_actions_written(self):
+        from mercfoundry import luacheck
+        src = self.script(radio=[{"when": "detected:NK", "text": "x"}, {"when": "filmed", "text": "y"}],
+                          actions=[{"when": "alarm:a1", "do": "spawner", "targets": ["b1"], "state": "danger"},
+                                   {"when": "start", "do": "spawn", "template": "template_x", "at": [1, 2, 3],
+                                    "every": 20, "until": "seen:boss"}])
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("{ kind = 'detected', name = 'nk', cb = 'foundry_Moment1' }", src)
+        self.assertIn("{ kind = 'filmed', name = '', cb = 'foundry_Moment2' }", src)
+        self.assertIn("when = 'alarm', after = 'a1', act = 'spawner', targets = { 'b1' }, state = 'danger'", src)
+        self.assertIn("every = 20, rcb = 'foundry_Respawn2', untilWhen = 'seen', untilAfter = 'boss'", src)
+        self.assertIn("function foundry_Respawn2() foundry_SpawnStep(tFoundryActions[2]) end", src)
+
+    def test_objective_options(self):
+        objs = [{"type": "escort", "text": "e", "squad": "e:s", "zone": "lz", "too_far": 40, "far_fail": 15},
+                {"type": "defend", "text": "d", "targets": ["v"], "seconds": 60, "bar": True},
+                {"type": "fast", "text": "f", "bonus": 5, "seconds": 90, "scaled": True},
+                {"type": "identify", "text": "i", "targets": ["v"]},
+                {"type": "sell", "text": "s", "kind": "nk_veh_frog7"}]
+        src = self.script(objectives=objs)
+        self.assertIn("far = 40, fartext = 'sw.sk30.obj.foundry1.far', farfail = 15", src)
+        self.assertIn("bar = 'sw.sk30.obj.foundry2.bar'", src)
+        self.assertIn("seconds = 90, scaled = true", src)
+        self.assertIn("odf = 'nk_veh_frog7', need = 1, scb = 'foundry_Sold5'", src)
+        strings = missions.text_plan("sw_sk30", {"objectives": objs}, "SW_SK30")[0]
+        self.assertEqual(strings["sw.sk30.obj.foundry1.far"], missions.FAR_TEXT)
+        self.assertEqual(strings["sw.sk30.obj.foundry2.bar"], "[yellow]Health:[n][bar%02d]")
+
+    def test_bad_actions_and_moments(self):
+        for bad in ({"do": "nuke"}, {"do": "spawner", "targets": ["b"]}, {"do": "spawner", "targets": ["b"], "state": "x"},
+                    {"do": "airstrike"}, {"do": "traffic", "zones": ["z"]}, {"do": "pay"},
+                    {"do": "damage", "targets": ["t"]}, {"do": "drop", "vehicle": "h"},
+                    {"do": "spawn", "template": "template_x", "at": [0, 0, 0], "every": 10},
+                    {"do": "pay", "amount": 5, "when": "seen:"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.script(actions=[bad])
+        with self.assertRaises(ValueError):
+            self.script(objectives=self.BASE + [{"type": "sell", "text": "s"}])
+
+
 class TravelTests(unittest.TestCase):
     def test_travel_lua_parses_and_arms_each_pilot(self):
         from mercfoundry import luacheck

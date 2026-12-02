@@ -247,6 +247,7 @@ export function createMissions(ctx) {
       st.music = [];
       st.weather = [];
       st.orders = [];
+      st.actions = [];
       st.waves = [];
       st.support = [];
       st.unlocks = [];
@@ -277,6 +278,7 @@ export function createMissions(ctx) {
       st.music = (m.doc.music || []).map((x) => ({...x}));
       st.weather = (m.doc.weather || []).map((x) => ({...x}));
       st.orders = (m.doc.orders || []).map((o) => ({...o}));
+      st.actions = (m.doc.actions || []).map((a) => ({...a}));
       st.waves = (m.doc.waves || []).map((w) => ({...w}));
       st.support = (m.doc.support || []).map((s) => ({...s}));
       st.unlocks = [...(m.doc.unlocks || [])];
@@ -334,7 +336,8 @@ export function createMissions(ctx) {
                      use: 'Use object', fast: 'Finish fast', verify: 'Verify target (kill and photograph, or capture)',
                      defend: 'Defend (keep them alive until the clock runs out)', collect: 'Collect items (pick them up)',
                      kill: 'Kill so many of a kind (anywhere)', board: 'Get them aboard a vehicle (all at once)',
-                     morale: 'Keep morale up (a meter, as retail\'s Defend Kaesong)'};
+                     morale: 'Keep morale up (a meter, as retail\'s Defend Kaesong)',
+                     identify: 'Identify (look at them)', sell: 'Sell vehicles at a shop'};
   // 0.432: fields every objective kind can have (data-f: how the value is kept)
   const LOST_KINDS = ['escort', 'deliver', 'subdue', 'use', 'defend', 'board', 'morale'];
   const fieldText = (i, k, v, ph, title) =>
@@ -372,8 +375,19 @@ export function createMissions(ctx) {
         ? 'The clock runs only while every one of them is out of vehicles' : 'Someone riding into the zone only counts once on foot'));
       if (o.type === 'defend' && o.on_foot) bits.push(fieldText(i, 'foot_text', o.foot_text, 'Shown while one is aboard (Get them out of the vehicle.)'));
     }
+    // 0.438: retail's "too far from the escortee", a health bar, pay for the time left
+    if (o.type === 'escort') {
+      bits.push(fieldNum(i, 'too_far', o.too_far, 'Too far (m)', 'never', 'Farther than this from them warns the player', 10));
+      if (+o.too_far > 0) {
+        bits.push(fieldNum(i, 'far_fail', o.far_fail, 'Fails after (s)', 'warn only', 'Seconds too far before the contract fails (blank: only a warning)', 5));
+        bits.push(fieldText(i, 'far_text', o.far_text, 'Warning (You\'re too far from them: go back.)'));
+        if (+o.far_fail > 0) bits.push(fieldText(i, 'far_lost', o.far_lost, 'Fail message (You left them behind.)'));
+      }
+    }
+    if (o.type === 'defend') bits.push(fieldText(i, 'bar', o.bar === true ? 'Health' : o.bar, 'Health bar label (blank: no bar)', 'Their health shown as a bar on the HUD, as retail\'s protected targets'));
+    if (o.type === 'fast') bits.push(fieldBool(i, 'scaled', o.scaled, 'Pay for the time left', 'The bonus shrinks as the clock runs down (retail\'s sw_allies5)'));
     if (o.type === 'subdue' && o.deliver) bits.push(fieldText(i, 'deliver_text', o.deliver_text, 'Shown once the captive is down (Bring the prisoner to the marked area.)'));
-    if (o.type !== 'morale' && o.type !== 'goto' && o.type !== 'fast') bits.push(fieldBool(i, 'label', o.label, 'Text over them', 'The objective text drawn over the people and things it marks'));
+    if (!['morale', 'goto', 'fast', 'sell'].includes(o.type)) bits.push(fieldBool(i, 'label', o.label, 'Text over them', 'The objective text drawn over the people and things it marks'));
     return bits.length ? `<div class="ms-sub">${bits.join(' ')}</div>` : '';
   }
   const BLIPS = {human: 'Person', scope: 'Scope', blip: 'Dot', clubs: 'Clubs', diamond: 'Diamonds', hearts: 'Hearts', spades: 'Spades'};
@@ -407,7 +421,7 @@ export function createMissions(ctx) {
       const zonePick = `<select data-i="${i}" data-k="zone"><option value="">(${o.type === 'escort' ? 'to zone' : 'zone'})</option>${zones.map((z) =>
             `<option ${z === o.zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>`;
       // Objects picked on the map: destroy targets, or the vehicle to deliver.
-      const targets = ['destroy', 'subdue', 'use', 'verify', 'defend', 'collect', 'board'].includes(o.type)
+      const targets = ['destroy', 'subdue', 'use', 'verify', 'defend', 'collect', 'board', 'identify'].includes(o.type)
         ? `<span class="ms-targets">${(o.targets || []).map((t, j) => `<span class="ms-tag">${esc(t)}
             <button data-i="${i}" data-t="${j}" data-a="untarget" title="Remove">×</button></span>`).join('')}
             <button data-i="${i}" data-a="target" title="Select a named object on the map first">+ Add selected object</button></span>`
@@ -451,7 +465,8 @@ export function createMissions(ctx) {
                         escort: ['The mission fails once fewer than this many can still arrive (blank: one)', 'At least', '1', ' must arrive'],
                         defend: ['How many must still be alive when the clock runs out (blank: all of them)', 'At least', 'all', ' must live'],
                         collect: ['Done after this many are picked up (blank: all of them)', 'How many', 'all', ''],
-                        kill: ['Done after this many of these kinds die, anywhere, however they die', 'How many', '10', '']}[o.type];
+                        kill: ['Done after this many of these kinds die, anywhere, however they die', 'How many', '10', ''],
+                        sell: ['How many of the kind to sell', 'How many', '1', '']}[o.type];
       const need = needText
         ? `<label title="${needText[0]}">${needText[1]} <input data-i="${i}" data-k="need" type="number" min="1" step="1" value="${+o.need > 0 ? +o.need : ''}" `
           + `placeholder="${needText[2]}">${needText[3]}</label>` : '';
@@ -464,6 +479,8 @@ export function createMissions(ctx) {
         : o.type === 'kill' ? kinds
         : o.type === 'escort' ? squadPick + zonePick
         : o.type === 'board' ? squadPick + targets
+        : o.type === 'identify' ? squadPick + targets
+        : o.type === 'sell' ? fieldText(i, 'kind', o.kind, 'Vehicle kind (model), e.g. nk_veh_frog7', 'Sold at a shop: one of this model counts')
         : o.type === 'morale' ? moraleFields(o, i, zones)
         : o.type === 'deliver' ? vehicle + zonePick
         : o.type === 'fast' ? seconds : zonePick + seconds;
@@ -494,12 +511,13 @@ export function createMissions(ctx) {
       opts.push([`starts:${j + 1}`, `When objective ${j + 1} starts`], [`done:${j + 1}`, `When objective ${j + 1} is done`]);
     });
     opts.push(['zone', 'When the player enters a zone'], ['dead', 'When a squad is wiped out'],
-              ['near', 'When the player comes near a squad']);
+              ['near', 'When the player comes near a squad'], ...WORLD_MOMENTS.map((w) => [w[0], w[1]]));
     const isZone = r.startsWith('zone:'), isDead = r.startsWith('dead:') || r.startsWith('near:'), squadKind = r.slice(0, 4);
-    const sel = (v) => (isZone ? v === 'zone' : isDead ? v === squadKind : v === r) ? 'selected' : '';
+    const world = WORLD_KINDS.has(r.split(':')[0]) ? r.split(':')[0] : '';
+    const sel = (v) => (isZone ? v === 'zone' : isDead ? v === squadKind : world ? v === world : v === r) ? 'selected' : '';
     const zone = isZone ? r.slice(5) : '';
     return `<label class="ms-reveal">Shown <select data-i="${i}" data-k="reveal">${opts.map(([v, t]) =>
-        `<option value="${v}" ${sel(v)}>${t}</option>`).join('')}</select></label>${deadPick(r, `data-i="${i}"`, 'revealSquad')}${isZone
+        `<option value="${v}" ${sel(v)}>${t}</option>`).join('')}</select></label>${deadPick(r, `data-i="${i}"`, 'revealSquad')}${worldPick(r, `data-i="${i}"`, 'reveal')}${isZone
       ? `<select data-i="${i}" data-k="revealZone"><option value="">(zone)</option>${zones.map((z) =>
           `<option ${z === zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>` : ''}`;
   }
@@ -513,7 +531,7 @@ export function createMissions(ctx) {
       const k = order.indexOf(+m[2] - 1);
       o.reveal = k < 0 ? 'start' : `${m[1]}:${k + 1}`;
     }
-    for (const r of [...st.radio, ...st.music, ...st.weather, ...st.orders, ...st.waves]) {
+    for (const r of [...st.radio, ...st.music, ...st.weather, ...st.orders, ...st.waves, ...(st.actions || [])]) {
       const m = /^(starts|done):(\d+)$/.exec(r.when || '');
       if (!m) continue;
       const k = order.indexOf(+m[2] - 1);
@@ -557,7 +575,7 @@ export function createMissions(ctx) {
     return JSON.stringify({id: openId(), fields: UNDO_FIELDS.map((id) => $(id).value),
                            checks: UNDO_CHECKS.map((id) => $(id).checked), testFrom: st.testFrom || 0,
                            objectives: st.objectives, fails: st.fails, radio: st.radio, music: st.music,
-                           weather: st.weather, orders: st.orders, waves: st.waves, support: st.support,
+                           weather: st.weather, orders: st.orders, actions: st.actions, waves: st.waves, support: st.support,
                            unlocks: st.unlocks, start: st.start, giver: st.giver, requires: st.requires,
                            returnTo: st.returnTo ?? null});
   }
@@ -567,7 +585,7 @@ export function createMissions(ctx) {
     UNDO_FIELDS.forEach((id, i) => { $(id).value = s.fields[i]; });
     UNDO_CHECKS.forEach((id, i) => { $(id).checked = s.checks[i]; });
     Object.assign(st, {testFrom: s.testFrom, objectives: s.objectives, fails: s.fails, radio: s.radio, music: s.music,
-                       weather: s.weather, orders: s.orders, waves: s.waves, support: s.support, unlocks: s.unlocks,
+                       weather: s.weather, orders: s.orders, actions: s.actions || [], waves: s.waves, support: s.support, unlocks: s.unlocks,
                        start: s.start, giver: s.giver, requires: s.requires, returnTo: s.returnTo ?? null});
     drawReturn();
     drawSupport(); drawUnlocks(); drawStart(); drawGiver(); drawSequence();
@@ -605,7 +623,7 @@ export function createMissions(ctx) {
                      events: 'Events', fail: 'Fail', rewards: 'Rewards'};
   function tabCounts() {
     const mail = $('ms-done-subject').value.trim() || $('ms-done-body').value.trim() ? 1 : 0;
-    const n = {objectives: st.objectives.length, events: st.waves.length + st.orders.length + st.radio.length + st.music.length + st.weather.length,
+    const n = {objectives: st.objectives.length, events: st.waves.length + st.orders.length + (st.actions || []).length + st.radio.length + st.music.length + st.weather.length,
                fail: st.fails.length, rewards: st.support.length + st.unlocks.length + mail};
     for (const b of document.querySelectorAll('#ms-tabs button')) {
       const k = b.dataset.tab;
@@ -658,6 +676,7 @@ export function createMissions(ctx) {
     const later = (x) => (+x.delay > 0 ? ` (${x.delay} s later)` : '');
     st.waves.forEach((w) => add(w.when, (w.objects && w.objects.length ? `${w.objects.join(', ')} appear${w.objects.length > 1 ? '' : 's'}` : `Squad ${w.squad || '(none picked)'} arrives`) + later(w)));
     st.orders.forEach((o) => add(o.when, `${o.squad || '(no squad)'}: ${(ORDER_NAMES[o.do] || o.do || '').toLowerCase()}${o.to ? ` (${o.to})` : ''}${later(o)}`));
+    (st.actions || []).forEach((a) => add(a.when, `${ACTION_NAMES[a.do] || a.do}${actionWhat(a)}${later(a)}`));
     st.weather.forEach((x) => add(x.when, `Weather: ${x.preset === 'normal' ? 'back to normal' : x.preset}${later(x)}`));
     st.music.forEach((x) => add(x.when, `Music: ${x.play === 'normal' ? 'back to normal' : String(x.play || '').replace(/^music\./, '')}${later(x)}`));
     st.radio.forEach((r) => add(r.when, `Radio: ${r.text ? `"${r.text}"` : ''}${r.sound ? ` [${r.sound}]` : ''}${later(r)}`));
@@ -732,6 +751,7 @@ export function createMissions(ctx) {
       drawObjectives(); edited(); return;
     }
     if (k === 'revealZone') { o.reveal = `zone:${e.target.value}`; edited(); return; }
+    if (k === 'revealName') { o.reveal = worldMoment(o.reveal, e.target.value); queueOutline(); edited(); return; }
     if (k === 'revealSquadMetres') { o.reveal = nearMetres(o.reveal, e.target.value); edited(); return; }
     if (k === 'revealSquad') { o.reveal = squadMoment(o.reveal, e.target.value); edited(); return; }
     const wasBonus = +o.bonus > 0;
@@ -851,6 +871,14 @@ export function createMissions(ctx) {
     pushObjective({type: 'defend', text: 'Defend them until help arrives', squad: '', targets: [], seconds: 120});
     drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
   };
+  $('ms-add-identify').onclick = () => {
+    pushObjective({type: 'identify', text: 'Find and identify the target', squad: '', targets: []});
+    drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
+  };
+  $('ms-add-sell').onclick = () => {
+    pushObjective({type: 'sell', text: 'Sell the vehicle at the shop', kind: '', need: 1});
+    drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
+  };
   $('ms-add-kill').onclick = () => {
     pushObjective({type: 'kill', text: 'Kill 10 enemy soldiers', kinds: [], need: 10});
     drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
@@ -918,6 +946,7 @@ export function createMissions(ctx) {
       else c.from = momentOf(e.target.value);
       drawFails();
     } else if (key === 'fromZone') c.from = `zone:${e.target.value}`;
+    else if (key === 'fromName') c.from = worldMoment(c.from, e.target.value);
     else if (key === 'fromSquadMetres') c.from = nearMetres(c.from, e.target.value);
     else if (key === 'fromSquad') c.from = squadMoment(c.from, e.target.value);
     else if (e.target.value) c[key] = e.target.value;
@@ -947,7 +976,23 @@ export function createMissions(ctx) {
   // subtitle) or, with no voice, the text as an on-screen message.
   // A moment's value from its picker: "zone" and "dead" take the first zone /
   // squad (their own picker beside it changes it).
+  // 0.438: moments from the world; all but "filmed" name something (typed beside it)
+  const WORLD_MOMENTS = [['alarm', 'When an alarm sounds', 'alarm name'], ['detected', 'When a faction detects the player', 'faction (nk, china...)'],
+                         ['filmed', 'When the press films the player', ''], ['seen', 'When the player looks at someone', 'actor'],
+                         ['arrived', 'When someone reaches a one-way path\'s end (or a drop lands)', 'actor or vehicle'],
+                         ['sold', 'When a vehicle of a kind is sold', 'vehicle kind (model)']];
+  const WORLD_KINDS = new Set(WORLD_MOMENTS.map((w) => w[0]));
+  const worldMoment = (old, v) => `${String(old || '').split(':')[0]}:${String(v || '').trim()}`;
+  function worldPick(r, attrs, key) {
+    const kind = String(r || '').split(':')[0];
+    const w = WORLD_MOMENTS.find((x) => x[0] === kind);
+    if (!w || !w[2]) return '';
+    return `<input ${attrs} data-k="${key}Name" type="text" value="${esc(String(r).slice(kind.length + 1))}" placeholder="${esc(w[2])}" title="${esc(w[2])}">`;
+  }
   function momentOf(v) {
+    if (v === 'filmed') return v;
+    if (v === 'detected') return 'detected:nk';
+    if (WORLD_KINDS.has(v)) return `${v}:`;
     const pool = st.current || st.shared || {};
     if (v === 'zone') return `zone:${(pool.zones || [])[0] || ''}`;
     if (v === 'dead') return `dead:${(pool.squads || [])[0] || ''}`;
@@ -991,12 +1036,13 @@ export function createMissions(ctx) {
     st.objectives.forEach((x, j) => opts.push([`starts:${j + 1}`, `When objective ${j + 1} starts`],
                                               [`done:${j + 1}`, `When objective ${j + 1} is done`]));
     opts.push(['zone', 'When the player enters a zone'], ['dead', 'When a squad is wiped out'],
-              ['near', 'When the player comes near a squad']);
+              ['near', 'When the player comes near a squad'], ...WORLD_MOMENTS.map((w) => [w[0], w[1]]));
     const isZone = r.startsWith('zone:'), isDead = r.startsWith('dead:') || r.startsWith('near:'), squadKind = r.slice(0, 4);
+    const world = WORLD_KINDS.has(r.split(':')[0]) ? r.split(':')[0] : '';
     const zone = isZone ? r.slice(5) : '';
     return `<select ${attrs} data-k="${key}">${opts.map(([v, t]) =>
-        `<option value="${v}" ${(isZone ? v === 'zone' : isDead ? v === squadKind : v === r) ? 'selected' : ''}>${t}</option>`).join('')}</select>`
-      + deadPick(r, attrs, `${key}Squad`) + `${isZone
+        `<option value="${v}" ${(isZone ? v === 'zone' : isDead ? v === squadKind : world ? v === world : v === r) ? 'selected' : ''}>${t}</option>`).join('')}</select>`
+      + deadPick(r, attrs, `${key}Squad`) + worldPick(r, attrs, key) + `${isZone
       ? `<select ${attrs} data-k="${key}Zone"><option value="">(zone)</option>${zones.map((z) =>
           `<option ${z === zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>` : ''}`;
   }
@@ -1073,6 +1119,7 @@ export function createMissions(ctx) {
     if (key === 'delay') { setDelay(x, e.target.value); edited(); return; }
     if (key === 'when') x.when = momentOf(e.target.value);
     else if (key === 'whenZone') x.when = `zone:${e.target.value}`;
+    else if (key === 'whenName') { x.when = worldMoment(x.when, e.target.value); edited(); return; }
     else if (key === 'whenSquadMetres') x.when = nearMetres(x.when, e.target.value);
     else if (key === 'whenSquad') x.when = squadMoment(x.when, e.target.value);
     else x[key] = e.target.value;
@@ -1110,6 +1157,7 @@ export function createMissions(ctx) {
     if (key === 'delay') { setDelay(x, e.target.value); edited(); return; }
     if (key === 'when') x.when = momentOf(e.target.value);
     else if (key === 'whenZone') x.when = `zone:${e.target.value}`;
+    else if (key === 'whenName') { x.when = worldMoment(x.when, e.target.value); edited(); return; }
     else if (key === 'whenSquadMetres') x.when = nearMetres(x.when, e.target.value);
     else if (key === 'whenSquad') x.when = squadMoment(x.when, e.target.value);
     else x[key] = e.target.value;
@@ -1152,6 +1200,7 @@ export function createMissions(ctx) {
       drawRadio(); drawMusic(); drawWeather(); edited(); return;
     }
     if (key === 'whenZone') r.when = `zone:${e.target.value}`;
+    else if (key === 'whenName') r.when = worldMoment(r.when, e.target.value);
     else if (key === 'whenSquadMetres') r.when = nearMetres(r.when, e.target.value);
     else if (key === 'whenSquad') r.when = squadMoment(r.when, e.target.value);
     else r[key] = e.target.value.trim();
@@ -1194,6 +1243,7 @@ export function createMissions(ctx) {
       const zones = (st.current || st.shared || {}).zones || [];
       w.when = momentOf(e.target.value);
     } else if (key === 'whenZone') w.when = `zone:${e.target.value}`;
+    else if (key === 'whenName') { w.when = worldMoment(w.when, e.target.value); edited(); return; }
     else if (key === 'whenSquadMetres') w.when = nearMetres(w.when, e.target.value);
     else if (key === 'whenSquad') w.when = squadMoment(w.when, e.target.value);
     else w[key] = e.target.value;
@@ -1318,6 +1368,7 @@ export function createMissions(ctx) {
         ${orderFields(o, k, squads)}
         <span class="buttons"><button data-o="${k}" data-a="del">Delete</button></span></div>`;
     }).join('') || '<p class="hint">No orders: squads stand where they are placed.</p>';
+    drawActions();
   }
   $('ms-orders').addEventListener('input', (e) => {
     const k = e.target.dataset.o, key = e.target.dataset.k;
@@ -1342,6 +1393,7 @@ export function createMissions(ctx) {
       const zones = (st.current || st.shared || {}).zones || [];
       o.when = momentOf(e.target.value);
     } else if (key === 'whenZone') o.when = `zone:${e.target.value}`;
+    else if (key === 'whenName') { o.when = worldMoment(o.when, e.target.value); edited(); return; }
     else if (key === 'whenSquadMetres') o.when = nearMetres(o.when, e.target.value);
     else if (key === 'whenSquad') o.when = squadMoment(o.when, e.target.value);
     else {
@@ -1357,6 +1409,150 @@ export function createMissions(ctx) {
     drawOrders(); edited();
   });
   $('ms-add-order').onclick = () => { st.orders.push({when: 'start', squad: '', do: 'attack'}); drawOrders(); edited(); };
+
+  // ---------------------------------------------------------------- world events (0.438)
+  // Things done to the world at a moment, as retail's contracts do: troop
+  // buildings switched, an alarm sounded, an airstrike or flyby, traffic
+  // changed, money paid, someone hurt, a landing troop drop, soldiers spawned
+  // (again and again until a moment).
+  const ACTION_NAMES = {spawner: 'Troop buildings', alarm: 'Sound alarms', airstrike: 'Airstrike', flyby: 'Plane flies over',
+                        traffic: 'Traffic', pay: 'Pay the player', damage: 'Hurt someone', drop: 'Troop drop (lands, they get out)',
+                        spawn: 'Soldiers appear (repeating)'};
+  const SPAWNER_STATES = {on: 'On', off: 'Off', danger: 'On alert (danger)', normal: 'Calm (normal)', reset: 'Reset'};
+  const AIRSTRIKES = ['template_sam_artillery', 'template_sam_artillery3', 'template_sam_cruisemissile', 'template_sam_smartbomb',
+                      'template_sam_tankbuster', 'template_sam_airsuperiority'];
+  const PLANES = ['F22', 'template_f22_for_killbox', 'template_china_support_frogfoot', 'template_c17_ext'];
+  const list = (v) => (Array.isArray(v) ? v : v ? [v] : []).join(', ');
+  function actionWhat(a) {
+    const t = a.targets || a.zones || [];
+    if (a.do === 'pay') return a.amount ? `: ${money(a.amount)}` : '';
+    if (a.do === 'spawn') return a.template ? `: ${a.count || 1} x ${a.template}${a.every ? ` every ${a.every} s` : ''}` : '';
+    if (a.do === 'drop') return a.vehicle ? `: ${a.vehicle}` : '';
+    return t.length ? `: ${t.join(', ')}` : a.target ? `: on ${a.target}` : '';
+  }
+  const aText = (k, key, v, ph, title, dl) =>
+    `<input data-a="${k}" data-k="${key}" data-f="text" type="text" ${dl ? `list="${dl}"` : ''} value="${esc(v)}" placeholder="${esc(ph)}" title="${esc(title || ph)}">`;
+  const aList = (k, key, v, ph, title) =>
+    `<input data-a="${k}" data-k="${key}" data-f="list" type="text" value="${esc(list(v))}" placeholder="${esc(ph)}" title="${esc(title || ph)}">`;
+  const aNum = (k, key, v, label, ph, title, step = 1, min = 0) =>
+    `<label title="${esc(title)}">${label} <input data-a="${k}" data-k="${key}" data-f="num" type="number" min="${min}" step="${step}" value="${v ?? ''}" placeholder="${esc(ph)}"></label>`;
+  const aBool = (k, key, v, label, title) =>
+    `<label title="${esc(title)}"><input data-a="${k}" data-k="${key}" data-f="bool" type="checkbox" ${v ? 'checked' : ''}> ${label}</label>`;
+  const aSel = (k, key, v, opts, none) => `<select data-a="${k}" data-k="${key}" data-f="text">${none !== undefined ? `<option value="">${esc(none)}</option>` : ''}${opts.map(([o, t]) =>
+    `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  // where: a spot set from the view, or an actor
+  const aPlace = (a, k) => `<span title="Where: the view's centre when set, or an actor's position">at
+      ${Array.isArray(a.at) ? `<span class="ms-tag">${a.at.map((v) => Math.round(v)).join(', ')}</span>` : ''}
+      <button data-a="${k}" data-act="here">${Array.isArray(a.at) ? 'Move here' : 'Set here'}</button> or ${aText(k, 'target', a.target, 'an actor', 'An actor where it happens (instead of a spot)')}</span>`;
+  function actionFields(a, k, squads, zones) {
+    const b = [];
+    if (a.do === 'spawner') {
+      b.push(aList(k, 'targets', a.targets, 'spawner buildings', 'The troop buildings (their names)'));
+      b.push(`<label>State ${aSel(k, 'state', a.state, Object.entries(SPAWNER_STATES), '(as it is)')}</label>`);
+      b.push(aText(k, 'template', a.template, 'who they send out (template_...)', 'Who the buildings send out from now on'));
+    } else if (a.do === 'alarm') {
+      b.push(aList(k, 'targets', a.targets, 'alarms', 'The alarms sounded (their names)'));
+    } else if (a.do === 'airstrike') {
+      b.push(`<label>Strike ${aSel(k, 'template', a.template || AIRSTRIKES[0], AIRSTRIKES.map((t) => [t, t.replace('template_sam_', '')]))}</label>`);
+      b.push(aPlace(a, k), aNum(k, 'heading', a.heading, 'Heading', '0', 'Where it comes from (degrees)', 15, -360));
+    } else if (a.do === 'flyby') {
+      b.push(`<label>Plane ${aSel(k, 'plane', a.plane || 'F22', PLANES.map((t) => [t, t]))}</label>`);
+      b.push(aPlace(a, k), aNum(k, 'heading', a.heading, 'Heading', '0', 'Its direction (degrees)', 15, -360),
+             aNum(k, 'height', a.height, 'Height', '40', 'Metres above the spot', 5));
+    } else if (a.do === 'traffic') {
+      b.push(aList(k, 'zones', a.zones, 'traffic zones', 'The map\'s traffic zones it changes'));
+      b.push(aList(k, 'paths', a.paths, 'traffic paths', 'Traffic routes switched on or off'));
+      b.push(`<label>Turn ${aSel(k, 'on', a.on === undefined ? '' : String(a.on), [['true', 'on'], ['false', 'off']], '(leave)')}</label>`);
+      b.push(aNum(k, 'density', a.density, 'Density', '(as it is)', 'How many it keeps alive near the player', 10));
+      b.push(aList(k, 'spawn', a.spawn, 'adds who spawns (template_...)', 'Templates added to the zones'));
+    } else if (a.do === 'pay') {
+      b.push(aNum(k, 'amount', a.amount, 'Amount $', '25000', 'Paid now (less than 0: taken)', 1000, -10000000));
+    } else if (a.do === 'damage') {
+      b.push(aList(k, 'targets', a.targets, 'who (actors)', 'Named people or vehicles'));
+      b.push(`<label>or squad <select data-a="${k}" data-k="squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
+        `<option ${s === a.squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
+      b.push(aNum(k, 'lose', a.lose, 'Lose %', '50', 'A share of their health taken (or set hit points)', 5, 1));
+      b.push(aNum(k, 'hp', a.hp, 'or set HP', '', 'Their hit points set to this', 10, 1));
+    } else if (a.do === 'drop') {
+      b.push(aText(k, 'vehicle', a.vehicle, 'vehicle (crewed, riders aboard)', 'A helicopter or truck with its riders aboard (a board order first)'));
+      b.push(aText(k, 'path', a.path, 'path to where it lands', 'It follows the path one way; a helicopter lands at its end', 'path-names'));
+      b.push(aNum(k, 'speed', a.speed, 'Speed', '0.8', '0.1 to 4', 0.1, 0.1));
+      b.push(aBool(k, 'attack', a.attack, 'They attack', 'Once out, the riders attack the player'));
+    } else if (a.do === 'spawn') {
+      b.push(aText(k, 'template', a.template, 'who (template_...)', 'Who appears', 'templates'));
+      b.push(aPlace(a, k), aNum(k, 'count', a.count, 'How many', '1', 'Each time (1 to 20)', 1, 1),
+             aNum(k, 'every', a.every, 'Every (s)', 'once', 'Again after so many seconds (5 or more)', 5, 5),
+             aNum(k, 'most', a.most, 'At most', '', 'How many in all', 1, 1));
+      if (+a.every > 0) b.push(`<label>until ${whenPick(a.until || '', `data-a="${k}"`, zones, 'until')}</label>`);
+      b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
+    }
+    return `<div class="ms-sub">${b.join(' ')}</div>`;
+  }
+  function drawActions() {
+    const pool = st.current || st.shared || {};
+    const squads = pool.squads || [], zones = pool.zones || [];
+    $('ms-actions').innerHTML = (st.actions || []).map((a, k) => `<div class="ms-obj"><b>Event ${k + 1}</b>
+        ${whenPick(a.when, `data-a="${k}"`, zones)}${delayPick(a, `data-a="${k}"`)}
+        <select data-a="${k}" data-k="do">${Object.entries(ACTION_NAMES).map(([v, t]) =>
+          `<option value="${v}" ${v === a.do ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        ${actionFields(a, k, squads, zones)}
+        <span class="buttons"><button data-a="${k}" data-act="del">Delete</button></span></div>`).join('')
+      || '<p class="hint">No world events: buildings, alarms and traffic stay as the map has them.</p>';
+  }
+  $('ms-actions').addEventListener('input', (e) => {
+    const k = e.target.dataset.a, key = e.target.dataset.k;
+    if (k === undefined || !key) return;
+    const a = st.actions[+k];
+    const f = e.target.dataset.f, v = e.target.value;
+    if (f) {
+      if (f === 'bool') {
+        if (key === 'attack' && a.do === 'spawn') { if (e.target.checked) delete a.attack; else a.attack = false; }
+        else if (e.target.checked) a[key] = true; else delete a[key];
+      } else if (f === 'num') { if (v === '' || isNaN(+v)) delete a[key]; else a[key] = +v; }
+      else if (f === 'list') {
+        const l = v.split(',').map((s) => s.trim()).filter(Boolean);
+        if (l.length) a[key] = l; else delete a[key];
+      } else if (key === 'on') { if (v === '') delete a.on; else a.on = v === 'true'; }
+      else if (v.trim()) a[key] = v.trim(); else delete a[key];
+      if (key === 'target' && a.target) delete a.at;
+      if (key === 'lose' && a.lose) delete a.hp;
+      if (key === 'hp' && a.hp) delete a.lose;
+      // a spawn that repeats stops at a moment: the last objective done, to begin with
+      if (key === 'every' && a.every && !a.until && !a.most) a.until = st.objectives.length ? `done:${st.objectives.length}` : 'start';
+      if (key === 'every') drawActions();
+      if (f === 'bool' || e.target.tagName === 'SELECT') drawActions();
+      queueOutline(); edited(); return;
+    }
+    if (key === 'delay') { setDelay(a, v); edited(); return; }
+    if (key === 'when') a.when = momentOf(v);
+    else if (key === 'whenZone') a.when = `zone:${v}`;
+    else if (key === 'whenSquadMetres') a.when = nearMetres(a.when, v);
+    else if (key === 'whenSquad') a.when = squadMoment(a.when, v);
+    else if (key === 'whenName') { a.when = worldMoment(a.when, v); edited(); return; }
+    else if (key === 'until') { if (v) a.until = momentOf(v); else delete a.until; }
+    else if (key === 'untilZone') a.until = `zone:${v}`;
+    else if (key === 'untilSquadMetres') a.until = nearMetres(a.until, v);
+    else if (key === 'untilSquad') a.until = squadMoment(a.until, v);
+    else if (key === 'untilName') { a.until = worldMoment(a.until, v); edited(); return; }
+    else if (key === 'do') {
+      const keep = {when: a.when, do: v};
+      if (a.delay) keep.delay = a.delay;
+      st.actions[+k] = keep;
+    }
+    drawActions(); queueOutline(); edited();
+  });
+  $('ms-actions').addEventListener('click', (e) => {
+    const k = e.target.dataset.a, act = e.target.dataset.act;
+    if (k === undefined || !act) return;
+    if (act === 'del') st.actions.splice(+k, 1);
+    else if (act === 'here') {
+      const a = st.actions[+k];
+      a.at = ctx.viewCentre().map((v) => Math.round(v * 100) / 100);
+      delete a.target;
+    }
+    drawActions(); queueOutline(); edited();
+  });
+  $('ms-add-action').onclick = () => { (st.actions = st.actions || []).push({when: 'start', do: 'spawner', state: 'danger'}); drawActions(); edited(); };
 
   $('ms-add-radio').onclick = () => { st.radio.push({when: 'start', sound: '', text: ''}); drawRadio(); drawMusic(); drawWeather(); edited(); };
 
@@ -1576,7 +1772,7 @@ export function createMissions(ctx) {
       briefing: $('ms-briefing').value.trim(), fee: +$('ms-fee').value || 0, bonus: +$('ms-bonus').value || 0, debug: $('ms-debug').checked, keep_if_hostile: $('ms-keep-hostile').checked, test_from: st.testFrom || 0,
       mood: Object.fromEntries(MOOD_FACTIONS.map((f) => [f, Math.max(-100, Math.min(100, Math.round(+$(`ms-mood-${f}`).value || 0)))])), objectives: st.objectives,
       return_to: st.returnTo ?? null,
-      start: st.start, giver: st.giver, requires: st.requires || [], requires_cards: st.requiresCards || null, fail: st.fails, radio: st.radio, music: st.music, weather: st.weather, orders: st.orders, waves: st.waves, support: st.support, unlocks: st.unlocks,
+      start: st.start, giver: st.giver, requires: st.requires || [], requires_cards: st.requiresCards || null, fail: st.fails, radio: st.radio, music: st.music, weather: st.weather, orders: st.orders, actions: st.actions || [], waves: st.waves, support: st.support, unlocks: st.unlocks,
       done_mail: {subject: $('ms-done-subject').value.trim(), body: $('ms-done-body').value.trim()},
       mail_subject: $('ms-mail-subject').value.trim(), mail_sender: $('ms-mail-sender').value.trim(),
       closes_after: splitNames($('ms-closes').value),

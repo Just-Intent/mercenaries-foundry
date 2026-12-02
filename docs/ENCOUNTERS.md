@@ -270,6 +270,56 @@ Tested in game (2026-11-15): a radio line's text, a bonus objective shown on its
 
 The editor's Check (`modbuild.check_mission`, `GET /api/missions/check/<id>`) runs these checks on a saved mission without building.
 
+### World events, world moments and more objectives (0.438)
+
+Retail's contracts do much of their work outside objectives: buildings send troops, a helicopter lands a squad, an
+airstrike hits, the traffic stops, money changes hands. `"actions"` does these at a moment:
+`[{"when": ..., "do": ..., "delay": 5}]`, `"when"` taking the moments radio lines take (and the new ones below).
+
+- `spawner`: `"targets"` (troop-spawning buildings), `"state"` `on` / `off` / `danger` / `normal` / `reset`
+  (Building_SpawnerEnable, SpawnerSetAlertState, SpawnerReset) and/or `"template"` (who they send,
+  Building_SpawnerSetSpawnType).
+- `alarm`: `"targets"` (alarms) sound (Building_AlarmSetAlarmActive).
+- `airstrike`: `"template"` (template_sam_artillery (default), template_sam_artillery3, template_sam_cruisemissile,
+  template_sam_smartbomb, template_sam_tankbuster, template_sam_airsuperiority) at `"at"` ([x, y, z]) or on
+  `"target"` (an actor, where it is then), `"heading"` (Mission_SpawnAirstrike).
+- `flyby`: `"plane"` (F22 (default), template_f22_for_killbox, template_china_support_frogfoot, template_c17_ext)
+  over `"at"` or `"target"`, `"height"` metres above it (default 40), `"heading"` (Mission_SpawnAirplaneFlyby).
+- `traffic`: `"zones"` and/or `"paths"`; `"on"` true or false (Traffic_SetZoneEnabled, SetPathEnabled),
+  `"density"` (SetZoneDensity), `"spawn"`: templates the zones add (AddZoneSpawner).
+- `pay`: `"amount"` paid now (taken if below 0; Player_AdjustMoney), as retail's mid-contract payments.
+- `damage`: `"targets"` or `"squad"`; `"hp"` sets their hit points, or `"lose"` (1 to 99) takes that percent of
+  theirs (Actor_SetHitPoints): a wounded VIP, a damaged truck.
+- `drop`: `"vehicle"` (crewed, its riders aboard) along `"path"` at `"speed"` (default 0.8), one way; a helicopter
+  then lands. Once there its riders get out, and with `"attack": true` go for the player (retail's APC drops).
+- `spawn`: `"template"` at `"at"` or `"target"`, `"count"` (1 to 20) at a time, `"attack"` (default true). With
+  `"every"` (5 s or more) it comes again until `"until"` (a moment) or `"most"` in all; one of the two is needed.
+  Named `<id>_s<k>_<n>` (Mission_Spawn): retail's endless waves until something is destroyed.
+
+New moments, for `"when"`, `"reveal"` and `"from"`:
+
+- `"alarm:<alarm>"`: it sounds (Event_AlarmUsed).
+- `"detected:<faction>"`: that faction detects the player (Actor_IsDetectedByFaction, looked at each second).
+- `"filmed"`: the press films the player (Event_PlayerIsBeingFilmed).
+- `"seen:<actor>"`: the player looks at them (Event_ActorInFocus).
+- `"arrived:<vehicle>"`: a vehicle given a one-way `path` order (or a drop) reaches its end (Event_AiCommandStatus).
+- `"sold:<kind>"`: one of that kind is sold at a shop (Event_OdfSold).
+
+New objectives and options:
+
+- `{"type": "identify", "targets": [...]}` or `"squad"`: look at each (Event_ActorInFocus), as retail's "identify the
+  target" with the binoculars.
+- `{"type": "sell", "kind": "nk_veh_frog7", "need": 2}`: sell that many of a kind at a shop (Event_OdfSold), as
+  sw_mafia1's stolen vehicles.
+- Escort's `"too_far": 80`: further than that many metres from the farthest of them still on the way shows
+  `"far_text"`; with `"far_fail": 20`, that many seconds away fails it (`"far_lost"`, default "You left them
+  behind.").
+- Defend's `"bar": true` (or a label, default "Health"): their hit points as retail's bar (`[bar%02d]`).
+- Fast's `"scaled": true`: the bonus paid is scaled by the share of its time left (retail's sw_allies5).
+
+The Missions pane has these as World events (each with a "Set here" for a point) and in every moment picker. The
+contract tester plays them all through; they haven't been tried in game yet.
+
 ### Testing contracts without the game
 
 `python -m mercfoundry mod test-contracts <build> --retail <DATAxbox> [--map <new map>] [--only <id>] [-v]` (0.426, `mercfoundry/contracttest.py`) plays every contract in a built mod against a stand-in for the game, and exits 1 if any has a problem:

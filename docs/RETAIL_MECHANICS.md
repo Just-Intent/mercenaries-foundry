@@ -149,5 +149,12 @@ A hand-written `scripts/<id>.lua` can still call any retail function.
 10. **Look-at identification and being filmed by the press** (Event_ActorInFocus, Event_PlayerIsBeingFilmed):
     sw_allies6, sw_mafia3/5, nw_mafia5, nw_allies6. This fits Gaza's press.
 
+0.438 covers the ten (docs/ENCOUNTERS.md, "World events, world moments and more objectives"): 1 `spawner`
+actions and `"alarm:"` moments; 2 a repeating `spawn` with `"until"`; 3 defend's `"bar"` and the `damage` action;
+4 escort's `"too_far"`; 5 the `alarm` / `"detected:"` moments and the `alarm` action; 6 the `drop` action and
+`"arrived:"`; 7 `airstrike` and `flyby`; 8 `traffic`; 9 fast's `"scaled"`, `pay`, the `sell` objective and
+`"sold:"`; 10 the `identify` objective, `"seen:"` and `"filmed"`. Played through by the contract tester, not yet in
+game.
+
 Smaller gaps: mid-mission mails (Mail_Post) and tutorial popups (Utility_MessageBox). A radio text line is the nearest
 substitute today.

@@ -155,6 +155,15 @@ def text_plan(asset_id, doc, section):
         if o.get("type") == "defend" and o.get("on_foot"):
             # 0.428: shown while one of them is aboard a vehicle ("foot_text")
             strings[foot_key(asset_id, i)] = o.get("foot_text") or FOOT_TEXT
+        if o.get("type") == "escort" and o.get("too_far"):
+            # 0.438: shown when they're too far behind; the failure's reason
+            strings[far_key(asset_id, i)] = o.get("far_text") or FAR_TEXT
+            if o.get("far_fail"):
+                strings[far_key(asset_id, i) + ".lost"] = o.get("far_lost") or "You left them behind."
+        if o.get("type") == "defend" and o.get("bar"):
+            # 0.438: the health bar's line, as retail's ('[bar%d]')
+            label = o.get("bar") if isinstance(o.get("bar"), str) else "Health"
+            strings[objective_key(asset_id, i) + ".bar"] = f"[yellow]{label}:[n][bar%02d]"
         if o.get("type") == "morale":
             # 0.431: the meter's line, as retail's sw.sk1.skMorale ('[bar%02d]': the bar, its percent)
             strings[objective_key(asset_id, i) + ".meter"] = f"[yellow]{o.get('meter') or MORALE_METER}:[n][bar%02d]"
@@ -213,6 +222,11 @@ def foot_key(asset_id, i):
     return objective_key(asset_id, i) + ".foot"
 
 
+def far_key(asset_id, i):
+    """0.438: an escort objective's line when they're too far behind."""
+    return objective_key(asset_id, i) + ".far"
+
+
 def escort_lost_key(asset_id, i):
     """The message when everyone an escort objective protects is dead."""
     return objective_key(asset_id, i) + ".lost"
@@ -239,7 +253,26 @@ def _lua_str(s):
 
 
 OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "use", "verify", "fast", "defend",
-                   "collect", "kill", "board", "morale")
+                   "collect", "kill", "board", "morale", "identify", "sell")
+# 0.438: moments from the world, beside the squads' "dead:" and "near:":
+# an alarm sounds (Event_AlarmUsed), a faction detects the player
+# (Actor_IsDetectedByFaction, looked at each second), the press films the
+# player (Event_PlayerIsBeingFilmed), the player looks at someone
+# (Event_ActorInFocus), someone reaches the end of a one-way path or a drop
+# lands (Event_AiCommandStatus), a vehicle of a kind is sold (Event_OdfSold).
+EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold")
+AFTER_MOMENTS = ("dead", "near") + EVENT_MOMENTS
+# 0.438: "actions", things done to the world at a moment (retail's
+# Building_Spawner*, Building_AlarmSetAlarmActive, Mission_SpawnAirstrike,
+# Mission_SpawnAirplaneFlyby, Traffic_*, Player_AdjustMoney,
+# Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
+ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn")
+SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
+# retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
+AIRSTRIKES = ("template_sam_artillery", "template_sam_artillery3", "template_sam_cruisemissile",
+              "template_sam_smartbomb", "template_sam_tankbuster", "template_sam_airsuperiority")
+FLYBY_PLANES = ("F22", "template_f22_for_killbox", "template_china_support_frogfoot", "template_c17_ext")
+FAR_TEXT = "You're too far from them: go back."
 # A verify objective's marker on its targets (retail's blipType: the card suits
 # are the Deck of 52's).
 VERIFY_BLIPS = ("human", "scope", "blip", "clubs", "diamond", "hearts", "spades")
@@ -294,8 +327,15 @@ def when_of(text, count, what, own=0):
         return ("dead", rest)          # every member of the squad ("encounter:squad") is dead
     if when == "near" and rest:
         return ("near", near_of(rest, what))
-    raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad> or "
-                     f"near:<metres>:<squad>, not {r!r}")
+    if r == "filmed":
+        return ("filmed", "")
+    if when in ("alarm", "seen", "arrived", "sold") and re.fullmatch(r"[A-Za-z0-9_\-]+", rest):
+        return (when, rest)
+    if when == "detected" and re.fullmatch(r"[A-Za-z]+", rest):
+        return (when, rest.lower())
+    raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad>, "
+                     f"near:<metres>:<squad>, alarm:<alarm>, detected:<faction>, filmed, seen:<actor>, "
+                     f"arrived:<actor> or sold:<kind>, not {r!r}")
 
 
 def near_of(rest, what):
@@ -320,6 +360,8 @@ def reveal_of(o, count, i):
     r = str(o.get("reveal") or "start")
     if r == "start":
         return ("start",)
+    if r == "filmed" or r.partition(":")[0] in EVENT_MOMENTS:
+        return when_of(r, count, f"objective {i}: \"reveal\"")
     when, _, what = r.partition(":")
     if when in ("starts", "done"):
         try:
@@ -337,6 +379,154 @@ def reveal_of(o, count, i):
         return ("near", near_of(what, f"objective {i}: \"reveal\""))
     raise ValueError(f"objective {i}: \"reveal\" is start, starts:<n>, done:<n>, zone:<name>, dead:<squad> or "
                      f"near:<metres>:<squad>, not {r!r}")
+
+
+def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_members, later_cbs, delay_of):
+    """0.438: the Lua rows of "actions": [{"when", "delay", "do", ...}], things
+    done to the world at a moment (ACTION_TYPES)."""
+    rows = []
+    name_re = re.compile(r"[A-Za-z0-9_\-]+")
+
+    def names(a, field, what, need=True):
+        v = a.get(field)
+        if v is None and not need:
+            return []
+        if isinstance(v, str):
+            v = [v]
+        if not isinstance(v, list) or (need and not v) or not all(isinstance(n, str) and name_re.fullmatch(n) for n in v):
+            raise ValueError(f"{what}: \"{field}\" is a list of names")
+        return v
+
+    def lua_list(v):
+        return "{ " + ", ".join(_lua_str(x) for x in v) + " }"
+
+    def moment(text, what, prefix=""):
+        when = when_of_(text, len(objs), what)
+        k = prefix + "When" if prefix else "when"
+        row = f"{k} = '{when[0]}'"
+        if when[0] in ("starts", "done"):
+            row += f", {prefix + 'After' if prefix else 'after'} = 'foundry{when[1]}'"
+        elif when[0] in AFTER_MOMENTS:
+            after = squad_after(when)
+            row += after.replace(", after =", f", {prefix}After =") if prefix else after
+        elif when[0] == "zone":
+            row += f", {prefix + 'Zone' if prefix else 'zone'} = {_lua_str(when[1])}"
+            if zone_centre:
+                zone_centre(when[1])
+        return row
+
+    def place(a, what):
+        if a.get("target") is not None:
+            if not isinstance(a["target"], str) or not name_re.fullmatch(a["target"]):
+                raise ValueError(f"{what}: \"target\" is an actor's name")
+            return f", target = {_lua_str(a['target'])}"
+        at = a.get("at")
+        if not isinstance(at, list) or len(at) != 3 or not all(isinstance(v, (int, float)) for v in at):
+            raise ValueError(f"{what}: give \"at\" ([x, y, z]) or \"target\" (an actor)")
+        return f", x = {float(at[0]):.2f}, y = {float(at[1]):.2f}, z = {float(at[2]):.2f}"
+
+    def num(a, field, what, lo=0, default=None, hi=None):
+        v = a.get(field, default)
+        if v is None:
+            return None
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or v < lo or (hi is not None and v > hi):
+            raise ValueError(f"{what}: \"{field}\" is a number" + (f", {lo} to {hi}" if hi is not None else f", {lo} or more"))
+        return v
+
+    for k, a in enumerate(doc.get("actions") or [], 1):
+        what = f"action {k}"
+        act = a.get("do")
+        if act not in ACTION_TYPES:
+            raise ValueError(f"{what}: \"do\" is one of {', '.join(ACTION_TYPES)}, not {act!r}")
+        row = moment(a.get("when"), what) + f", act = '{act}'"
+        if act == "spawner":
+            state = a.get("state")
+            if state is not None and state not in SPAWNER_STATES:
+                raise ValueError(f"{what}: \"state\" is one of {', '.join(SPAWNER_STATES)}")
+            t = a.get("template")
+            if t is not None and (not isinstance(t, str) or not t.lower().startswith("template_")):
+                raise ValueError(f"{what}: \"template\" is who the buildings send out (template_...)")
+            if state is None and t is None:
+                raise ValueError(f"{what}: give the buildings a \"state\" or a \"template\"")
+            row += f", targets = {lua_list(names(a, 'targets', what))}"
+            if state:
+                row += f", state = '{state}'"
+            if t:
+                row += f", template = {_lua_str(t)}"
+        elif act == "alarm":
+            row += f", targets = {lua_list(names(a, 'targets', what))}"
+        elif act in ("airstrike", "flyby"):
+            row += place(a, what) + f", yaw = {float(num(a, 'heading', what, -360, 0, 360)):g}"
+            if act == "airstrike":
+                t = str(a.get("template") or "template_sam_artillery")
+                if not t.lower().startswith("template_"):
+                    raise ValueError(f"{what}: \"template\" is the strike (template_sam_artillery, ...)")
+                row += f", template = {_lua_str(t)}"
+            else:
+                plane = str(a.get("plane") or "F22")
+                if not name_re.fullmatch(plane):
+                    raise ValueError(f"{what}: \"plane\" is the plane (F22, ...)")
+                row += f", plane = {_lua_str(plane)}, height = {float(num(a, 'height', what, 0, 40)):g}"
+        elif act == "traffic":
+            zones, paths = names(a, "zones", what, need=False), names(a, "paths", what, need=False)
+            spawn = a.get("spawn") or []
+            if not isinstance(spawn, list) or not all(isinstance(t, str) and t.lower().startswith("template_") for t in spawn):
+                raise ValueError(f"{what}: \"spawn\" lists templates the zones add (template_...)")
+            if not zones and not paths:
+                raise ValueError(f"{what}: name the traffic \"zones\" or \"paths\" it changes")
+            on = a.get("on")
+            if on is not None and not isinstance(on, bool):
+                raise ValueError(f"{what}: \"on\" is true or false")
+            density = num(a, "density", what)
+            if on is None and density is None and not spawn:
+                raise ValueError(f"{what}: turn the traffic on or off, or give a \"density\" or \"spawn\"")
+            row += f", zones = {lua_list(zones)}, paths = {lua_list(paths)}, spawn = {lua_list(spawn)}"
+            if on is not None:
+                row += f", on = {'true' if on else 'false'}"
+            if density is not None:
+                row += f", density = {float(density):g}"
+        elif act == "pay":
+            amount = a.get("amount")
+            if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not amount:
+                raise ValueError(f"{what}: \"amount\" is the money paid (taken, if less than 0)")
+            row += f", amount = {float(amount):g}"
+        elif act == "damage":
+            targets = names(a, "targets", what, need=False)
+            if a.get("squad"):
+                targets += squad_members(a["squad"])
+            if not targets:
+                raise ValueError(f"{what}: give \"targets\" or \"squad\"")
+            hp, lose = num(a, "hp", what, 1), num(a, "lose", what, 1, None, 99)
+            if (hp is None) == (lose is None):
+                raise ValueError(f"{what}: give \"hp\" (their hit points) or \"lose\" (a percent of theirs), one")
+            row += f", targets = {lua_list(targets)}" + (f", hp = {float(hp):g}" if hp is not None else f", lose = {float(lose):g}")
+        elif act == "drop":
+            vehicle, path = a.get("vehicle"), a.get("path")
+            if not isinstance(vehicle, str) or not name_re.fullmatch(vehicle) or not isinstance(path, str) or not name_re.fullmatch(path):
+                raise ValueError(f"{what}: a drop needs \"vehicle\" (crewed, its riders aboard) and \"path\" (to where it lands)")
+            later_cbs.append(f"function foundry_Dropped{k}() foundry_Dropped(tFoundryActions[{k}]) end")
+            row += (f", vehicle = {_lua_str(vehicle)}, path = {_lua_str(path)}, dcb = 'foundry_Dropped{k}', "
+                    f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else ""))
+        elif act == "spawn":
+            t = a.get("template")
+            if not isinstance(t, str) or not t.lower().startswith("template_"):
+                raise ValueError(f"{what}: \"template\" is who appears (template_...)")
+            count = int(num(a, "count", what, 1, 1, 20))
+            every, most = num(a, "every", what, 5), num(a, "most", what, 1)
+            row += (place(a, what) + f", template = {_lua_str(t)}, count = {count}, yaw = {float(num(a, 'heading', what, -360, 0, 360)):g}, "
+                    f"prefix = {_lua_str(f'{asset_id.lower()}_s{k}_')}" + (", attack = true" if a.get("attack", True) else ""))
+            if every is not None:
+                later_cbs.append(f"function foundry_Respawn{k}() foundry_SpawnStep(tFoundryActions[{k}]) end")
+                row += f", every = {float(every):g}, rcb = 'foundry_Respawn{k}'"
+                if most is None and not a.get("until"):
+                    raise ValueError(f"{what}: a spawn that repeats needs \"until\" (a moment) or \"most\" (how many in all)")
+            if most is not None:
+                row += f", most = {int(most)}"
+            if a.get("until"):
+                row += ", " + moment(a["until"], f"{what}: \"until\"", prefix="until")
+        row += delay_of(a, what, "tFoundryActions", "foundry_Action", k, "A")
+        rows.append(f"{{ {row} }}")
+    return rows
 
 
 def support_table(doc):
@@ -455,8 +645,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         return f", after = {_lua_str(name)}"
     near_sets = {}          # "<metres>:encounter:squad" a moment waits on -> its members
 
+    moments = {}            # (kind, name) of a world moment (EVENT_MOMENTS) -> its number
+
     def squad_after(when):
-        """', after = ...' for a squad's moment: "dead:" or "near:"."""
+        """', after = ...' for a squad's moment: "dead:" or "near:", or (0.438) a world one."""
+        if when[0] in EVENT_MOMENTS:
+            moments.setdefault((when[0], when[1]), len(moments) + 1)
+            return f", after = {_lua_str(when[1])}"
         if when[0] == "dead":
             return dead_after(when[1])
         if when[1] not in near_sets:
@@ -475,7 +670,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 head += f", reveal = '{when[0]}', after = 'foundry{when[1]}'"
             elif when[0] == "zone":
                 head += f", reveal = 'zone', rzone = {_lua_str(when[1])}"
-            elif when[0] in ("dead", "near"):
+            elif when[0] in AFTER_MOMENTS:
                 head += f", reveal = '{when[0]}'" + squad_after(when)
         if kind in ("destroy", "escort", "subdue", "use", "verify", "board"):
             targets = list(o.get("targets") or [])
@@ -540,6 +735,17 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 at = zone_centre(o["zone"]) if zone_centre and o.get("marker", True) else None
                 mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
                 row += f", zone = {_lua_str(o['zone'])}{mark}, lost = {_lua_str(escort_lost_key(asset_id, i))}"
+                if o.get("too_far") is not None:
+                    # 0.438: retail's "too far from the escortee" (sw_allies5, nw_mafia4: a
+                    # warning, and a fail after "far_fail" seconds away)
+                    far, fail_s = o.get("too_far"), o.get("far_fail", 0)
+                    if not isinstance(far, (int, float)) or isinstance(far, bool) or far <= 0:
+                        raise ValueError(f"objective {i}: \"too_far\" is metres from them")
+                    if not isinstance(fail_s, (int, float)) or isinstance(fail_s, bool) or fail_s < 0:
+                        raise ValueError(f"objective {i}: \"far_fail\" is seconds away before it fails (0: never)")
+                    row += f", far = {float(far):g}, fartext = {_lua_str(far_key(asset_id, i))}"
+                    if fail_s:
+                        row += f", farfail = {float(fail_s):g}, farlost = {_lua_str(far_key(asset_id, i) + '.lost')}"
             row = f"{{ {row} }}"
         elif kind == "kill":
             # how many of some kinds of thing die (by model: Event_OdfHitPointsLessThan, as retail's
@@ -555,6 +761,29 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if need < 1:
                 raise ValueError(f"objective {i}: a kill objective needs \"need\" (how many), not {o.get('need')!r}")
             row = f"{{ {head}, kinds = {{ {', '.join(_lua_str(k) for k in kinds)} }}, need = {need} }}"
+        elif kind == "identify":
+            # 0.438: look at each of them (Event_ActorInFocus: retail's nw_mafia5 marks, the
+            # Deck's unidentified cards), each marked; done when they're all seen
+            targets = list(o.get("targets") or [])
+            if o.get("squad"):
+                targets += squad_members(o["squad"])
+            if not targets:
+                raise ValueError(f"objective {i}: nothing to identify (give \"targets\" or \"squad\")")
+            row = f"{{ {head}, targets = {{ {', '.join(_lua_str(t) for t in targets)} }} }}"
+        elif kind == "sell":
+            # 0.438: sell a vehicle of a kind at a shop (Event_OdfSold, as sw_mafia1's)
+            sold = str(o.get("kind") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_\-]+", sold):
+                raise ValueError(f"objective {i}: a sell objective needs \"kind\" (the vehicle's model, like "
+                                 f"nk_veh_frog7)")
+            try:
+                need = int(float(o.get("need") or 1))
+            except (TypeError, ValueError):
+                need = 0
+            if need < 1:
+                raise ValueError(f"objective {i}: \"need\" is how many to sell (1 or more)")
+            later_cbs.append(f"function foundry_Sold{i}() foundry_SoldHit('foundry{i}') end")
+            row = f"{{ {head}, odf = {_lua_str(sold)}, need = {need}, scb = 'foundry_Sold{i}' }}"
         elif kind in ("defend", "collect"):
             targets = list(o.get("targets") or [])
             if o.get("squad"):
@@ -577,6 +806,9 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 if seconds <= 0:
                     raise ValueError(f"objective {i}: a defend objective needs \"seconds\"")
                 row += f", seconds = {seconds:g}, keep = {need}, lost = {_lua_str(escort_lost_key(asset_id, i))}"
+                if o.get("bar"):
+                    # 0.438: their health as retail's bar ('[bar%d]', nw_mafia4's Josef)
+                    row += f", bar = {_lua_str(objective_key(asset_id, i) + '.bar')}"
             elif need < len(targets):
                 row += f", need = {need}"
             row = f"{{ {row} }}"
@@ -585,7 +817,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             seconds = float(o.get("seconds") or 0)
             if not reward or seconds <= 0:
                 raise ValueError(f"objective {i}: a finish-fast objective is a bonus (\"bonus\") with \"seconds\"")
-            row = f"{{ {head}, seconds = {seconds:g} }}"
+            row = f"{{ {head}, seconds = {seconds:g}" + (", scaled = true" if o.get("scaled") else "") + " }"
         elif kind == "hold":
             # stay in a zone for "seconds"; leaving resets the clock
             seconds = float(o.get("seconds") or 0)
@@ -737,7 +969,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             when = when_of(c["from"], len(objs), f"fail condition {k}")
             if when[0] in ("starts", "done"):
                 row += f", from = '{when[0]}', after = 'foundry{when[1]}'"
-            elif when[0] in ("dead", "near"):
+            elif when[0] in AFTER_MOMENTS:
                 row += f", from = '{when[0]}'" + squad_after(when)
             else:
                 row += f", from = 'zone', fzone = {_lua_str(when[1])}"
@@ -759,7 +991,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row = f"when = '{when[0]}'"
         if when[0] in ("starts", "done"):
             row += f", after = 'foundry{when[1]}'"
-        elif when[0] in ("dead", "near"):
+        elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
         elif when[0] == "zone":
             row += f", zone = {_lua_str(when[1])}"
@@ -788,7 +1020,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row = f"when = '{when[0]}'"
         if when[0] in ("starts", "done"):
             row += f", after = 'foundry{when[1]}'"
-        elif when[0] in ("dead", "near"):
+        elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
         elif when[0] == "zone":
             row += f", zone = {_lua_str(when[1])}"
@@ -810,7 +1042,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row = f"when = '{when[0]}'"
         if when[0] in ("starts", "done"):
             row += f", after = 'foundry{when[1]}'"
-        elif when[0] in ("dead", "near"):
+        elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
         elif when[0] == "zone":
             row += f", zone = {_lua_str(when[1])}"
@@ -844,7 +1076,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row = f"when = '{when[0]}'"
         if when[0] in ("starts", "done"):
             row += f", after = 'foundry{when[1]}'"
-        elif when[0] in ("dead", "near"):
+        elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
         elif when[0] == "zone":
             row += f", zone = {_lua_str(when[1])}"
@@ -886,7 +1118,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row = f"when = '{when[0]}'"
         if when[0] in ("starts", "done"):
             row += f", after = 'foundry{when[1]}'"
-        elif when[0] in ("dead", "near"):
+        elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
         elif when[0] == "zone":
             row += f", zone = {_lua_str(when[1])}"
@@ -968,7 +1200,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
-    later_lua = "".join(c + "\n" for c in later_cbs)
+    action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
+                                                           squad_members, later_cbs, delay_of))
     later_lua_near = []
     dead_rows = []
     for name, members in dead_sets.items():
@@ -987,6 +1220,14 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                          + (f", wave = {_lua_str(wave[1])}" if wave else "") + " }")
         later_lua_near.append(f"function foundry_Near{k}() foundry_NearHit({k}) end")
     near_table = ",\n".join("  " + r for r in near_rows)
+    moment_rows, arrive_cbs = [], []
+    for (mk, mn), n in sorted(moments.items(), key=lambda kv: kv[1]):
+        moment_rows.append(f"{{ kind = '{mk}', name = {_lua_str(mn)}, cb = 'foundry_Moment{n}' }}")
+        later_cbs.append(f"function foundry_Moment{n}() foundry_MomentHit({n}) end")
+        if mk == "arrived":
+            arrive_cbs.append(f"[{_lua_str(mn)}] = 'foundry_Moment{n}'")
+    moment_table = ",\n".join("  " + r for r in moment_rows)
+    later_lua = "".join(c + "\n" for c in later_cbs)
     main_table = ",\n".join("  " + r for r in main)
     bonus_table = ",\n".join("  " + r for r in bonus)
     flat = bonus_fee(doc) - sum(bonus_amount(o) + alive_amount(o) for o in objs)
@@ -1052,6 +1293,14 @@ tFoundryWaveUp = {{}}       -- a wave's layer -> its squad is there
 tFoundryOrders = {{        -- squad orders, given when their moment comes
 {order_table}
 }}
+tFoundryActions = {{       -- 0.438: things done to the world when their moment comes
+{action_table}
+}}
+tFoundryMoments = {{       -- 0.438: world moments watched (alarm, detected, filmed, seen, arrived, sold)
+{moment_table}
+}}
+tFoundryArriveCb = {{ {", ".join(arrive_cbs)} }}   -- someone whose arrival is a moment -> its callback
+iFoundrySpawned = 0
 {later_lua}tFoundryDead = {{          -- squads a moment waits on ("dead:"): watched from the start, or once their wave is there
 {dead_table}
 }}
@@ -1073,6 +1322,7 @@ iFoundryTestFrom = {test_from}      -- testing: the main objective it starts at 
 bFoundryKeepHostile = {"true" if doc.get("keep_if_hostile") else "false"}   -- the contract goes on if its faction turns hostile
 tFoundryLog = {{}}          -- the last steps, kept in scribble memory as foundry_log (foundry_Log() reads it)      -- the payout depends on what's done (bonus objectives, targets taken alive)
 tFoundryVerify = {{}}       -- verify target (actor name) -> its objective
+tFoundryLookAt = {{}}       -- 0.438: identify target (actor as int) -> its objective
 tFoundryUnlocks = {{ {", ".join(_lua_str(u) for u in unlocks)} }}   -- shop items unlocked on completion
 sFoundryDoneMail = {_lua_str(done[0]) if done else "nil"}   -- the follow-up mail
 tFoundryDeleteMails = {{ {", ".join(_lua_str(m) for m in delete_mails)} }}   -- mails taken from the inbox on completion
@@ -1151,6 +1401,7 @@ foundry_Radio('near', n.key)
 foundry_Musics('near', n.key)
 foundry_Weathers('near', n.key)
 foundry_Orders('near', n.key)
+foundry_Actions('near', n.key)
 end
 function foundry_SquadMemberDown(aActor)
 local d = tFoundryDeadOf[Utility_GetActorAsInt(aActor)]
@@ -1166,6 +1417,7 @@ foundry_Radio('dead', d.squad)
 foundry_Musics('dead', d.squad)
 foundry_Weathers('dead', d.squad)
 foundry_Orders('dead', d.squad)
+foundry_Actions('dead', d.squad)
 end
 
 function post_InitialNotifications()   -- after the contract mail
@@ -1185,6 +1437,11 @@ end
 for i, o in ipairs(tFoundryOrders) do
 if o.when == 'zone' then Event_ActorInBoundary('foundry_OrderZone', 'b', 'player0', o.zone, true) end
 end
+for i, a in ipairs(tFoundryActions) do
+if a.when == 'zone' then Event_ActorInBoundary('foundry_ActionZone', 'b', 'player0', a.zone, true) end
+if a.untilWhen == 'zone' then Event_ActorInBoundary('foundry_ActionZone', 'b', 'player0', a.untilZone, true) end
+end
+foundry_WatchMoments()
 for i, w in ipairs(tFoundryWaves) do
 if w.when == 'zone' then Event_ActorInBoundary('foundry_WaveZone', 'b', 'player0', w.zone, true) end
 end
@@ -1193,6 +1450,7 @@ foundry_Radio('start')
 foundry_Musics('start')
 foundry_Weathers('start')
 foundry_Orders('start')
+foundry_Actions('start')
 for i, o in ipairs(tFoundryBonus) do
 if not o.reveal then foundry_Start(o)
 elseif o.reveal == 'zone' then Event_ActorInBoundary('foundry_RevealZone', 'b', 'player0', o.rzone, true) end
@@ -1333,6 +1591,7 @@ if w.loaded and not tFoundryWaveUp[w.layer] then
 tFoundryWaveUp[w.layer] = true
 foundry_WatchSquads(w.layer)          -- its squad, if a moment waits on it
 foundry_WatchNear(w.layer)
+foundry_WatchMoments()                -- someone a moment looks at may have come with it
 end
 end
 for i, o in ipairs(tFoundryOrders) do
@@ -1378,7 +1637,9 @@ for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) then
 if o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
 -- a vehicle takes it itself, its crew driving or flying (retail's convoys and helicopters)
-elseif o.act == 'path' and o.oneway then Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')
+elseif o.act == 'path' and o.oneway then
+local h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')
+if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
 elseif o.act == 'path' then Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'hiPri')
 -- 0.396: their standing behaviour, as retail's followers (admnd's pilots, the
 -- deliver verb): a queued Follow ended and the wingmen went their own way
@@ -1525,6 +1786,7 @@ if tFoundryFast and tFoundryFast.hud then HUD_RemoveTrayDisplay(tFoundryFast.hud
 for sName, o in pairs(tFoundryActive) do
 if o.kind == 'defend' and o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
 if o.kind == 'morale' and o.watching then foundry_MoraleEnd(o) end
+if o.barOn then o.barOn = false Ui_ObjectiveTrayPrint('') end
 end
 end
 -- Finish fast: the clock ran out first; the bonus is lost.
@@ -1587,6 +1849,7 @@ for j, a in ipairs(o.targets) do
 if not o.inZone[Utility_GetActorAsInt(a)] and Utility_DoesActorExist(a) and Actor_IsAlive(a)
 and foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end
 end
+if o.far then foundry_FarCheck(o) end
 end
 end
 if waiting and not bFoundryOver then bFoundryEscortTick = true Event_RelativeTimer('foundry_EscortTick', 'b', 1.0) end
@@ -1739,6 +2002,7 @@ foundry_Radio('starts', o.name)
 foundry_Musics('starts', o.name)
 foundry_Weathers('starts', o.name)
 foundry_Orders('starts', o.name)
+foundry_Actions('starts', o.name)
 end
 -- A later layer not yet up that one of these arrives with, or nil.
 function foundry_WaitsFor(targets)
@@ -1754,6 +2018,7 @@ o.waitFor = nil
 local sMsg, iIdx, sObjType, sTargetType = foundry_Kind(o)
 if o.kind == 'fast' then
 -- done if the contract completes before its clock runs out (foundry_Finish)
+o.since = Mission_GetTime()
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
 tFoundryFast = o
 o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
@@ -1867,6 +2132,13 @@ else
 o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
                                 fCallback = foundry_DefendDone }} }}
 end
+if o.bar then
+-- 0.438: their health as retail's bar, looked at each second (foundry_BarTick)
+o.full = {{}}
+for j, a in ipairs(o.targets) do o.full[j] = Actor_GetHitPoints(a) end
+o.barOn = true
+foundry_BarTick()
+end
 elseif o.kind == 'morale' then
 -- 0.431: retail's Kaesong meter (sw_sk1), looked at once a second (foundry_MoraleTick)
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
@@ -1882,6 +2154,22 @@ o.seen, o.gone, o.breached = {{}}, {{}}, {{}}
 o.watching = true
 foundry_MoraleShow(o)
 if not bFoundryMoraleTick then bFoundryMoraleTick = true Event_RelativeTimer('foundry_MoraleTick', 'b', 1.0) end
+elseif o.kind == 'identify' then
+-- 0.438: look at each of them (Event_ActorInFocus), each marked; a counter
+o.got, o.seen = 0, {{}}
+for j, a in ipairs(o.targets) do
+tFoundryLookAt[Utility_GetActorAsInt(a)] = o
+foundry_Mark(o.name .. 'i' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text))
+Event_ActorInFocus('foundry_LookedAt', 'b', a)
+end
+util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
+                  tCounter = {{ vCurr = 0, vLim = table.getn(o.targets) }}, sObjective = o.name }}
+elseif o.kind == 'sell' then
+-- 0.438: sell so many of a kind of vehicle at a shop (Event_OdfSold)
+o.got = 0
+util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
+                  tCounter = {{ vCurr = 0, vLim = o.need }}, sObjective = o.name }}
+Event_OdfSold(o.scb, 'b', o.odf)
 elseif o.kind == 'kill' then
 -- so many of some kinds (models) killed, however they die (counted as retail's destroy challenges do)
 o.got, o.events = 0, {{}}
@@ -2207,6 +2495,7 @@ foundry_Radio('done', o.name)
 foundry_Musics('done', o.name)
 foundry_Weathers('done', o.name)
 foundry_Orders('done', o.name)
+foundry_Actions('done', o.name)
 if o.bonus then
 iFoundryEarned = iFoundryEarned + o.bonus
 else
@@ -2366,6 +2655,13 @@ if iFoundryRadioPending > 0 then bFoundryFinishing = true return end   -- after 
 local o = tFoundryFast
 if o and not o.done then          -- finished in time
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+if o.scaled and o.since then
+-- 0.438: paid for the time left, as retail's sw_allies5 (baseBonusFee * timeLeft)
+local fLeft = 1 - (Mission_GetTime() - o.since) / o.seconds
+if fLeft < 0 then fLeft = 0 end
+o.bonus = o.bonus * fLeft
+foundry_Note(o.name .. ': paid for ' .. fLeft .. ' of its time left')
+end
 foundry_Done(o)
 end
 bFoundryOver = true
@@ -2382,6 +2678,251 @@ Utility_WriteMissionData( {{ fBonusFee = iFoundryFlatBonus + iFoundryEarned }} )
 end
 for sFaction, n in pairs(tFoundryMood) do Faction_ModifyRelation(sFaction, HERO_FACTION, n) end
 mission_MissionComplete()
+end
+""" + MECHANICS_LUA
+
+
+# 0.438: world moments, actions, and the objectives' new parts (identify, sell,
+# too far from the escortees, a health bar). A plain string: no f-string braces.
+MECHANICS_LUA = """
+-- World moments (0.438): each watched once its actor is there.
+function foundry_Moment(sWhen, sName)
+foundry_Reveal(sWhen, sName)
+foundry_Waves(sWhen, sName)
+foundry_FailsFrom(sWhen, sName)
+foundry_Radio(sWhen, sName)
+foundry_Musics(sWhen, sName)
+foundry_Weathers(sWhen, sName)
+foundry_Orders(sWhen, sName)
+foundry_Actions(sWhen, sName)
+end
+function foundry_WatchMoments()
+for i, m in ipairs(tFoundryMoments) do
+if not m.watching then
+if m.kind == 'filmed' then
+m.watching = true
+Event_PlayerIsBeingFilmed(m.cb, 'b', true)
+elseif m.kind == 'sold' then
+m.watching = true
+Event_OdfSold(m.cb, 'b', m.name)
+elseif m.kind == 'detected' then
+m.watching = true
+if not bFoundryDetectTick then bFoundryDetectTick = true Event_RelativeTimer('foundry_DetectTick', 'b', 1.0) end
+elseif m.kind == 'arrived' then
+m.watching = true                -- its path order or drop watches it
+elseif Utility_DoesActorExist(m.name) then
+m.watching = true
+if m.kind == 'alarm' then Event_AlarmUsed(m.cb, 'b', m.name, true)
+elseif m.kind == 'seen' then Event_ActorInFocus(m.cb, 'b', m.name) end
+end
+end
+end
+end
+function foundry_MomentHit(i)
+local m = tFoundryMoments[i]
+if not m or m.hit or bFoundryOver then return end
+m.hit = true
+foundry_Note('moment: ' .. m.kind .. ' ' .. m.name)
+foundry_Moment(m.kind, m.name)
+end
+function foundry_DetectTick()
+bFoundryDetectTick = false
+if bFoundryOver then return end
+local waiting = false
+for i, m in ipairs(tFoundryMoments) do
+if m.kind == 'detected' and not m.hit then
+waiting = true
+if Actor_IsDetectedByFaction('player0', m.name) then foundry_MomentHit(i) end
+end
+end
+if waiting then bFoundryDetectTick = true Event_RelativeTimer('foundry_DetectTick', 'b', 1.0) end
+end
+
+-- Actions (0.438): done to the world when their moment comes ("delay" later),
+-- as retail's contracts do it.
+function foundry_Actions(sWhen, sName)
+for i, a in ipairs(tFoundryActions) do
+if not a.given and a.when == sWhen and a.after == sName then foundry_Action(a) end
+if a.untilWhen == sWhen and a.untilAfter == sName then a.stopped = true end
+end
+end
+function foundry_ActionZone(playerActor, boundaryName)
+for i, a in ipairs(tFoundryActions) do
+if not a.given and a.when == 'zone' and a.zone == boundaryName then foundry_Action(a) end
+if a.untilWhen == 'zone' and a.untilZone == boundaryName then a.stopped = true end
+end
+end
+function foundry_At(a)
+if a.target then
+if not Utility_DoesActorExist(a.target) then return nil end
+local x, y, z = Actor_GetPosition(a.target)
+return x, y, z
+end
+return a.x, a.y, a.z
+end
+function foundry_Action(a)
+if a.delay and not a.due then
+if not a.waiting then a.waiting = true Event_RelativeTimer(a.cb, 'b', a.delay) end
+return
+end
+a.given = true
+if bFoundryOver then return end
+foundry_Note('action ' .. a.act)
+if a.act == 'spawner' then
+-- troop buildings: on, off, on alert (danger) or calm (normal), reset; what they send out
+for j, b in ipairs(a.targets) do
+if a.state == 'on' then Building_SpawnerEnable(b, true)
+elseif a.state == 'off' then Building_SpawnerEnable(b, false)
+elseif a.state == 'reset' then Building_SpawnerReset(b)
+elseif a.state then Building_SpawnerSetAlertState(b, a.state) end
+if a.template then Building_SpawnerSetSpawnType(b, 'a', a.template) end
+end
+elseif a.act == 'alarm' then
+for j, b in ipairs(a.targets) do Building_AlarmSetAlarmActive(b) end
+elseif a.act == 'airstrike' or a.act == 'flyby' then
+local x, y, z = foundry_At(a)
+if not x then return end
+if a.act == 'airstrike' then Mission_SpawnAirstrike(a.template, x, y, z, a.yaw)
+else Mission_SpawnAirplaneFlyby(a.plane, x, y + a.height, z, a.yaw) end
+elseif a.act == 'traffic' then
+for j, sZone in ipairs(a.zones) do
+if a.on ~= nil then Traffic_SetZoneEnabled(sZone, a.on) end
+if a.density then Traffic_SetZoneDensity(sZone, a.density) end
+for k, t in ipairs(a.spawn) do Traffic_AddZoneSpawner(sZone, t) end
+end
+for j, sPath in ipairs(a.paths) do Traffic_SetPathEnabled(sPath, a.on ~= false) end
+elseif a.act == 'pay' then
+Player_AdjustMoney(a.amount)
+elseif a.act == 'damage' then
+for j, t in ipairs(a.targets) do
+if Utility_DoesActorExist(t) and Actor_IsAlive(t) then
+if a.hp then Actor_SetHitPoints(t, a.hp)
+else Actor_SetHitPoints(t, Actor_GetHitPoints(t) * (100 - a.lose) / 100) end
+end
+end
+elseif a.act == 'drop' then
+-- retail's APCDrop: along its path, a helicopter lands; then its riders get out
+if not Utility_DoesActorExist(a.vehicle) or not Actor_IsAlive(a.vehicle) then return end
+Ai_CommandClearAll(a.vehicle)
+local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
+if Actor_GetType(a.vehicle) == 'TYPE_VEHICLE_HELICOPTER_GENERAL' then
+h = Ai_CommandQueue(a.vehicle, 'Land', 'touchdown', 'hiPri')
+Ai_CommandQueue(a.vehicle, 'Wait', 3.0, 'hiPri')
+end
+if h then Event_AiCommandStatus(a.dcb, 'b', a.vehicle, h, 3) end
+elseif a.act == 'spawn' then
+a.made = 0
+foundry_SpawnStep(a)
+end
+end
+-- A drop's vehicle is down: its riders get out (and attack), and it has arrived.
+function foundry_Dropped(a)
+if a.landed then return end
+a.landed = true
+foundry_Note('drop landed: ' .. a.vehicle)
+local tRiders = ActorVehicle_GetRiderList(a.vehicle, false, false, true)
+for j, r in pairs(tRiders or {}) do
+Ai_CommandQueue(r, 'Exit', 'hiPri')
+if a.attack then Ai_CommandQueue(r, 'Attack', 'player0', 'hiPri') end
+end
+if tFoundryArriveCb[a.vehicle] then
+for i, m in ipairs(tFoundryMoments) do
+if m.kind == 'arrived' and m.name == a.vehicle then foundry_MomentHit(i) end
+end
+end
+end
+-- Spawn (retail's Mission_Spawn loops): "count" each time, every "every"
+-- seconds until its "until" moment (or "most" in all), each attacking.
+function foundry_SpawnStep(a)
+if a.stopped or bFoundryOver then return end
+local x, y, z = foundry_At(a)
+if x then
+for n = 1, a.count do
+if a.most and a.made >= a.most then a.stopped = true break end
+iFoundrySpawned = iFoundrySpawned + 1
+a.made = a.made + 1
+local sName = a.prefix .. iFoundrySpawned
+Mission_Spawn(a.template, sName, x + n * 1.5, y, z, a.yaw)
+if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0', 'hiPri') end
+end
+end
+if a.every and not a.stopped then Event_RelativeTimer(a.rcb, 'b', a.every) end
+end
+
+-- Identify (0.438): the player looked at one of them.
+function foundry_LookedAt(aActor)
+local o = tFoundryLookAt[Utility_GetActorAsInt(aActor)]
+if not o or o.done or bFoundryOver then return end
+local k = Utility_GetActorAsInt(aActor)
+if o.seen[k] then return end
+o.seen[k] = true
+o.got = o.got + 1
+foundry_Note(o.name .. ': identified ' .. o.got .. ' of ' .. table.getn(o.targets))
+for j, a in ipairs(o.targets) do
+if Utility_GetActorAsInt(a) == k then mission_RemoveObjective(o.name .. 'i' .. j) end
+end
+if o.got >= table.getn(o.targets) then foundry_Done(o)
+else
+local sMsg, iIdx = foundry_Kind(o)
+util_ObjMsgPrint{ sMsg = o.text, sType = sMsg .. 'UPD_POS', vIdx = iIdx,
+                  tCounter = { vCurr = o.got, vLim = table.getn(o.targets) }, sObjective = o.name }
+end
+end
+-- Sell (0.438): one of its kind sold at a shop.
+function foundry_SoldHit(sName)
+local o = tFoundryActive[sName]
+if not o or o.done or bFoundryOver then return end
+o.got = o.got + 1
+foundry_Note(o.name .. ': sold ' .. o.got .. ' of ' .. o.need)
+if o.got >= o.need then foundry_Done(o) return end
+local sMsg, iIdx = foundry_Kind(o)
+util_ObjMsgPrint{ sMsg = o.text, sType = sMsg .. 'UPD_POS', vIdx = iIdx,
+                  tCounter = { vCurr = o.got, vLim = o.need }, sObjective = o.name }
+Event_OdfSold(o.scb, 'b', o.odf)
+end
+-- Escort "too_far" (0.438): the farthest of them still on the way more than
+-- so many metres from the player warns once; "far_fail" seconds of it fail.
+function foundry_FarCheck(o)
+local fFar = 0
+for j, a in ipairs(o.targets) do
+if not o.inZone[Utility_GetActorAsInt(a)] and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+local d = Utility_GetDistanceBetweenActors(a, 'player0') or 0
+if d > fFar then fFar = d end
+end
+end
+if fFar > o.far then
+if not o.farSince then
+o.farSince = Mission_GetTime()
+foundry_Note(o.name .. ': too far from them (' .. fFar .. ' m)')
+util_ObjMsgPrint{ sMsg = Utility_GetStringById(o.fartext), sType = 'GENERAL' }
+elseif o.farfail and Mission_GetTime() - o.farSince >= o.farfail then
+foundry_Fail(o.farlost)
+end
+elseif o.farSince then
+o.farSince = nil
+foundry_Note(o.name .. ': back with them')
+end
+end
+-- Defend "bar" (0.438): their health, as retail's bar.
+function foundry_BarTick()
+local on = false
+for sName, o in pairs(tFoundryActive) do
+if o.barOn and not o.done and not bFoundryOver then
+on = true
+local fHave, fFull = 0, 0
+for j, a in ipairs(o.targets) do
+fFull = fFull + (o.full[j] or 0)
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then fHave = fHave + Actor_GetHitPoints(a) end
+end
+local iPct = 0
+if fFull > 0 then iPct = fHave * 100 / fFull end
+Ui_ObjectiveTrayPrint(Utility_StringFormat(Utility_GetStringById(o.bar), iPct))
+elseif o.barOn then
+o.barOn = false
+Ui_ObjectiveTrayPrint('')
+end
+end
+if on then Event_RelativeTimer('foundry_BarTick', 'b', 1.0) end
 end
 """
 

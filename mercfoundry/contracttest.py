@@ -57,7 +57,7 @@ GENERATED = "written by mercfoundry from missions/"
 # zone and nearness callbacks of a contract's moments (radio, waves, orders...):
 # the player visits them all during a run
 MOMENT_ZONES = ("foundry_RadioZone", "foundry_WaveZone", "foundry_OrderZone", "foundry_MusicZone",
-                "foundry_WeatherZone", "foundry_RevealZone", "foundry_FailZone")
+                "foundry_WeatherZone", "foundry_RevealZone", "foundry_FailZone", "foundry_ActionZone")
 VOICE_SECONDS = 3.0
 # how long a player takes over an objective: done this long after it starts,
 # so lines, waves and orders a few seconds after a moment ("delay") come first
@@ -192,6 +192,9 @@ class _Interp(Interpreter):
 
     def stub(self, name, args):
         self.game.stubbed_calls.setdefault(name, args)
+        if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
+            self.game.seq += 1
+            return (self.game.seq,)
         return super().stub(name, args)
 
 
@@ -215,6 +218,7 @@ class ContractGame(Game):
         self.passengers, self.removed, self.spawned = set(), set(), set()
         self.zones = {}             # actor -> {zones it's in}
         self.near = set()           # actors the player is near
+        self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.calls = []             # (name, args) of the calls the checks look at
         self.stubbed_calls = {}
@@ -492,6 +496,7 @@ class ContractGame(Game):
             "Ai_IsPassenger": lambda a=None, *_: (_s(a) in G.passengers,),
             "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else 100.0,),
             "Actor_GetMaxHitPoints": lambda *_: (100.0,),
+            "Actor_IsDetectedByFaction": lambda a=None, f=None, *_: (_s(f) in G.detected,),
             "Boundary_GetEnclosingBoundaries": zones_of,
             "Event_CancelEvent": cancel, "Event_RelativeTimer": timer,
             "Cinematic_FadeIn": fade_in, "Cinematic_FadeOut": fade_out,
@@ -519,7 +524,8 @@ class ContractGame(Game):
         for name in ("Event_ActorHitPointsLessThan", "Event_ActorInBoundary", "Event_AiIsPassenger",
                      "Event_ActorToActorProximity", "Event_OdfHitPointsLessThan", "Event_ActorUsed",
                      "Event_AlarmUsed", "Event_ActorIsHostileToward", "Event_ActorSpottedTrespassing",
-                     "Event_ActorIsSubdued", "Event_ActorCaptured", "Event_ActorVerified"):
+                     "Event_ActorIsSubdued", "Event_ActorCaptured", "Event_ActorVerified",
+                     "Event_ActorInFocus", "Event_OdfSold", "Event_PlayerIsBeingFilmed", "Event_AiCommandStatus"):
             if name not in engine:
                 engine[name] = register(name)
         g.update(engine)
@@ -594,6 +600,15 @@ class ContractGame(Game):
             return (who,) if ("used", who) in pulses else None
         if k == "Event_AlarmUsed":
             return (who,) if ("alarm", who) in pulses else None
+        # 0.438: looked at, sold, filmed; a path or drop's end comes at once (no AI here)
+        if k == "Event_ActorInFocus":
+            return (who,) if ("focus", who) in pulses else None
+        if k == "Event_OdfSold":
+            return ("sim_" + str(who),) if ("sold", who) in pulses else None
+        if k == "Event_PlayerIsBeingFilmed":
+            return (True,) if ("filmed",) in pulses else None
+        if k == "Event_AiCommandStatus":
+            return (who,)
         if k == "Event_ActorIsHostileToward":
             return (who, "player0") if ("hostile", who) in pulses else None
         if k == "Event_ActorSpottedTrespassing":
@@ -723,6 +738,11 @@ def _act(g, o):
     elif kind == "board":
         for t in live:
             g.passengers.add(t)
+    elif kind == "identify":          # 0.438: the player looks at each one
+        for t in live:
+            g.pulses.append(("focus", t))
+    elif kind == "sell":              # 0.438: one sold each pass
+        g.pulses.append(("sold", _s(o.get("odf"))))
 
 
 def _visit_moments(g):
@@ -735,6 +755,23 @@ def _visit_moments(g):
             a = [_s(x) for x in e["args"][:2]]
             if "player0" in a:
                 g.near |= set(a) - {"player0"}
+    # 0.438: the world moments a contract waits on happen (an alarm sounds, the
+    # player is detected, filmed, looks at someone, sells one of a kind)
+    moments = _tbl(g.mission_globals().get("tFoundryMoments")) if g.mission is not None else None
+    for m in _items(moments) if moments else []:
+        if not isinstance(m, LuaTable) or truthy(m.get("hit")):
+            continue
+        kind, name = _s(m.get("kind")), _s(m.get("name"))
+        if kind == "alarm":
+            g.pulses.append(("alarm", name))
+        elif kind == "seen":
+            g.pulses.append(("focus", name))
+        elif kind == "sold":
+            g.pulses.append(("sold", name))
+        elif kind == "filmed":
+            g.pulses.append(("filmed",))
+        elif kind == "detected":
+            g.detected.add(name)
 
 
 def _active(g):

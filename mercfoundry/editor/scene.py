@@ -2183,6 +2183,16 @@ class Scene:
                 doc["orders"] = orders
             else:
                 doc.pop("orders", None)
+        if "actions" in mission:
+            # 0.438: things done to the world at a moment (spawners, alarms, strikes, traffic, money...)
+            actions = [_kept(a, zero=True) for a in mission.get("actions") or []]
+            for k, a in enumerate(actions, 1):
+                if a.get("do") not in ms.ACTION_TYPES:
+                    raise ValueError(f"action {k}: unknown action {a.get('do')!r}")
+            if actions:
+                doc["actions"] = actions
+            else:
+                doc.pop("actions", None)
         if "weather" in mission:
             weather = [_kept(w, zero=True) for w in mission.get("weather") or []]
             weather = [w for w in weather if w.get("preset")]

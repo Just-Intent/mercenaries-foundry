@@ -296,5 +296,47 @@ class RetailNamesTests(unittest.TestCase):
         self.assertNotIn("mission_GenericInit", names["engine"])
 
 
+MECHANICS = {      # 0.438: the retail mechanics, all in one contract
+    "objectives": [
+        {"type": "goto", "text": "Go", "zone": "lz"},
+        {"type": "identify", "text": "Find him", "targets": ["doc"]},
+        {"type": "sell", "text": "Sell two", "kind": "nk_veh_frog7", "need": 2},
+        {"type": "escort", "text": "Bring him", "targets": ["vip"], "zone": "lz", "too_far": 50, "far_fail": 10},
+        {"type": "defend", "text": "Keep him alive", "targets": ["doc"], "seconds": 30, "bar": "Doc"},
+        {"type": "fast", "text": "Quick", "bonus": 10000, "seconds": 600, "scaled": True}],
+    "radio": [{"when": w, "text": f"r{k}"} for k, w in enumerate(
+        ["alarm:alarm1", "detected:nk", "filmed", "seen:doc", "arrived:heli1", "sold:nk_veh_frog7"], 1)],
+    "actions": [
+        {"when": "start", "do": "spawner", "targets": ["bunker1"], "state": "on", "template": "template_nk_soldier"},
+        {"when": "done:1", "do": "alarm", "targets": ["alarm1"]},
+        {"when": "starts:2", "delay": 5, "do": "airstrike", "at": [1, 2, 3], "template": "template_sam_artillery"},
+        {"when": "start", "do": "flyby", "target": "doc"},
+        {"when": "start", "do": "traffic", "zones": ["nk-peds"], "on": False, "density": 50},
+        {"when": "done:3", "do": "pay", "amount": 25000},
+        {"when": "starts:5", "do": "damage", "targets": ["doc"], "lose": 50},
+        {"when": "start", "do": "drop", "vehicle": "heli1", "path": "p1", "attack": True},
+        {"when": "start", "do": "spawn", "template": "template_nk_soldier", "at": [0, 0, 0], "count": 2,
+         "every": 10, "until": "done:5"}],
+    "fail": [{"type": "dies", "targets": ["doc"], "from": "starts:5", "until": "done:5"}],
+}
+
+
+class RetailMechanicsTests(unittest.TestCase):
+    def test_every_new_mechanic_played_through(self):
+        scripts, world = build(MECHANICS)
+        world.actors |= {"vip", "alarm1", "bunker1", "heli1"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("action spawner", "action flyby", "action traffic", "drop landed: heli1", "moment: arrived heli1",
+                  "moment: alarm alarm1", "moment: filmed", "moment: seen doc", "moment: sold nk_veh_frog7",
+                  "moment: detected nk", "foundry2: identified 1 of 1", "foundry3: sold 2 of 2", "action pay",
+                  "action damage", "foundry6: paid for", "COMPLETE"):
+            self.assertIn(s, steps)
+        for k in range(1, 7):
+            self.assertIn(f"radio sw.sk30.radio.foundry{k}", steps)
+        self.assertIn("paid 30,000", rep.steps[-1])          # the fee and the mid-contract payment
+
+
 if __name__ == "__main__":
     unittest.main()
