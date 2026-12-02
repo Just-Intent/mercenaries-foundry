@@ -97,6 +97,13 @@ POST /api/missions/delete      {"id"}: its files go to the mod's .trash/ -> {"mo
 POST /api/missions/save        {"map", "mission": {faction, number, title, description, briefing, fee, objectives}}
 POST /api/terrain/paint        {"map", "layers": {layer: {"texture", "pixels": [[col, row, opacity]]}}}
 POST /api/terrain/roads        {"map", "roads": [{"texture", "span", "points": [[x, z], ...]}]}
+GET  /api/roadset/<map>         the mod's drawn roads as a whole: roads, ribbons, mesh, junctions,
+                               junction_texture, junctions_at (0.442)
+POST /api/roadset               {"map", "roads"?, "ribbons"?, "mesh"?, "junctions"?, "junction_texture"?,
+                               "junctions_at"?}: each key given replaces the decals file's
+GET  /api/groundset/<map>       patch layer limits and each ground layer's surface, dust, debris, effect
+POST /api/groundset             {"map", "max_patch_layers"?, "keep_patch_layers"?, "surfaces"?: {slot: {field:
+                               value or ""}}}: terrain/<map>.layers.json and .surfaces.json
 POST /api/place/open           {"map", "at": [x, y, z], "near"?, "far"? (60), "clear"? (1.5), "roads"? (true)}:
                                the nearest open ground (off footprints, water and, with roads, the drawn roads)
                                -> {"position": [x, y, z]}
@@ -268,6 +275,11 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                 if path.startswith("/api/texture/") and path.endswith(".png"):
                     data = scene.texture_png(path[len("/api/texture/"):-4])
                     return self.send(200, data, "image/png")
+                if path.startswith("/api/roadset/"):
+                    return self.send(200, scene.road_set(path[len("/api/roadset/"):]))
+                if path.startswith("/api/groundset/"):
+                    with terrain_lock:
+                        return self.send(200, scene.ground_settings(path[len("/api/groundset/"):]))
                 if path.startswith("/api/terrain/"):
                     name = path[len("/api/terrain/"):]
                     with terrain_lock:
@@ -597,6 +609,12 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                     if what == "roadpath":
                         return self.send(200, p.road_path(pt("from"), pt("to"), float(doc.get("step") or 12)))
                     return self.send(404, {"error": f"no placement helper {what!r}"})
+                if path == "/api/roadset":
+                    with objects_lock, terrain_lock:
+                        return self.send(200, scene.save_road_set(doc["map"], doc))
+                if path == "/api/groundset":
+                    with objects_lock, terrain_lock:
+                        return self.send(200, scene.save_ground_settings(doc["map"], doc))
                 if path == "/api/terrain/roads":
                     with objects_lock, terrain_lock:      # not while a ground read is building
                         return self.send(200, scene.save_roads(doc["map"], doc.get("roads", [])))

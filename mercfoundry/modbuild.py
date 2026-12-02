@@ -49,7 +49,9 @@ Project layout (every part optional):
                           names are added as new animations, built on the
                           template's skeleton and loaded wherever it is
     terrain/<name>.heights.png  replaces a terrain's heights (from the
-                          `terrain` command; keep the .heights.json beside it)
+                          `terrain` command; keep the .heights.json beside it);
+                          <name>.heights.changes.json (the editor's samples)
+                          is applied after it
     terrain/<name>.layerNN.*.png  repaints ground layer NN (from `terrain`);
                           <name>.layers.json changes or adds layer textures;
                           <name>.decals.json replaces decals or lays roads
@@ -4325,8 +4327,9 @@ def _apply_terrain(data, folder, result):
             layers[index] = f
         else:
             result.warnings.append(f"terrain/{f.name}: not a heights or layer image (name.heights.png, name.layerNN.png)")
+    # 0.442: a heights.png and the editor's changes on top of it (both: the image, then the samples)
     for f in sorted(tdir.glob("*.heights.changes.json")):
-        work.setdefault(f.name[:-len(".heights.changes.json")], {})["heights"] = f
+        work.setdefault(f.name[:-len(".heights.changes.json")], {})["heights_changes"] = f
     for f in sorted(tdir.glob("*.layers.json")):
         work.setdefault(f.name[:-len(".layers.json")], {})["table"] = f
     for f in sorted(tdir.glob("*.decals.json")):
@@ -4350,19 +4353,22 @@ def _apply_terrain(data, folder, result):
             original = data.archive(a).read(r) if a else new_maps[key]
             chunks = terrain.tern_chunks(record)
             replace = {}
-            if "heights" in job:
-                f = job["heights"]
+            if "heights" in job or "heights_changes" in job:
+                f = job.get("heights")
                 _, base, _ = terrain.decode_height_units(terrain.tern_chunks(original))
-                if f.name.endswith(".changes.json"):
-                    from . import modpack
-                    meta = json.loads(f.read_text(encoding="utf-8"))
-                    units = modpack.apply_heights_changes(base, meta)
-                else:
+                units, meta = base, {}
+                if f is not None:
                     meta_path = f.with_name(name + ".heights.json")
                     if not meta_path.exists():
                         raise ValueError(f"terrain/{f.name}: {meta_path.name} is missing (export both with the terrain command)")
                     meta = json.loads(meta_path.read_text(encoding="utf-8"))
                     units = terrain.units_from_png(f.read_bytes(), meta)
+                if "heights_changes" in job:
+                    from . import modpack
+                    cmeta = json.loads(job["heights_changes"].read_text(encoding="utf-8"))
+                    units = modpack.apply_heights_changes(units, cmeta)
+                    if f is None:
+                        meta = cmeta
                 # Apply only the samples this mod changed from the game's
                 # heights, so mods built together keep each other's edits.
                 _, cur, _ = terrain.decode_height_units(chunks)

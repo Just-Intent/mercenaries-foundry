@@ -69,8 +69,9 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 9. ~~Model specs~~ (0.437; new animation tables and clip import still to do). Was:
    - collision "mesh", nocoll[], copy + textures re-skins, joints, centre_line;
    - new animation tables (animtables/*.new.json) and clip import.
-10. **Ground:**
-    - height painting over a heights.png map (the save refuses today);
+10. ~~Ground~~ (0.442: Edit roads and Ground settings in the Terrain pane; tidy and unsquared are Gaza's tools'
+    inputs, kept as they are). Was:
+    - height painting over a heights.png map (the save refused);
     - selecting, editing and deleting existing roads (tidy, unsquared, ribbons, junctions_at, mesh);
     - layers.json max_patch_layers and keep_patch_layers;
     - surfaces.json.

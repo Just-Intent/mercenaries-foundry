@@ -59,8 +59,9 @@ class TerrainSaveTests(unittest.TestCase):
             self.assertEqual(doc, {"terrain": "sw", "samples": [[1, 0, 7], [3, 4, 120], [5, 4, 90]]})
             self.assertEqual((done["samples"], sc._terrain), (3, None))     # the map is read again
             (Path(d) / "terrain" / "sw.heights.png").write_bytes(b"")
-            with self.assertRaises(ValueError):                               # a whole-map image wins
-                sc.save_terrain("sw", [[0, 0, 1]])
+            sc.save_terrain("sw", [[0, 0, 1]])                                # 0.442: over a heights.png too
+            doc = json.loads((Path(d) / "terrain" / "sw.heights.changes.json").read_text())
+            self.assertIn([0, 0, 1], doc["samples"])
 
 
 class GroundSaveTests(unittest.TestCase):

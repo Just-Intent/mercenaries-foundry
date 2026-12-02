@@ -961,6 +961,190 @@ class Scene:
         self._forget_terrain(map_name)
         return {"file": f"terrain/{p.name}", "roads": len(doc["roads"])}
 
+    # 0.442: the drawn roads as a whole, for editing (the Terrain pane's Edit roads)
+    ROAD_KEYS = {"roads": [], "ribbons": [], "mesh": False, "junctions": True, "junction_texture": None,
+                 "junctions_at": []}
+
+    def road_set(self, map_name):
+        """The mod's terrain/<map>.decals.json roads as the editor edits them:
+        "roads" (decals; also meshes with "mesh"), "ribbons" (meshes only),
+        "mesh", "junctions", "junction_texture" and "junctions_at" (whose
+        "roads" index roads then ribbons)."""
+        if not re.fullmatch(r"[A-Za-z0-9_]+", map_name):
+            raise ValueError(f"bad map name {map_name!r}")
+        p = self.mod / "terrain" / f"{map_name.lower()}.decals.json"
+        doc = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        out = {k: doc.get(k, v) for k, v in self.ROAD_KEYS.items()}
+        out["file"] = f"terrain/{p.name}"
+        return out
+
+    def save_road_set(self, map_name, body):
+        """The roads, ribbons and junctions as edited (each key given replaces
+        the file's; the file's other keys and each road's own extra keys stay)."""
+        from .. import road_mesh
+        if not re.fullmatch(r"[A-Za-z0-9_]+", map_name):
+            raise ValueError(f"bad map name {map_name!r}")
+        p = self.mod / "terrain" / f"{map_name.lower()}.decals.json"
+        raw = p.read_bytes() if p.exists() else b""
+        doc = json.loads(raw.decode("utf-8")) if raw else {}
+        for key in ("roads", "ribbons"):
+            if key not in body:
+                continue
+            out = []
+            for n, r in enumerate(body[key] or []):
+                if not isinstance(r, dict):
+                    raise ValueError(f"{key}[{n}] isn't a road")
+                pts = [[round(float(x), 2), round(float(z), 2)] for x, z in r.get("points") or []]
+                if len(pts) < 2:
+                    raise ValueError(f"{key}[{n}] needs two points or more")
+                if not str(r.get("texture") or "").strip():
+                    raise ValueError(f"{key}[{n}] needs a texture")
+                span = float(r.get("span", 25))
+                if not 1 <= span <= 200:
+                    raise ValueError(f"{key}[{n}]: span is 1 to 200 m")
+                if r.get("kind") is not None and r["kind"] not in road_mesh.KINDS:
+                    raise ValueError(f"{key}[{n}]: kind is one of {', '.join(road_mesh.KINDS)}")
+                if r.get("priority") is not None:
+                    float(r["priority"])
+                out.append({**r, "span": span, "points": pts})
+            doc[key] = out
+        for key in ("mesh", "junctions"):
+            if key in body:
+                doc[key] = bool(body[key])
+        if "junction_texture" in body:
+            if body["junction_texture"]:
+                doc["junction_texture"] = str(body["junction_texture"])
+            else:
+                doc.pop("junction_texture", None)
+        if "junctions_at" in body:
+            count = len(doc.get("roads") or []) + len(doc.get("ribbons") or [])
+            for n, j in enumerate(body["junctions_at"] or []):
+                bad = [k for k in j.get("roads") or [] if not isinstance(k, int) or not 0 <= k < count]
+                if bad:
+                    raise ValueError(f"junctions_at[{n}] names road {bad[0]}, and there are {count} (roads, then ribbons)")
+            doc["junctions_at"] = list(body["junctions_at"] or [])
+        text = json.dumps(doc, indent=1) + "\n"
+        if b"\r\n" in raw[:4096]:
+            text = text.replace("\n", "\r\n")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
+        self._forget_terrain(map_name)
+        return {"file": f"terrain/{p.name}", "roads": len(doc.get("roads") or []),
+                "ribbons": len(doc.get("ribbons") or []), "junctions_at": len(doc.get("junctions_at") or [])}
+
+    def _level_ini(self, map_name):
+        """The map's level config as the build leaves it (its surfaces included), or None."""
+        from .. import terrain_surfaces
+        data = self._modded_terrain()
+        lpath = "DATAxbox/levels.ini"
+        levels = data.dir / "levels.ini"
+        text = data.files[lpath].decode("latin-1") if lpath in data.files else \
+            (levels.read_text(encoding="latin-1") if levels.exists() else "")
+        config = terrain_surfaces.level_config(text, map_name) if text else None
+        if not config:
+            return None
+        path = "DATAxbox/" + config.replace("\\", "/").lstrip("/")
+        if path in data.files:
+            return data.files[path].decode("latin-1")
+        f = data.dir / config.replace("\\", "/").lstrip("/")
+        return f.read_bytes().decode("latin-1") if f.exists() else None
+
+    def ground_settings(self, map_name):
+        """0.442: a map's patch layer limits (terrain/<map>.layers.json
+        max_patch_layers, keep_patch_layers) and each ground layer's surface,
+        dust, debris and effect (the level config, with the mod's
+        terrain/<map>.surfaces.json): {"layers": [{"texture", "surface", ...}],
+        "max_patch_layers", "keep_patch_layers", "surfaces_file"}."""
+        from .. import terrain_surfaces
+        if not re.fullmatch(r"[A-Za-z0-9_]+", map_name):
+            raise ValueError(f"bad map name {map_name!r}")
+        meta, _, _ = self.terrain_look(map_name)
+        lp = self.mod / "terrain" / f"{map_name.lower()}.layers.json"
+        ldoc = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else {}
+        ini = self._level_ini(map_name)
+        values = terrain_surfaces.read(ini) if ini else {f: {} for f in terrain_surfaces.KEYS}
+        sp = self.mod / "terrain" / f"{map_name.lower()}.surfaces.json"
+        own = {}
+        if sp.exists():
+            for e in json.loads(sp.read_text(encoding="utf-8")).get("textures") or []:
+                own[int(e["slot"])] = e
+        layers = []
+        for i, t in enumerate(meta["layers"]):
+            e = {"slot": i, "texture": t["texture"]}
+            for f in terrain_surfaces.KEYS:
+                e[f] = own[i][f] if f in own.get(i, {}) else values[f].get(i)
+                e[f + "_own"] = f in own.get(i, {})
+            layers.append(e)
+        return {"layers": layers, "max_patch_layers": ldoc.get("max_patch_layers"),
+                "keep_patch_layers": ldoc.get("keep_patch_layers") or [], "has_config": ini is not None,
+                "surfaces": list(terrain_surfaces.SURFACES), "surfaces_file": f"terrain/{sp.name}",
+                "layers_file": f"terrain/{lp.name}"}
+
+    def save_ground_settings(self, map_name, body):
+        """Patch layer limits and layer surfaces: "max_patch_layers" (a whole
+        number, or null: none), "keep_patch_layers" (layer indices or
+        textures), "surfaces": {slot: {field: value, or "" to leave it to the
+        game}}. Written to layers.json and surfaces.json at once."""
+        from .. import terrain_paint, terrain_surfaces
+        if not re.fullmatch(r"[A-Za-z0-9_]+", map_name):
+            raise ValueError(f"bad map name {map_name!r}")
+        meta, _, _ = self.terrain_look(map_name)
+        files = []
+        if "max_patch_layers" in body or "keep_patch_layers" in body:
+            most = body.get("max_patch_layers", "unset")
+            if most not in (None, "unset") and (not isinstance(most, int) or isinstance(most, bool)
+                                                 or not 1 <= most <= terrain_paint.MAX_LAYERS):
+                raise ValueError(f"max_patch_layers is 1 to {terrain_paint.MAX_LAYERS}, or none")
+            keep = body.get("keep_patch_layers", "unset")
+            textures = [t["texture"].lower() for t in meta["layers"]]
+            if keep != "unset":
+                for k in keep or []:
+                    if not ((isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(textures))
+                            or (isinstance(k, str) and k.lower() in textures)):
+                        raise ValueError(f"keep_patch_layers: no layer {k!r}")
+            lp = self.mod / "terrain" / f"{map_name.lower()}.layers.json"
+            doc = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else {}
+            doc.setdefault("layers", [dict(t) for t in meta["layers"]])
+            for key, v in (("max_patch_layers", most), ("keep_patch_layers", keep)):
+                if v == "unset":
+                    continue
+                if v in (None, []):
+                    doc.pop(key, None)
+                else:
+                    doc[key] = v
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            lp.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+            files.append(f"terrain/{lp.name}")
+        if body.get("surfaces"):
+            sp = self.mod / "terrain" / f"{map_name.lower()}.surfaces.json"
+            raw = sp.read_bytes() if sp.exists() else b""
+            doc = json.loads(raw.decode("utf-8")) if raw else {}
+            entries = {int(e["slot"]): dict(e) for e in doc.get("textures") or []}
+            for slot, fields in body["surfaces"].items():
+                slot = int(slot)
+                if not 0 <= slot < len(meta["layers"]):
+                    raise ValueError(f"surfaces: the map has no ground layer {slot}")
+                e = entries.setdefault(slot, {"slot": slot})
+                for f, v in fields.items():
+                    if f not in terrain_surfaces.KEYS:
+                        raise ValueError(f"surfaces: {f!r} is one of {', '.join(terrain_surfaces.KEYS)}")
+                    v = str(v or "").strip()
+                    if not v:
+                        e.pop(f, None)
+                    elif any(c.isspace() for c in v):
+                        raise ValueError(f"slot {slot}: {f} is a single word")
+                    else:
+                        e[f] = v
+            out = [entries[s] for s in sorted(entries) if len(entries[s]) > 1]
+            text = '{\n "textures": [\n' + ",\n".join("  " + json.dumps(e) for e in out) + "\n ]\n}\n"
+            if b"\r\n" in raw[:4096]:
+                text = text.replace("\n", "\r\n")
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_bytes(text.encode("utf-8"))
+            files.append(f"terrain/{sp.name}")
+        self._forget_terrain(map_name)
+        return {"files": files, **self.ground_settings(map_name)}
+
     # ------------------------------------------------------------ missions
     # A mission is missions/<map>_<faction><n>.json; its soldiers, objects and
     # zones are in its layer, encounters/<same name>.json, which the mission
@@ -2352,9 +2536,7 @@ class Scene:
         if not re.fullmatch(r"[A-Za-z0-9_]+", map_name):
             raise ValueError(f"bad map name {map_name!r}")
         tdir = self.mod / "terrain"
-        if (tdir / f"{map_name}.heights.png").exists():
-            raise ValueError(f"terrain/{map_name}.heights.png reshapes this map as a whole image; "
-                             "edit that image, or remove it to paint in the editor")
+        # 0.442: over a heights.png too (the build applies the image, then these samples)
         p = tdir / f"{map_name}.heights.changes.json"
         doc = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"terrain": map_name, "samples": []}
         merged = {(int(x), int(z)): int(v) for x, z, v in doc.get("samples", [])}

@@ -281,6 +281,14 @@ class TerrainTests(unittest.TestCase):
             rec = out.read(out.records[0])
             _, got, _ = terrain.decode_height_units(terrain.tern_chunks(rec))
             self.assertEqual(got[5][6], sample_units()[5][6] + 20)
+            # 0.442: the editor's painted samples on top of the image
+            (d / "proj" / "terrain" / "sw.heights.changes.json").write_text(json.dumps(
+                {"terrain": "sw", "samples": [[2, 3, sample_units()[3][2] - 7]]}))
+            result = modbuild.build(d / "proj", d / "data", d / "out2")
+            self.assertIn("terrain sw: 2 height samples changed; no baked lighting", result.changes)
+            out = dsk.Archive(d / "out2" / "assets.dsk")
+            _, got, _ = terrain.decode_height_units(terrain.tern_chunks(out.read(out.records[0])))
+            self.assertEqual((got[5][6], got[3][2]), (sample_units()[5][6] + 20, sample_units()[3][2] - 7))
 
     def test_mod_build_paints_an_added_layer(self):
         # paint saved for a layer the mod's table adds: the game's map has no

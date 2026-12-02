@@ -493,6 +493,7 @@
         <button id="terrain-paint" title="Paint a ground texture layer on">Paint</button>
         <button id="terrain-erase" title="Take a ground texture layer off">Erase paint</button>
         <button id="terrain-road" title="Lay a road through clicked points">Road</button>
+        <button id="terrain-roads" title="The map's drawn roads: select, move points, change, split, delete">Edit roads</button>
       </div>
       <div id="terrain-paint-row" hidden>
         <label class="field">Texture layer <select id="terrain-layer"></select></label>
@@ -512,6 +513,7 @@
         <p class="hint">Click points along the ground; Enter finishes, Esc cancels. Saved roads become the
           game's road decals (terrain/&lt;map&gt;.decals.json); the view shows them after Save.</p>
       </div>
+      <div id="terrain-roads-row" hidden></div>
       <div id="terrain-brush-rows">
         <label class="field">Radius <span id="terrain-radius-v">12 m</span>
           <input id="terrain-radius" type="range" min="2" max="80" value="12"></label>
@@ -520,9 +522,12 @@
       </div>
       <div class="buttons"><button id="terrain-undo" disabled>Undo stroke</button></div>
       <p class="hint">Left-drag paints; middle-drag orbits, right-drag pans, scroll zooms; Esc leaves.
-        Heights save as terrain/&lt;map&gt;.heights.changes.json (the build relights changed slopes),
+        Heights save as terrain/&lt;map&gt;.heights.changes.json (the build relights changed slopes; over a
+        heights.png, after it),
         paint as terrain/&lt;map&gt;.layerNN.&lt;texture&gt;.changes.png. A layer paints over the ones
         listed before it. Objects keep their height: use Drop to ground on them.</p>
+      <details id="terrain-settings"><summary>Ground settings: patch layers and surfaces</summary>
+        <div id="terrain-settings-body"></div></details>
     </div>
     <div id="squad-form" hidden>
       <h2>New squad</h2>

@@ -277,11 +277,36 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   changed slopes), `terrain/<map>.layerNN.<texture>.changes.png` (changed
   pixels, merged with what's there) and `terrain/<map>.decals.json` "roads"
   (the view redraws the ground with them). Samples back at their loaded value
-  aren't saved; a mod's whole-map heights or layer image takes precedence, so
-  painting over it is refused. Objects keep their height: Drop to ground.
+  aren't saved. Over a mod's whole-map heights image (`<map>.heights.png`)
+  the build applies the image, then the painted samples (0.442); a whole-map
+  layer image still takes precedence over paint. Objects keep their height:
+  Drop to ground.
   A road replaces whatever decal is on its cells (a patch holds one per cell;
   more hung or crashed the game), and paint hidden under opaque paint is left
   out of the patch (see dsk.md).
+  **Edit roads** (0.442) takes the map's drawn roads as a whole
+  (`terrain/<map>.decals.json` "roads", "ribbons" and "junctions_at"): roads
+  show blue, mesh-only ribbons teal, hidden ones (priority below 0) grey, and
+  listed junctions as pink points. Click a road to select it; drag its white
+  points (points of other roads at the same spot, and a listed junction there,
+  move with it: a join stays joined); Shift+click on it adds a point; Delete
+  takes the red one off. The pane sets its texture, width, kind (how its mesh
+  sits over others) and priority, a point's X and Z, and has **Split here**,
+  **Reverse**, **Make mesh only** / **Make a road decal** and **Delete road**;
+  and the map's **Roads as meshes**, **Junction surfaces** and junction
+  texture. Listed junctions keep naming the same roads as roads are deleted,
+  split (the junction goes to the half nearest it) or switched; one left with
+  fewer than two roads goes. A road's own extra keys (a tool's, as Gaza's
+  `tidy` and `unsquared`) stay as they are. Each edit is on the editor's
+  history (Ctrl+Z); Save writes the file. With the roads read, **Road** lays
+  a new one into them.
+  **Ground settings** (at the foot of the pane) sets at most how many layers
+  a patch draws and the layers always kept (`terrain/<map>.layers.json`
+  `max_patch_layers`, `keep_patch_layers`), and each ground layer's surface
+  (dirt, road, snow, grass, rock: footsteps, tyres, what a shot into bare
+  ground throws up), dust, debris and effect (the level config's lines, as
+  `terrain/<map>.surfaces.json`; bold: the mod's own, empty: the game's).
+  **Apply** writes them at once; Undo puts them back.
   **Add texture layer** (under Paint) gives the map another ground texture to
   paint with: any of the 40 the game's maps use, with the scale and
   projection the game gives it most, up to 16 layers a map. It's written

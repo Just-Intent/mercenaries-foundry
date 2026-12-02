@@ -143,8 +143,10 @@ class Placement:
         if not p.is_file():
             return []
         doc = json.loads(p.read_text(encoding="utf-8"))
+        # 0.442: "ribbons" (mesh-only roads) are roads too
         return [(float(r.get("span") or 8), [(float(q[0]), float(q[1])) for q in r["points"]], r.get("texture", ""))
-                for r in doc.get("roads") or [] if len(r.get("points") or []) >= 2]
+                for r in (doc.get("roads") or []) + (doc.get("ribbons") or [])
+                if len(r.get("points") or []) >= 2 and float(r.get("priority", 0)) >= 0]
 
     # ------------------------------------------------------------ tests
     def y(self, x, z):

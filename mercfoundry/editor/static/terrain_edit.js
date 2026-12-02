@@ -7,9 +7,10 @@
 // In terrain mode: left-drag paints (left-click places road points),
 // middle-drag orbits, right-drag pans.
 import * as THREE from 'three';
+import {createRoadEditor} from './road_edit.js';
 
 const HEIGHT_TOOLS = ['raise', 'lower', 'flatten', 'smooth'];
-const TOOLS = [...HEIGHT_TOOLS, 'paint', 'erase', 'road'];
+const TOOLS = [...HEIGHT_TOOLS, 'paint', 'erase', 'road', 'roads'];
 
 export function createTerrainEditor(ctx) {
   const {$, controls, status, setDirty, terrain, pick, gamePos, scene, threePos, reloadGround, remember} = ctx;
@@ -29,6 +30,9 @@ export function createTerrainEditor(ctx) {
   const ORBIT = controls.mouseButtons.LEFT;
   const roadGroup = new THREE.Group();
   scene.add(roadGroup);
+  // 0.442: the map's drawn roads, edited as a whole (road_edit.js)
+  const roadEd = createRoadEditor({$, status, setDirty, remember, threePos, heightAt: (x, z) => ctx.heightAt(x, z), scene,
+                                   mapName: () => terrain().meta && terrain().meta.name, viewDistance: ctx.viewDistance});
 
   function setOn(on) {
     st.on = on;
@@ -39,6 +43,7 @@ export function createTerrainEditor(ctx) {
     controls.mouseButtons.MIDDLE = on ? THREE.MOUSE.ROTATE : THREE.MOUSE.DOLLY;
     if (!on) cancelRoad();
     if (on) fillLayers();
+    roadEd.show(on && st.tool === 'roads');
     status(on ? 'Terrain: left-drag paints, middle-drag orbits, right-drag pans; Esc leaves.' : 'Terrain editing off');
   }
 
@@ -47,8 +52,14 @@ export function createTerrainEditor(ctx) {
     for (const t of TOOLS) $(`terrain-${t}`).classList.toggle('on', t === tool);
     $('terrain-paint-row').hidden = tool !== 'paint' && tool !== 'erase';
     $('terrain-road-row').hidden = tool !== 'road';
-    $('terrain-brush-rows').hidden = tool === 'road';
+    $('terrain-roads-row').hidden = tool !== 'roads';
+    $('terrain-brush-rows').hidden = tool === 'road' || tool === 'roads';
     if (tool !== 'road') cancelRoad();
+    roadEd.show(st.on && tool === 'roads');
+    if (tool === 'roads') {
+      fillRoadTextures();
+      status('Edit roads: click a road, drag its points; Shift+click adds a point, Delete takes one off');
+    }
     if (tool === 'paint' || tool === 'erase') fillLayers();
     if (tool === 'road') {
       fillRoadTextures();
@@ -193,6 +204,7 @@ export function createTerrainEditor(ctx) {
     const at = where(e);
     if (!at) return true;
     if (st.tool === 'road') { addRoadPoint(at); return true; }
+    if (st.tool === 'roads') { roadEd.down(e, at); return true; }
     if (!st.base) st.base = Float32Array.from(terrain().heights);
     const g = terrain().mesh.userData.ground;
     if (g && !st.paintBase) st.paintBase = Uint8Array.from(g.paint);
@@ -204,6 +216,7 @@ export function createTerrainEditor(ctx) {
   function move(e) {
     if (!st.on) return false;
     if (st.stroke) st.pointer = e;
+    if (st.tool === 'roads' && roadEd.dragging()) roadEd.move(e, where(e));
     return true;
   }
   // Height samples as the game's live link takes them: [column, row, height
@@ -248,6 +261,7 @@ export function createTerrainEditor(ctx) {
     return {patches, check: [c, r, Math.round(t.heights[r * size + c] / step)]};
   }
   function up() {
+    if (st.on && st.tool === 'roads') { roadEd.up(); return true; }
     if (!st.stroke) return st.on && st.tool === 'road';
     if (st.stroke.paint.size && ctx.livePaint) {
       const lp = livePatches(st.stroke.paint.keys());
@@ -314,6 +328,11 @@ export function createTerrainEditor(ctx) {
     if (!texture) return status('Pick the road texture first', true);
     const span = Math.max(4, Math.min(60, +$('terrain-road-span').value || 25));
     roadGroup.remove(st.road.line);
+    // with the roads read for editing, a new one joins them (one save writes the lot)
+    if (roadEd.addRoad({texture, span, points: st.road.points})) {
+      st.road = null;
+      return status('Road laid; Save puts it in the game\'s ground (Edit roads shows it)');
+    }
     st.roads.push({texture, span, points: st.road.points, line: drawRoad(st.road.points, 0xff8833)});
     st.road = null;
     setDirty(true);
@@ -354,13 +373,14 @@ export function createTerrainEditor(ctx) {
     const hadRoads = st.roads.length > 0;
     for (const r of st.roads) roadGroup.remove(r.line);
     st.roads = [];
-    return hadRoads;
+    return roadEd.saved() || hadRoads;
   }
   function reset() {
     st.changed.clear(); st.painted.clear(); st.undo = []; st.stroke = null; st.base = null; st.paintBase = null;
     cancelRoad();
     for (const r of st.roads) roadGroup.remove(r.line);
     st.roads = [];
+    roadEd.reset();
     $('terrain-undo').disabled = true;
   }
 
@@ -381,7 +401,7 @@ export function createTerrainEditor(ctx) {
   // Change, add or remove a layer: written straight away, and each is a step
   // on the editor's history.
   async function layerOp(url, body, done) {
-    if (paintBody() || saveBody() || st.roads.length) { status('Save your terrain changes first', true); return null; }
+    if (paintBody() || saveBody() || st.roads.length || roadEd.saveBody()) { status('Save your terrain changes first', true); return null; }
     try {
       const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
                                   body: JSON.stringify({map: terrain().meta.name, ...body})});
@@ -448,5 +468,8 @@ export function createTerrainEditor(ctx) {
   $('terrain-road-finish').onclick = finishRoad;
 
   return {isOn: () => st.on, setOn, down, move, up, tick, undo, saveBody, paintBody, roadsBody, saved, reset,
-          finishRoad, cancelRoad, isLayingRoad};
+          finishRoad, cancelRoad, isLayingRoad, roadSetBody: () => roadEd.saveBody(),
+          // Ctrl+Z: strokes for the brushes; the editor's history for road edits
+          ownsUndo: () => st.tool !== 'roads',
+          roadDelete: () => st.on && st.tool === 'roads' && roadEd.deletePoint()};
 }

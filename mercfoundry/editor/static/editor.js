@@ -34,6 +34,7 @@ import {createSounds} from './sound.js';
 import {createModels} from './models.js';
 import {createScripts} from './scripts.js';
 import {createPlacement} from './placement.js';
+import {createGroundSettings} from './ground_set.js';
 import {exclusivePanels} from './panels.js';
 
 const $ = (id) => document.getElementById(id);
@@ -415,6 +416,7 @@ async function loadMap(name) {
   updateSelectionBoxes();
   clearHistory();
   terrainEdit.reset();
+  groundSettings.reset();
   state.placedFiles = new Set(); state.placing = null;
   // The missions list doesn't need the ground: shown while that loads (the
   // first time, building a big mod's terrain takes a while), and read again
@@ -1307,6 +1309,11 @@ async function save() {
       const done = await post('/api/terrain/roads', roads);
       note += `; roads in ${done.file}`;
     }
+    const roadSet = terrainEdit.roadSetBody();
+    if (roadSet) {
+      const done = await post('/api/roadset', roadSet);
+      note += `; ${done.roads} roads and ${done.ribbons} ribbons in ${done.file}`;
+    }
     if (terrainEdit.saved() && terrainMesh) {
       // The new roads as the game lays them: the ground and its decals again.
       applyGround(terrainMesh, state.map, scene.fog, {...state.terrain.meta, heights: state.terrain.heights})
@@ -1634,14 +1641,15 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'p') startPlace();
   else if (k === 'm') minimap.toggle();
   else if (k === 't') terrainEdit.setOn(!terrainEdit.isOn());
-  else if (k === 'z' && (e.ctrlKey || e.metaKey) && terrainEdit.isOn()) { e.preventDefault(); terrainEdit.undo(); }
+  else if (k === 'z' && !e.shiftKey && (e.ctrlKey || e.metaKey) && terrainEdit.isOn() && terrainEdit.ownsUndo()) { e.preventDefault(); terrainEdit.undo(); }
   else if ((k === 'y' || (k === 'z' && e.shiftKey)) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); stepHistory(true); }
   else if (k === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); stepHistory(false); }
   else if (k === 'enter' && terrainEdit.isLayingRoad()) terrainEdit.finishRoad();
   else if (k === 'enter' && layout.isDrawing()) layout.finishDraw();
   else if (k === 'insert' && layout.hasSelection()) layout.addPoint();
   else if (k === 'delete') {
-    if (layout.hasSelection()) layout.deletePoint();
+    if (terrainEdit.roadDelete()) { /* a road point */ }
+    else if (layout.hasSelection()) layout.deletePoint();
     else if (encs.hasSelection()) encs.deleteSelected();
     else deleteSelected();
   } else if (k === 'escape') {
@@ -1673,6 +1681,12 @@ const terrainEdit = createTerrainEditor({
   // a stroke's heights to the running game, when it's on this map (Foundry Console's "heights")
   liveHeights: ({samples, check}) => live.heights(samples, check),
   livePaint: ({patches, check}) => live.paint(patches, check),
+  viewDistance: () => camera.position.distanceTo(controls.target),
+});
+// 0.442: the Terrain pane's ground settings (patch layers, surfaces)
+const groundSettings = createGroundSettings({
+  $, status, mapName: () => state.map, remember: (...a) => remember(...a),
+  reloadGround: () => applyGround(terrainMesh, state.map, scene.fog, {...state.terrain.meta, heights: state.terrain.heights}),
 });
 // Missions: contracts, their objectives and their layer's squads and zones.
 const missions = createMissions({
