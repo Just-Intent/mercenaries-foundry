@@ -32,6 +32,7 @@ import {createText} from './text.js';
 import {createGenerators} from './gen.js';
 import {createSounds} from './sound.js';
 import {createModels} from './models.js';
+import {createScripts} from './scripts.js';
 import {exclusivePanels} from './panels.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1779,6 +1780,8 @@ createLimits({$, stats: () => ({map: state.map, objects: state.records.filter((r
 createText({$, status, post: postJSON});
 createSounds({$, status, post: postJSON});
 createModels({$, status, post: postJSON});
+createScripts({$, status, post: postJSON,
+  reloadMap: async () => { if (state.dirty && !confirm('Reload the map? Unsaved changes are lost.')) return; setDirty(false); await loadMap(state.map); }});
 // Generators: kits stamped on free ground, zones filled, traffic laid on roads.
 function placeMany(items, label) {
   const added = items.map((it) => addPlaced(it.from, freshPlacedName(it.from), state.layerFile, it.position, it.rotation, false, it.set));

@@ -76,7 +76,15 @@ POST /api/terrain/addlayer     {"map", "texture", "scale"?, "axis"?}: a new grou
 GET  /api/crowns              models whose branches bullets hit (models/<model>.collision.json "crown")
 POST /api/crown                {"model", "on"}: bullets hit that tree model's branches, or not
 GET  /api/modelspecs           the mod's own models (models/<name>.new.json): base, kind, collision, shadow
-POST /api/modelspecs/save      {"name", "collision"?: "base"|"fitted", "shadow"?: bool}: a new model's settings
+POST /api/modelspecs/save      {"name", "collision"?: "base"|"fitted"|"mesh", "shadow"?, "mesh_triangles"?, "nocoll"?, "joints"?, "centre_line"?, "locked"?, "textures"?}
+GET  /api/trafficzones/<map>   the mod's traffic zones on a map (people, cars, air): settings and spawn weights
+GET  /api/scripts               the mod's scripts/*.lua (and .lua.diff), and its tools/*.py
+GET  /api/scripts/<name>        a script's source, and the tools that name it
+POST /api/scripts/check         {"name"?, "source"}: what the build will warn about
+POST /api/scripts/save          {"name", "source", "new"?}: scripts/<name>.lua, checked
+POST /api/tools/run             {"tool", "args"?}: python tools/<tool> in the mod's folder; its output
+POST /api/trafficzones/save    {"layer", "zone", "spec": {density, urgency, civ_density, encounter, squad, spawn}, "delete"?}
+POST /api/modelspecs/copy      {"name", "base", "textures"?}: a re-skin of a game model (models/<name>.new.json "copy")
 GET  /api/placeables           everything Place can copy, any map: templates, named objects, model:<model>
 POST /api/encounters/save      {"map", "files": {file: [encounter, ...]}}
 POST /api/placed/save          {"map", "files": {file: [{from, name, position, rotation}]}}: objects placed from templates
@@ -205,6 +213,12 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                     return self.send(200, content.kits(scene.mod))
                 if path.startswith("/api/gen/roads/"):
                     return self.send(200, content.road_lines(scene.mod, path.rsplit("/", 1)[1]))
+                if path == "/api/scripts":
+                    return self.send(200, content.scripts_list(scene.mod))
+                if path.startswith("/api/scripts/"):
+                    return self.send(200, content.script_read(scene.mod, path.rsplit("/", 1)[1]))
+                if path.startswith("/api/trafficzones/"):
+                    return self.send(200, content.traffic_zones(scene.mod, unquote(path.rsplit("/", 1)[1])))
                 if path == "/api/gen/counts":
                     return self.send(200, content.route_counts(scene.mod))
                 if path == "/api/text":
@@ -409,6 +423,22 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                     return self.send(200, content.save_effects(scene.mod, doc.get("doc") or {}, scene._fx_table))
                 if path == "/api/kits/save":
                     return self.send(200, content.save_kit(scene.mod, str(doc.get("name") or ""), doc.get("doc") or {}))
+                if path == "/api/scripts/check":
+                    return self.send(200, {"problems": content.script_check(scene.mod, str(doc.get("source") or ""),
+                                                                            scene.lua_names(), doc.get("name"))})
+                if path == "/api/scripts/save":
+                    return self.send(200, content.script_save(scene.mod, str(doc.get("name") or ""),
+                                                              str(doc.get("source") or ""), scene.lua_names(),
+                                                              bool(doc.get("new"))))
+                if path == "/api/tools/run":
+                    with objects_lock, terrain_lock:
+                        return self.send(200, content.run_tool(scene.mod, str(doc.get("tool") or ""),
+                                                               str(doc.get("args") or "")))
+                if path == "/api/trafficzones/save":
+                    with objects_lock:
+                        return self.send(200, content.save_traffic_zone(scene.mod, str(doc.get("layer") or ""),
+                                                                        str(doc.get("zone") or ""), doc.get("spec") or {},
+                                                                        bool(doc.get("delete"))))
                 if path == "/api/gen/traffic":
                     m = str(doc.get("map") or "")
                     with terrain_lock:
@@ -475,7 +505,13 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                         return self.send(200, scene.bullet_crown(doc["model"], bool(doc.get("on"))))
                 if path == "/api/modelspecs/save":
                     with objects_lock:
-                        return self.send(200, scene.save_model_spec(doc["name"], doc.get("collision"), doc.get("shadow")))
+                        more = {k: doc[k] for k in ("mesh_triangles", "nocoll", "joints", "centre_line", "locked", "textures")
+                                if k in doc}
+                        return self.send(200, scene.save_model_spec(doc["name"], doc.get("collision"), doc.get("shadow"), **more))
+                if path == "/api/modelspecs/copy":
+                    with objects_lock:
+                        return self.send(200, scene.new_model_copy(str(doc.get("name") or ""), str(doc.get("base") or ""),
+                                                                   doc.get("textures") or None))
                 if path == "/api/marks/save":
                     with objects_lock:
                         return self.send(200, scene.save_map_marks(doc.get("marks") or []))

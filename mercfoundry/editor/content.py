@@ -594,6 +594,195 @@ def route_counts(mod):
     return by_map
 
 
+TRAFFIC_ZONE_KEYS = ("density", "urgency", "civ_density", "encounter", "squad", "spawn")
+
+
+def traffic_zones(mod, map_name):
+    """0.437: the mod's traffic zones on a map (its encounters layers'
+    "traffic"): [{layer, zone, density, urgency, civ_density, encounter,
+    squad, spawn: [{template, weight}], other: {key: value} (kept), routes}]:
+    people, cars, and the drones and helicopters of an air zone alike."""
+    out = []
+    folder = Path(mod) / "encounters"
+    for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        doc = _read(f) or {}
+        if str(doc.get("map") or "").lower() != map_name.lower() or not isinstance(doc.get("traffic"), dict):
+            continue
+        for zone, spec in doc["traffic"].items():
+            spec = spec or {}
+            spawn = spec.get("spawn") or []
+            spawn = [{"template": x, "weight": 1} if isinstance(x, str) else
+                     {"template": x.get("template") or "", "weight": int(x.get("weight", 1))}
+                     for x in (spawn if isinstance(spawn, list) else [spawn])]
+            from .. import encounters
+            out.append({"layer": f.stem, "zone": zone, "spawn": spawn, "routes": len(encounters.zone_paths(doc, zone)),
+                        **{k: spec.get(k) for k in TRAFFIC_ZONE_KEYS if k != "spawn"},
+                        "other": {k: v for k, v in spec.items() if k not in TRAFFIC_ZONE_KEYS}})
+    return out
+
+
+def save_traffic_zone(mod, layer, zone, spec, delete=False):
+    """A traffic zone's settings in encounters/<layer>.json "traffic": spec
+    {density, urgency, civ_density, encounter?, squad?, spawn: [{template,
+    weight}]}: empty values are left out; spawn entries of weight 1 are
+    written as the template's name alone (as Gaza's tools write them); other
+    keys the zone has stay. delete: the zone and its routes (paths
+    t_/p_<zone>_*) go."""
+    from .. import encounters
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+", layer or ""):
+        raise ValueError("a layer's name is letters, digits, _ and -")
+    p = Path(mod) / "encounters" / f"{layer}.json"
+    doc = _read(p)
+    if not doc or zone not in (doc.get("traffic") or {}):
+        raise ValueError(f"encounters/{layer}.json has no traffic zone {zone!r}")
+    if delete:
+        routes = set(encounters.zone_paths(doc, zone))
+        doc["paths"] = {k: v for k, v in (doc.get("paths") or {}).items() if k not in routes}
+        if not doc["paths"]:
+            doc.pop("paths")
+        del doc["traffic"][zone]
+        if not doc["traffic"]:
+            doc.pop("traffic")
+        _write(p, doc)
+        return {"file": f"encounters/{layer}.json", "deleted": zone, "routes": len(routes)}
+    old = doc["traffic"][zone] or {}
+    new = {k: v for k, v in old.items() if k not in TRAFFIC_ZONE_KEYS}
+    for k in ("density", "urgency", "civ_density"):
+        v = spec.get(k)
+        if v in (None, ""):
+            continue
+        if not isinstance(v, (int, float)) or v < 0:
+            raise ValueError(f"traffic zone {zone}: {k} is a number, 0 or more")
+        new[k] = int(v) if float(v).is_integer() else v
+    for k in ("encounter", "squad"):
+        v = str(spec.get(k) or "").strip()
+        if v:
+            new[k] = v
+    spawn = []
+    for item in spec.get("spawn") or []:
+        t, w = str(item.get("template") or "").strip(), item.get("weight", 1)
+        if not t:
+            continue
+        if not isinstance(w, (int, float)) or int(w) != w or w < 1:
+            raise ValueError(f"traffic zone {zone}: {t}'s weight is a whole number, 1 or more")
+        spawn.append(t if w == 1 else {"template": t, "weight": int(w)})
+    if spawn:
+        new["spawn"] = spawn
+    encounters.add_traffic_zones("", {zone: new})          # checked as the build checks it
+    # in the order the zone had its keys (a diff shows only what changed)
+    order = [k for k in old if k in new] + [k for k in TRAFFIC_ZONE_KEYS if k in new and k not in old]
+    doc["traffic"][zone] = {k: new[k] for k in order}
+    _write(p, doc)
+    return {"file": f"encounters/{layer}.json", "zone": zone}
+
+
+# ---------------------------------------------------------------- scripts (0.437)
+def _script_path(mod, name):
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name or ""):
+        raise ValueError("a script's name is letters, digits and _ (the game looks it up by name)")
+    return Path(mod) / "scripts" / f"{name}.lua"
+
+
+def _tools_naming(mod, filename):
+    out = []
+    folder = Path(mod) / "tools"
+    for t in sorted(folder.glob("*.py")) if folder.is_dir() else []:
+        try:
+            if filename in t.read_text(encoding="utf-8", errors="replace"):
+                out.append(t.name)
+        except OSError:
+            continue
+    return out
+
+
+def scripts_list(mod):
+    """The mod's own Lua scripts (scripts/<name>.lua: a game script replaced,
+    or a new one) and its changes to game scripts (.lua.diff, shown, not
+    edited here), and its tools (tools/*.py)."""
+    folder = Path(mod) / "scripts"
+    tools = Path(mod) / "tools"
+    return {"scripts": [{"name": f.stem, "size": f.stat().st_size, "tools": _tools_naming(mod, f.name)}
+                        for f in sorted(folder.glob("*.lua"))] if folder.is_dir() else [],
+            "diffs": [f.name for f in sorted(folder.glob("*.lua.diff"))] if folder.is_dir() else [],
+            "tools": [f.name for f in sorted(tools.glob("*.py"))] if tools.is_dir() else []}
+
+
+def script_check(mod, source, known, name=None):
+    """What the build will warn about: syntax (a script that doesn't parse is
+    lost whole in game, silently), calls and callbacks nothing defines (the
+    game's scripts, the mod's others, Foundry Console's), dialogue choices."""
+    from .. import luacheck
+    problems = luacheck.check(source)
+    if problems:
+        return problems
+    have = set(known) | set(luacheck.PLUGIN_COMMANDS)
+    folder = Path(mod) / "scripts"
+    for f in sorted(folder.glob("*.lua")) if folder.is_dir() else []:
+        if f.stem == name:
+            continue
+        try:
+            have |= set(luacheck.names(f.read_bytes().decode("latin-1"))[0])
+        except luacheck.LuaSyntaxError:
+            pass
+    return luacheck.unknown(source, have) + luacheck.choices(source)
+
+
+def script_read(mod, name):
+    p = _script_path(mod, name)
+    if not p.exists():
+        raise ValueError(f"the mod has no script {name!r} (scripts/{name}.lua)")
+    return {"name": name, "source": p.read_bytes().decode("latin-1").replace("\r\n", "\n"),
+            "tools": _tools_naming(mod, p.name)}
+
+
+def script_save(mod, name, source, known, new=False):
+    """scripts/<name>.lua written (its line endings kept; the game's Lua is
+    Latin-1); returns the build's warnings for it. new: refuse an existing
+    file."""
+    p = _script_path(mod, name)
+    if new and p.exists():
+        raise ValueError(f"the mod already has scripts/{name}.lua")
+    try:
+        data = source.encode("latin-1")
+    except UnicodeEncodeError:
+        raise ValueError("the game's scripts are Latin-1: take out characters outside it (curly quotes, emoji)") from None
+    if p.exists() and b"\r\n" in p.read_bytes()[:4096]:
+        data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    return {"file": f"scripts/{p.name}", "problems": script_check(mod, source, known, name),
+            "tools": _tools_naming(mod, p.name)}
+
+
+def run_tool(mod, tool, args="", timeout=600):
+    """Runs one of the mod's own tools (tools/<tool>.py) in the mod's folder,
+    as its author runs them (python tools/x.py): its output and exit code."""
+    import shlex
+    import subprocess
+    import sys
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+\.py", tool or ""):
+        raise ValueError("a tool is tools/<name>.py")
+    p = Path(mod) / "tools" / tool
+    if not p.exists():
+        raise ValueError(f"the mod has no tools/{tool}")
+    try:
+        argv = shlex.split(args or "", posix=True)
+    except ValueError as err:
+        raise ValueError(f"the tool's arguments: {err}") from None
+    exe = sys.executable
+    if not exe or Path(exe).stem.lower().startswith("mercfoundry"):
+        exe = "python"
+    try:
+        r = subprocess.run([exe, str(Path("tools") / tool), *argv], cwd=str(mod), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"tools/{tool} took longer than {timeout} s and was stopped") from None
+    except FileNotFoundError:
+        raise ValueError("Python isn't installed (or not on PATH)") from None
+    out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
+    return {"tool": tool, "code": r.returncode, "output": out[-20000:]}
+
+
 def height_fn(meta, data):
     """The ground's height at (x, z) from the editor's terrain grid (scene.terrain)."""
     import struct

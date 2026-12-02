@@ -1341,17 +1341,26 @@ class Scene:
             except ValueError:
                 continue
             copy = bool(doc.get("copy"))
+            coll = str(doc.get("collision") or "").lower()
             out.append({"name": name, "base": str(doc.get("base") or ""), "kind": "copy" if copy else "new",
-                        "collision": "base" if copy or str(doc.get("collision") or "").lower() == "base" else "fitted",
+                        # 0.437: "mesh" (the pieces' own triangles) as well
+                        "collision": "base" if copy or coll == "base" else "mesh" if coll == "mesh" else "fitted",
                         "shadow": doc.get("shadow", True) is not False,
-                        "has_glb": (d / f"{name}.glb").exists()})
+                        "has_glb": (d / f"{name}.glb").exists(),
+                        "mesh_triangles": doc.get("mesh_triangles"), "nocoll": doc.get("nocoll") or [],
+                        "joints": doc.get("joints") or {}, "centre_line": bool(doc.get("centre_line")),
+                        "locked": bool(doc.get("locked")), "textures": doc.get("textures") or {}})
         return out
 
-    def save_model_spec(self, name, collision=None, shadow=None):
+    def save_model_spec(self, name, collision=None, shadow=None, **more):
         """A new model's settings in its models/<name>.new.json: collision
         "base" (the base model's own shapes, kept whole: an aircraft's tuned
-        boxes) or "fitted" (a box fitted to each piece; the default), and
-        shadow (false: no shadow mesh). Other keys stay."""
+        boxes), "fitted" (a box fitted to each piece; the default) or "mesh"
+        (the pieces' own triangles, simplified to "mesh_triangles", 400 by
+        default), shadow (false: no shadow mesh), and (0.437) "nocoll" (pieces
+        with no collision), "joints" ({joint: [x, y, z]}), "centre_line" (a
+        wheel model drawn at x 0), "locked" (in locked.dsk too), "textures" (a
+        copy's re-skin: {game texture: the mod's}). Other keys stay."""
         import re
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", name or ""):
             raise ValueError("a model name is letters, digits, _ and -")
@@ -1360,21 +1369,84 @@ class Scene:
             raise ValueError(f"the mod has no model {name!r} of its own (models/{name}.new.json)")
         doc = json.loads(p.read_text(encoding="utf-8"))
         if collision is not None:
-            if collision not in ("base", "fitted"):
-                raise ValueError("collision is \"base\" or \"fitted\"")
+            if collision not in ("base", "fitted", "mesh"):
+                raise ValueError("collision is \"base\", \"fitted\" or \"mesh\"")
             if doc.get("copy"):
                 raise ValueError(f"{name} is a copy of {doc.get('base')}: it keeps its collision already")
-            if collision == "base":
-                doc["collision"] = "base"
-            else:
+            if collision == "fitted":
                 doc.pop("collision", None)
+            else:
+                doc["collision"] = collision
         if shadow is not None:
             if shadow:
                 doc.pop("shadow", None)
             else:
                 doc["shadow"] = False
+        unknown = set(more) - {"mesh_triangles", "nocoll", "joints", "centre_line", "locked", "textures"}
+        if unknown:
+            raise ValueError(f"not a model setting: {', '.join(sorted(unknown))}")
+        if "mesh_triangles" in more:
+            n = more["mesh_triangles"]
+            if n in (None, ""):
+                doc.pop("mesh_triangles", None)
+            elif not (isinstance(n, (int, float)) and 4 <= n <= 5000):
+                raise ValueError("mesh triangles is a number, 4 to 5000 (retail's: 400 at most)")
+            else:
+                doc["mesh_triangles"] = int(n)
+        if "nocoll" in more:
+            names = [str(x).strip() for x in more["nocoll"] or [] if str(x).strip()]
+            if names:
+                doc["nocoll"] = names
+            else:
+                doc.pop("nocoll", None)
+        if "joints" in more:
+            joints = more["joints"] or {}
+            if not isinstance(joints, dict) or not all(isinstance(v, list) and len(v) == 3 for v in joints.values()):
+                raise ValueError("joints are {joint: [x, y, z]} (from its parent)")
+            if joints:
+                doc["joints"] = {str(k): [x if isinstance(x, (int, float)) else float(x) for x in v] for k, v in joints.items()}
+            else:
+                doc.pop("joints", None)
+        for k in ("centre_line", "locked"):
+            if k in more:
+                if more[k]:
+                    doc[k] = True
+                else:
+                    doc.pop(k, None)
+        if "textures" in more:
+            tex = more["textures"] or {}
+            if not isinstance(tex, dict) or not all(re.fullmatch(r"[A-Za-z0-9_\-.]+", str(a)) and re.fullmatch(r"[A-Za-z0-9_\-.]+", str(b))
+                                                    for a, b in tex.items()):
+                raise ValueError("textures are {the base's texture: the mod's texture}")
+            if tex:
+                doc["textures"] = {str(a): str(b) for a, b in tex.items()}
+            else:
+                doc.pop("textures", None)
         p.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
         self._models.pop(name, None)
+        return {"file": f"models/{p.name}", "spec": next(s for s in self.model_specs() if s["name"] == name)}
+
+    def new_model_copy(self, name, base, textures=None):
+        """0.437: a re-skin: models/<name>.new.json {"base", "copy": true,
+        "textures": {the base's texture: the mod's}}: the base model under a
+        new name drawing other textures (its collision and skeleton as they
+        are). Textures go in textures/<name>.png (the Look pane, or upload)."""
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", name or ""):
+            raise ValueError("a model name is letters, digits, _ and -")
+        p = self.mod / "models" / f"{name}.new.json"
+        if p.exists():
+            raise ValueError(f"the mod already has a model {name!r}")
+        if any(r.key == name_hash(name) and r.kind == model.MODEL for a in self.archives for r in a.records):
+            raise ValueError(f"the game already has a model named {name!r}: pick another name")
+        try:
+            model.find(self.archives, base)
+        except Exception:
+            raise ValueError(f"no game model {base!r} to copy") from None
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"base": base, "copy": True}, indent=1) + "\n", encoding="utf-8")
+        if textures:
+            return self.save_model_spec(name, textures=textures)
         return {"file": f"models/{p.name}", "spec": next(s for s in self.model_specs() if s["name"] == name)}
 
     def new_model(self, name, base, glb):

@@ -44,6 +44,10 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 
 - Layer options (Map pane), squad size and member properties (encounters), the Deck's act, unlock mail and card intel.
 
+## Fixed in 0.437
+
+- Model settings (mesh collision, nocoll, joints, centre line, locked, textures) and re-skins; traffic zones (weights, urgency, civilians, air zones); a Scripts pane with a check, and tools/*.py run from the editor.
+
 ## Still missing, in priority order
 
 1. ~~Mission top-level fields~~ (0.433).
@@ -62,7 +66,7 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 8. ~~Deck extras~~ (0.436; look / model / textures / landmark / contract / offset / at are Gaza's tools' inputs, not read by the build: kept). Was:
    - faction, after, until, unlock_mail, note;
    - per card: where, look, model, textures, intel, landmark, contract, offset, at, portrait.
-9. **Model specs** (models.js):
+9. ~~Model specs~~ (0.437; new animation tables and clip import still to do). Was:
    - collision "mesh", nocoll[], copy + textures re-skins, joints, centre_line;
    - new animation tables (animtables/*.new.json) and clip import.
 10. **Ground:**
@@ -70,8 +74,8 @@ No. Gaza was made almost entirely by Python generators, not the editor:
     - selecting, editing and deleting existing roads (tidy, unsquared, ribbons, junctions_at, mesh);
     - layers.json max_patch_layers and keep_patch_layers;
     - surfaces.json.
-11. **Traffic** (gen.js): spawn weights, urgency, civ_density, air zones (drones, helicopters).
-12. **Scripts and bulk generation:**
+11. ~~Traffic~~ (0.437). Was: spawn weights, urgency, civ_density, air zones (drones, helicopters).
+12. ~~Scripts and bulk generation~~ (0.437: the Scripts pane and its Tools). Was:
     - the 7 generated Lua scripts (events, pager, moto, life, extraction, drones, border);
     - about 40 after_gis generators (ruins, camps, peds, bases, events, ambience, radar, roads).
 

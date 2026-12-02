@@ -5,6 +5,8 @@
 // - Traffic from roads: walkers along the kerbs or cars in lanes, on a new
 //   map's drawn roads around the view's centre, clear of buildings: a traffic
 //   zone in an encounters layer.
+// - The map's traffic zones (0.437): density, urgency, civilians' share, who
+//   spawns and how often (weights), for walkers, cars and air zones alike.
 // - The game's traffic budgets (routes and names) per map.
 
 const ASPHALT = 0.44;
@@ -17,7 +19,7 @@ export function createGenerators(ctx) {
   const {$, status, post, records, boundsOf, heightAt, viewCentre, selection, entryOf, placeMany, mapName, layerFile,
          findZone, reloadMap, lookAt} = ctx;
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-  const st = {kits: [], roads: null, roadsMap: null, counts: null, kit: '', yaw: 0, slope: 0.25, above: '', search: 150,
+  const st = {zones: [], zonesMap: null, kits: [], roads: null, roadsMap: null, counts: null, kit: '', yaw: 0, slope: 0.25, above: '', search: 150,
               fill: {zone: '', spacing: 35, most: 20}, traffic: {kind: 'walkers', radius: 400, zone: '', layer: '', density: '', spawn: '', most: 26}};
   const box = document.createElement('div');
   box.id = 'gen';
@@ -174,7 +176,32 @@ export function createGenerators(ctx) {
   async function load() {
     st.kits = await (await fetch('/api/kits')).json();
     st.counts = await (await fetch('/api/gen/counts')).json();
+    await loadZones();
     draw();
+  }
+  async function loadZones() {
+    const m = mapName();
+    const r = await fetch(`/api/trafficzones/${encodeURIComponent(m)}`);
+    st.zones = r.ok ? await r.json() : [];
+    st.zonesMap = m;
+  }
+
+  // a traffic zone's settings: who spawns, how many, how keen
+  function zoneRow(z, i) {
+    const n = (k, ph, title) => `<label class="sky-row" title="${title}"><span>${k === 'density' ? 'Density' : k === 'urgency' ? 'Urgency' : 'Civilians'}</span><input type="number" min="0" data-zk="${k}" value="${esc(z[k] ?? '')}" placeholder="${ph}"></label>`;
+    return `<details class="deck-card" data-zone="${i}"><summary><b>${esc(z.zone)}</b> <span class="hint">${esc(z.layer)}, ${z.routes} route(s), ${z.spawn.length} spawn(s)</span></summary>
+      ${n('density', '(the game\'s)', 'How many it keeps alive near the player (Gaza: 250 cars, 240 walkers, 600 drones)')}
+      ${n('urgency', '(the game\'s)', 'How hard it tops itself up (Gaza: 10)')}
+      ${n('civ_density', '(none)', 'The share of the game\'s civilians among them (Gaza: 40 walkers, 0 cars)')}
+      <label class="sky-row" title="An encounter whose squads it spawns, instead of templates"><span>Encounter</span><input data-zs="encounter" value="${esc(z.encounter || '')}" placeholder="(none)"></label>
+      <label class="sky-row"><span>Squad</span><input data-zs="squad" value="${esc(z.squad || '')}" placeholder="(none)"></label>
+      <p class="hint">Who spawns: a template and how often (a weight of 2 is twice as often). 15 at most, weights counted.</p>
+      ${z.spawn.map((s, j) => `<div class="sky-row" data-spawn="${j}"><input data-sk="template" value="${esc(s.template)}" list="templates" placeholder="template_...">
+        <input type="number" min="1" step="1" data-sk="weight" value="${s.weight}" style="width:4em"><button data-sdel title="Take it out">x</button></div>`).join('')}
+      <div class="buttons"><button data-sadd>+ Who spawns</button></div>
+      ${Object.keys(z.other).length ? `<p class="hint">Also kept: ${Object.keys(z.other).map(esc).join(', ')}.</p>` : ''}
+      <div class="buttons"><button data-zsave>Save the zone</button> <button data-zdel title="The zone and its routes go">Delete</button></div>
+    </details>`;
   }
 
   function draw() {
@@ -214,6 +241,11 @@ export function createGenerators(ctx) {
       <label class="sky-row"><span>Density / paths</span><span class="hq-trio"><input id="gen-t-density" type="number" value="${esc(t.density)}" placeholder="${t.kind === 'cars' ? 250 : 240}">
         <input id="gen-t-most" type="number" value="${t.most}"></span></label>
       <div class="buttons"><button id="gen-traffic">Lay it</button></div>
+      <h3>Traffic zones on ${esc(mapName())}</h3>
+      <p class="hint">The mod's traffic: walkers, cars, and air zones (drones, helicopters) flying their routes.
+        Their routes are paths named t_&lt;zone&gt;_01 (vehicles) or p_&lt;zone&gt;_01 (people), drawn with New path
+        or laid above. Changes save at once and show in game after the next build.</p>
+      ${st.zones.length ? st.zones.map(zoneRow).join('') : '<p class="hint">None on this map.</p>'}
       <h3>Budgets on ${esc(mapName())}</h3>
       <p class="hint">Traffic routes: ${c.routes.toLocaleString()} of 1,024. Names (paths and zones in the mod's layers):
         ${c.names.toLocaleString()} of 2,048 (the game's own use some too). Past either, the map hangs while loading.</p>`;
@@ -223,6 +255,44 @@ export function createGenerators(ctx) {
   const num = (id) => +$(id).value;
   function bind() {
     $('gen-close').onclick = () => show(false);
+    box.querySelectorAll('[data-zone]').forEach((el) => {
+      const z = st.zones[+el.dataset.zone];
+      el.ontoggle = () => { z.open = el.open; };
+      if (z.open) el.open = true;
+      const read = () => {
+        for (const inp of el.querySelectorAll('[data-zk]')) z[inp.dataset.zk] = inp.value.trim() === '' ? null : +inp.value;
+        for (const inp of el.querySelectorAll('[data-zs]')) z[inp.dataset.zs] = inp.value.trim() || null;
+        z.spawn = [...el.querySelectorAll('[data-spawn]')].map((row) => ({
+          template: row.querySelector('[data-sk="template"]').value.trim(),
+          weight: Math.round(+row.querySelector('[data-sk="weight"]').value) || 1}));
+      };
+      el.querySelector('[data-sadd]').onclick = () => { read(); z.spawn.push({template: '', weight: 1}); draw(); };
+      el.querySelectorAll('[data-sdel]').forEach((b) => b.onclick = () => {
+        read(); z.spawn.splice(+b.closest('[data-spawn]').dataset.spawn, 1); draw();
+      });
+      el.querySelector('[data-zsave]').onclick = async () => {
+        read();
+        try {
+          const spec = {density: z.density, urgency: z.urgency, civ_density: z.civ_density, encounter: z.encounter,
+                        squad: z.squad, spawn: z.spawn.filter((s) => s.template)};
+          const r = await post('/api/trafficzones/save', {layer: z.layer, zone: z.zone, spec});
+          status(`Saved ${z.zone} in ${r.file}: shows in game after the next build`);
+          await loadZones();
+          st.zones.forEach((x) => { if (x.zone === z.zone && x.layer === z.layer) x.open = true; });
+          draw();
+        } catch (e) { status(e.message, true); }
+      };
+      el.querySelector('[data-zdel]').onclick = async () => {
+        if (!confirm(`Delete the traffic zone ${z.zone} and its ${z.routes} route(s) from ${z.layer}.json?`)) return;
+        try {
+          const r = await post('/api/trafficzones/save', {layer: z.layer, zone: z.zone, delete: true});
+          status(`Deleted ${r.deleted} and ${r.routes} route(s) from ${r.file}; reloading the map...`);
+          await reloadMap();
+          await loadZones();
+          draw();
+        } catch (e) { status(e.message, true); }
+      };
+    });
     $('gen-kit').onchange = () => { st.kit = $('gen-kit').value; draw(); };
     for (const [id, k] of [['gen-yaw', 'yaw'], ['gen-slope', 'slope'], ['gen-search', 'search']]) $(id).onchange = () => { st[k] = num(id); };
     $('gen-above').onchange = () => { st.above = $('gen-above').value; };
@@ -299,6 +369,7 @@ export function createGenerators(ctx) {
         status(`${r.zone}: ${r.paths} paths, ${r.km} km, ${r.linked} linked on, in ${r.file}; reloading the map...`);
         await reloadMap();
         st.counts = await (await fetch('/api/gen/counts')).json();
+        await loadZones();
         draw();
       } catch (e) { status(e.message, true); }
     };
