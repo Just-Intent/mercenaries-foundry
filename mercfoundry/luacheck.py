@@ -431,7 +431,7 @@ def names(source):
 # call them only after checking they exist (`if Foundry_MapText then`).
 PLUGIN_COMMANDS = frozenset({"Foundry_TrafficZone", "Foundry_SetHandling", "Foundry_Range", "Foundry_Sample",
                              "Foundry_Label", "Foundry_MapText", "Foundry_MapTexture", "Foundry_HqMode",
-                             "Foundry_MapTemplate", "Foundry_Log", "Foundry_ScriptValues", "Foundry_CentreWheels", "Foundry_KeepUpright", "Foundry_VectorProbe", "Foundry_HideJoint", "Foundry_HideJointUnseated", "Foundry_MapCaptives", "Foundry_MapFines", "Foundry_MapAlliedFines", "Foundry_ShopUrl", "Foundry_FindPlaced", "Foundry_MoveObject", "Foundry_RemoveObject",
+                             "Foundry_MapTemplate", "Foundry_Log", "Foundry_ScriptValues", "Foundry_CentreWheels", "Foundry_KeepUpright", "Foundry_VectorProbe", "Foundry_HideJoint", "Foundry_HideJointUnseated", "Foundry_MapCaptives", "Foundry_MapFines", "Foundry_MapAlliedFines", "Foundry_MapShopLock","Foundry_ShopUrl", "Foundry_FindPlaced", "Foundry_MoveObject", "Foundry_RemoveObject",
                              "Foundry_ActorTemplate", "Foundry_SpawnTemplate", "Foundry_MapShop", "Foundry_MapShopOpen", "Foundry_ShopUnlocked", "Foundry_ShopRestore", "Foundry_FlyLoop", "Foundry_PhysicsProbe", "Foundry_ProjectilePos", "Foundry_FindRounds", "Foundry_IgnoreAttacks", "Foundry_AiAlert", "Foundry_IsEngaging", "Foundry_ActorModel"})
 
 
@@ -457,7 +457,7 @@ def unknown(source, known):
     defined, called, callbacks = names(source)
     # 0.441: a call made only after checking it exists ("if Foundry_Log then Foundry_Log(...)",
     # "if foundry_DeckMeter then ...": another script's, or Foundry Console's) is safe
-    guarded = set(re.findall(r"\bif\s+([A-Za-z_][A-Za-z0-9_]*)\s+then\b", source))
+    guarded = set(re.findall(r"\b(?:else)?if\s+([A-Za-z_][A-Za-z0-9_]*)\s+then\b", source))   # 0.443: elseif too
     have = set(defined) | set(known) | guarded | set(PLUGIN_COMMANDS)
     out, seen = [], set()
     for n, line in called:

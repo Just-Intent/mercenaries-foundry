@@ -187,6 +187,21 @@ local function f(x) x() end
             "line 3: compares with 'TYPE_VEHICLE_HUMAN_CIVILIAN', a type Actor_GetType never gives, so it's never equal"])
         self.assertEqual(len(luacheck.OBJECT_KINDS), 33)
 
+    def test_guarded_calls_and_plugin_commands(self):
+        # 0.441/0.443: a call guarded by `if X then` or `elseif X then` isn't reported
+        src = ("function f()\nif Foundry_Nope then Foundry_Nope() end\n"
+               "if a then a() elseif Foundry_Other then Foundry_Other() end\nFoundry_Bare()\nend\n")
+        found = luacheck.unknown(src, set())
+        self.assertEqual([e for e in found if "Foundry_" in e and "Bare" not in e], [])
+        self.assertTrue(any("Foundry_Bare" in e for e in found))           # an unguarded one still is
+        # every Lua command Foundry Console registers is known to the check
+        import re
+        from pathlib import Path
+        c = Path(__file__).resolve().parent.parent / "plugins" / "foundry-console" / "foundry_console.c"
+        if c.exists():
+            cmds = set(re.findall(r'add_lua_command\(h->context, "(\w+)"', c.read_text(encoding="utf-8", errors="replace")))
+            self.assertEqual(sorted(cmds - set(luacheck.PLUGIN_COMMANDS)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
