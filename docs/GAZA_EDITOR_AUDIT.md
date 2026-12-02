@@ -36,6 +36,10 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 
 - A Map rules pane: relations, own_moods, any_captive, collateral_fines, detail, ambience, ambience_default, ambience_add, template_overrides, templates, shop, shop_url.
 
+## Fixed in 0.435
+
+- A Side contracts pane: challenges/*.json, every type and field.
+
 ## Still missing, in priority order
 
 1. ~~Mission top-level fields~~ (0.433).
@@ -46,7 +50,7 @@ No. Gaza was made almost entirely by Python generators, not the editor:
    - template_overrides.
 4. ~~Template copies~~ (0.434, Map rules). maps "templates" [{template, as, set}], 131 in Gaza. Written by make_look.py today.
 5. ~~Shop~~ (0.434, Map rules). shop {open, mood, items[...]} and shop_url. Written by make_shop.py.
-6. **Challenges pane (new):** challenges/*.json, 38 in Gaza (destroy, race, deliver, homerun, taxi). Written by
+6. ~~Challenges pane~~ (0.435: Side contracts). Was: challenges/*.json, 38 in Gaza (destroy, race, deliver, homerun, taxi). Written by
    make_challenges.py.
 7. **Layer options:**
    - in mapset.js: after, until, loads, copy_loads, unnamed, note;

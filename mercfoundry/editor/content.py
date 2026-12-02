@@ -173,6 +173,58 @@ def save_map_keys(mod, name, changes, keys=MAP_KEYS):
     return {"file": f"maps/{name.lower()}.json", "keys": sorted(changes)}
 
 
+# ---------------------------------------------------------------- side contracts (0.435)
+
+def challenge_list(mod, map_name):
+    """The mod's side contracts (challenges/<id>.json) played on this map:
+    [{"id", "doc"}], and the types and blips they can have."""
+    from .. import challenges as ch
+    folder = Path(mod) / "challenges"
+    out = []
+    for p in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if str(doc.get("map") or "").lower() == map_name.lower():
+            out.append({"id": p.stem, "doc": doc})
+    new_maps = sorted(p.stem.lower() for p in (Path(mod) / "maps").glob("*.json")) if (Path(mod) / "maps").is_dir() else []
+    return {"challenges": out, "types": list(ch.TYPES), "blips": list(ch.BLIPS),
+            "new": map_name.lower() in new_maps, "generated": _generated_challenges(mod)}
+
+
+def _generated_challenges(mod):
+    """Side contract ids the mod's own tools write (mod.json "generated")."""
+    folder = Path(mod) / "challenges"
+    rules = gitpanel.generated_rules(mod)
+    return [p.stem for p in sorted(folder.glob("*.json")) if gitpanel.generated(f"challenges/{p.name}", rules)] \
+        if folder.is_dir() else []
+
+
+def save_challenge(mod, cid, doc):
+    """challenges/<id>.json, checked by the build's own parser first."""
+    from .. import challenges as ch
+    cid = str(cid or "").lower()
+    new_maps = {p.stem.lower() for p in (Path(mod) / "maps").glob("*.json")} if (Path(mod) / "maps").is_dir() else set()
+    ch.parse(f"challenges/{cid}.json", cid, doc, new_maps)
+    _write(Path(mod) / "challenges" / f"{cid}.json", doc)
+    return {"file": f"challenges/{cid}.json"}
+
+
+def delete_challenge(mod, cid):
+    """Move challenges/<id>.json to .trash/challenge-<id>-<time>/ (moving it
+    back undoes it)."""
+    import time
+    cid = str(cid or "").lower()
+    p = Path(mod) / "challenges" / f"{cid}.json"
+    if not re.fullmatch(r"[a-z0-9_]+", cid) or not p.exists():
+        raise ValueError(f"no side contract {cid}")
+    trash = Path(mod) / ".trash" / f"challenge-{cid}-{time.strftime('%Y%m%d-%H%M%S')}" / "challenges"
+    trash.mkdir(parents=True, exist_ok=True)
+    p.replace(trash / p.name)
+    return {"moved": f"challenges/{p.name}", "trash": trash.parent.relative_to(Path(mod)).as_posix()}
+
+
 # ---------------------------------------------------------------- the Deck
 
 def deck_files(mod):

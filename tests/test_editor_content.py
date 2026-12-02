@@ -196,3 +196,31 @@ class EffectsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChallengeTests(unittest.TestCase):
+    """0.435: the Side contracts panel: challenges/<id>.json listed by map,
+    saved through the build's parser, deleted to .trash/."""
+
+    def test_save_list_delete(self):
+        with tempfile.TemporaryDirectory() as t:
+            mod = Path(t)
+            (mod / "maps").mkdir()
+            (mod / "maps" / "isle.json").write_text("{}")
+            race = {"map": "isle", "type": "race", "title": "Lap", "starter": {"template": "template_car", "position": [1, 2, 3]},
+                    "checkpoints": [[1, 2, 3], [4, 5, 6]], "reward": 5000, "levels": [60, 50], "note": "kept"}
+            content.save_challenge(mod, "lap", race)
+            d = content.challenge_list(mod, "isle")
+            self.assertTrue(d["new"])
+            self.assertEqual(d["challenges"], [{"id": "lap", "doc": race}])
+            self.assertIn("taxi", d["types"])
+            self.assertEqual(content.challenge_list(mod, "sw")["challenges"], [])
+            for cid, doc in (("Bad Id", race), ("lap2", dict(race, checkpoints=[[1, 2, 3]])),
+                             ("lap3", dict(race, map="sw")), ("lap4", dict(race, type="fly"))):
+                with self.assertRaises(ValueError):
+                    content.save_challenge(mod, cid, doc)
+            r = content.delete_challenge(mod, "lap")
+            self.assertFalse((mod / "challenges" / "lap.json").exists())
+            self.assertTrue((mod / r["trash"] / "challenges" / "lap.json").exists())
+            with self.assertRaises(ValueError):
+                content.delete_challenge(mod, "lap")

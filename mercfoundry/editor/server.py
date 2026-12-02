@@ -30,6 +30,9 @@ POST /api/lighting/preview     {"map", "lighting", "base"?}: the ground lit from
 GET  /api/animtables          animation tables, with the models of the characters using each
 GET  /api/mapkeys/<map>       a new map's HQ, medevac and HUD art keys (content.py)
 POST /api/mapkeys/save         {"map", "changes": {key: value | null}}, checked as the build does
+GET  /api/challenges/<map>     the mod's side contracts (challenges/*.json) on the map
+POST /api/challenges/save      {"id", "doc"}: challenges/<id>.json, checked by the build's parser
+POST /api/challenges/delete    {"id"}: moved to the mod's .trash/
 GET  /api/maprules/<map>      a new map's rules: relations, moods, captives, fines, detail, ambience, template overrides and copies, shop
 POST /api/maprules/save        {"map", "changes": {key: value | null}}, checked as the build does (what the json alone can answer)
 GET  /api/deck                 the mod's deck/*.json, each with the build's check and its portraits
@@ -171,6 +174,8 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                 if path == "/api/mods":
                     with objects_lock:
                         return self.send(200, scene.mods())
+                if path.startswith("/api/challenges/"):       # side contracts on a map (0.435)
+                    return self.send(200, content.challenge_list(scene.mod, path.rsplit("/", 1)[1]))
                 if path.startswith("/api/maprules/"):         # a new map's rules (0.433)
                     return self.send(200, content.map_keys(scene.mod, path.rsplit("/", 1)[1], content.RULE_KEYS))
                 if path.startswith("/api/mapkeys/"):          # a new map's HQs, medevac, HUD art
@@ -371,6 +376,10 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                         return self.send(200, gitpanel.push(scene.mod))
                 if path == "/api/build":
                     return self.send(200, builds.start(scene.game_dir(), bool(doc.get("playtest"))))
+                if path == "/api/challenges/save":
+                    return self.send(200, content.save_challenge(scene.mod, doc.get("id"), doc.get("doc") or {}))
+                if path == "/api/challenges/delete":
+                    return self.send(200, content.delete_challenge(scene.mod, doc.get("id")))
                 if path == "/api/maprules/save":
                     return self.send(200, content.save_map_keys(scene.mod, str(doc.get("map") or ""),
                                                                 doc.get("changes") or {}, content.RULE_KEYS))

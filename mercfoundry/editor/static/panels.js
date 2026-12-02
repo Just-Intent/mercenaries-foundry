@@ -15,6 +15,7 @@ const TOOLS = [
   ['deck-mode', 'deck', 'deck-close'],
   ['look-mode', 'look', 'look-close'],
   ['rules-mode', 'rules', 'rules-close'],
+  ['challenges-mode', 'challenges', 'ch-close'],
   ['limits-mode', 'limits', 'limits-close'],
   ['text-mode', 'text', 'text-close'],
   ['gen-mode', 'gen', 'gen-close'],

@@ -26,6 +26,7 @@ import {createHq} from './hq.js';
 import {createDeck} from './deck.js';
 import {createLook} from './look.js';
 import {createRules} from './rules.js';
+import {createChallenges} from './challenges.js';
 import {createLimits} from './limits.js';
 import {createText} from './text.js';
 import {createGenerators} from './gen.js';
@@ -1771,6 +1772,7 @@ const hqPanel = createHq({$, status, post: postJSON, viewCentre: viewCentreGame,
 createDeck({$, status, post: postJSON, findObject: (name) => showByName(name)});
 const lookPanel = createLook({$, status, post: postJSON, mapName: () => state.map});
 createRules({$, status, post: postJSON, mapName: () => state.map});
+createChallenges({$, status, post: postJSON, mapName: () => state.map, viewCentre: viewCentreGame, lookAt: (p, d) => lookAt(p, d)});
 createLimits({$, stats: () => ({map: state.map, objects: state.records.filter((r) => !r.removed && !r.context).length,
                                placed: state.records.filter((r) => String(r.id || '').startsWith('placed:') && !r.removed).length,
                                removed: state.records.filter((r) => r.removed).length})});
