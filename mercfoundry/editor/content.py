@@ -34,16 +34,26 @@ def _generated_keys(mod, rel):
     return True if g is True else list(g or [])
 
 
-def map_keys(mod, name):
-    """A new map's HQ, medevac and HUD art keys, and which of them the mod's
-    tools write (editing those is undone by the tools' next run)."""
+# 0.433: maps/<name>.json keys the Map rules panel edits
+RULE_KEYS = ("relations", "own_moods", "any_captive", "collateral_fines", "detail", "ambience", "ambience_default",
+             "ambience_add", "template_overrides", "templates", "shop", "shop_url")
+
+
+def map_keys(mod, name, keys=MAP_KEYS):
+    """A new map's HQ, medevac and HUD art keys (or keys: the map rules), and
+    which of them the mod's tools write (editing those is undone by the
+    tools' next run)."""
     rel = f"maps/{name.lower()}.json"
     doc = _read(Path(mod) / rel)
     if doc is None:
         return {"new": False}
     gen = _generated_keys(mod, rel)
-    out = {"new": True, "keys": {k: doc.get(k) for k in MAP_KEYS},
-           "generated": list(MAP_KEYS) if gen is True else [k for k in MAP_KEYS if k in gen]}
+    out = {"new": True, "keys": {k: doc.get(k) for k in keys},
+           "generated": list(keys) if gen is True else [k for k in keys if k in gen]}
+    if keys is RULE_KEYS:
+        out["ambience_types"] = list(_ambience_types())
+        out["detail_types"] = list(_detail_types())
+        out["moods"] = ["hostile", "unfriendly", "neutral", "friendly"]
     # the HQ factions' names as the mod has them (factions.json), for labels
     fx = _read(Path(mod) / "factions.json") or {}
     out["faction_names"] = {f: (fx.get(f) or {}).get("name") for f in ("allies", "china", "mafia", "sk")}
@@ -66,13 +76,87 @@ def check_map_keys(mod, name, keys):
         raise ValueError("\"hud_textures\" is {<game texture>: <texture>}")
 
 
-def save_map_keys(mod, name, changes):
+def _ambience_types():
+    from ..modbuild import AMBIENCE_TYPES
+    return AMBIENCE_TYPES
+
+
+def _detail_types():
+    from ..modbuild import DETAIL_TYPES
+    return DETAIL_TYPES
+
+
+def check_map_rules(mod, name, keys):
+    """The build's checks on the map rules that the json alone can answer
+    (raises ValueError as the build would): what needs the game's data (a
+    template's or a shop item's source, a soundscape's base map) the build
+    checks."""
+    from .. import missions, shop
+    from ..modbuild import SHOP_URL_MAX
+    where = f"maps/{name.lower()}.json"
+    missions.map_relations(where, keys)
+    missions.own_moods(where, keys)
+    for k, default in (("any_captive", False), ("collateral_fines", True)):
+        if keys.get(k, default) not in (True, False):
+            raise ValueError(f"{where}: \"{k}\" is true or false")
+    url = keys.get("shop_url")
+    if url is not None and not (isinstance(url, str) and len(url) <= SHOP_URL_MAX and url.count("%") == 1
+                                and "%s" in url and url.isascii()):
+        raise ValueError(f"{where}: \"shop_url\" is text of at most {SHOP_URL_MAX} characters with one %s where the "
+                         f"page's name goes (\"www.frontier-sup.com/%s\")")
+    for k, v in (keys.get("detail") or {}).items():
+        if not str(k).isdigit() or not 0 <= int(k) < 32 or str(v).lower() not in _detail_types():
+            raise ValueError(f"{where}: \"detail\": slot {k} (0-31): {v!r} isn't one of {', '.join(_detail_types())}")
+    amb = keys.get("ambience")
+    if amb is not None and not (isinstance(amb, str) and re.fullmatch(r"[A-Za-z0-9_]+", amb)):
+        raise ValueError(f"{where}: \"ambience\" is a game map's name (sw, nw, cddn)")
+    for scape, lines in (keys.get("ambience_add") or {}).items():
+        if not re.fullmatch(r"[A-Za-z0-9_]+", scape) or not isinstance(lines, dict):
+            raise ValueError(f"{where}: \"ambience_add\": {scape!r} isn't a soundscape name (letters, digits and _)")
+        bad = [k for k in lines if k not in _ambience_types() and k != "thresholds"]
+        if bad:
+            raise ValueError(f"{where}: \"ambience_add\": {scape}: {', '.join(bad)} isn't a soundscape type")
+        if "TYPE_NORMAL" not in lines:
+            raise ValueError(f"{where}: \"ambience_add\": {scape} needs a TYPE_NORMAL cue")
+        for k, cue in lines.items():
+            if k != "thresholds" and not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", str(cue)):
+                raise ValueError(f"{where}: \"ambience_add\": {scape} {k}: {cue!r} isn't a bank.cue name")
+    default = keys.get("ambience_default")
+    if default and not keys.get("ambience") and str(default) not in (keys.get("ambience_add") or {}):
+        raise ValueError(f"{where}: \"ambience_default\": {default!r} is none of the map's soundscapes")
+    over = keys.get("template_overrides") or {}
+    if not isinstance(over, dict):
+        raise ValueError(f"{where}: \"template_overrides\" is {{<game template>: {{<property>: value}} or <template>}}")
+    for t, spec in over.items():
+        if not re.fullmatch(r"template_[A-Za-z0-9_\-]+", str(t)) or not (
+                isinstance(spec, dict) and spec or isinstance(spec, str) and re.fullmatch(r"template_[A-Za-z0-9_\-]+", spec)):
+            raise ValueError(f"{where}: \"template_overrides\": {t}: a template's name, or {{<property>: value}}")
+    seen = set()
+    for k, t in enumerate(keys.get("templates") or [], 1):
+        if isinstance(t, str):
+            continue
+        if not isinstance(t, dict) or not re.fullmatch(r"template_[A-Za-z0-9_\-]+", str(t.get("template") or "")):
+            raise ValueError(f"{where}: \"templates\" {k}: name the game \"template\" it copies")
+        as_ = t.get("as")
+        if as_ is not None:
+            if not re.fullmatch(r"template_[A-Za-z0-9_]+", str(as_)):
+                raise ValueError(f"{where}: \"templates\" {k}: \"as\": {as_!r} isn't a template name")
+            if str(as_).lower() in seen:
+                raise ValueError(f"{where}: \"templates\": two copies named {as_}")
+            seen.add(str(as_).lower())
+        if not isinstance(t.get("set") or {}, dict):
+            raise ValueError(f"{where}: \"templates\" {k}: \"set\" is {{<property>: value}}")
+    shop.items(where, name, keys)
+    shop.is_open(where, keys)
+
+
+def save_map_keys(mod, name, changes, keys=MAP_KEYS):
     """changes: {key: value | null}: set or remove those keys of maps/<name>.json."""
     p = Path(mod) / "maps" / f"{name.lower()}.json"
     doc = _read(p)
     if doc is None:
         raise ValueError(f"{name} isn't one of this mod's new maps")
-    bad = [k for k in changes if k not in MAP_KEYS]
+    bad = [k for k in changes if k not in keys]
     if bad:
         raise ValueError(f"not a key this panel edits: {', '.join(bad)}")
     after = dict(doc)
@@ -81,7 +165,10 @@ def save_map_keys(mod, name, changes):
             after.pop(k, None)
         else:
             after[k] = v
-    check_map_keys(mod, name, {k: after.get(k) for k in MAP_KEYS})
+    if keys is RULE_KEYS:
+        check_map_rules(mod, name, {k: after[k] for k in RULE_KEYS if k in after})
+    else:
+        check_map_keys(mod, name, {k: after.get(k) for k in MAP_KEYS})
     _write(p, after)
     return {"file": f"maps/{name.lower()}.json", "keys": sorted(changes)}
 

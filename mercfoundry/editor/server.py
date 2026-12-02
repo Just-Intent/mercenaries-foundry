@@ -30,6 +30,8 @@ POST /api/lighting/preview     {"map", "lighting", "base"?}: the ground lit from
 GET  /api/animtables          animation tables, with the models of the characters using each
 GET  /api/mapkeys/<map>       a new map's HQ, medevac and HUD art keys (content.py)
 POST /api/mapkeys/save         {"map", "changes": {key: value | null}}, checked as the build does
+GET  /api/maprules/<map>      a new map's rules: relations, moods, captives, fines, detail, ambience, template overrides and copies, shop
+POST /api/maprules/save        {"map", "changes": {key: value | null}}, checked as the build does (what the json alone can answer)
 GET  /api/deck                 the mod's deck/*.json, each with the build's check and its portraits
 POST /api/deck/save            {"file", "doc"}; /api/deck/portrait {"suit", "card", "png" (base64)}
 POST /api/texture/upload       {"name", "png"}: textures/<name>.png
@@ -169,6 +171,8 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                 if path == "/api/mods":
                     with objects_lock:
                         return self.send(200, scene.mods())
+                if path.startswith("/api/maprules/"):         # a new map's rules (0.433)
+                    return self.send(200, content.map_keys(scene.mod, path.rsplit("/", 1)[1], content.RULE_KEYS))
                 if path.startswith("/api/mapkeys/"):          # a new map's HQs, medevac, HUD art
                     return self.send(200, content.map_keys(scene.mod, path.rsplit("/", 1)[1]))
                 if path == "/api/deck":
@@ -367,6 +371,9 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                         return self.send(200, gitpanel.push(scene.mod))
                 if path == "/api/build":
                     return self.send(200, builds.start(scene.game_dir(), bool(doc.get("playtest"))))
+                if path == "/api/maprules/save":
+                    return self.send(200, content.save_map_keys(scene.mod, str(doc.get("map") or ""),
+                                                                doc.get("changes") or {}, content.RULE_KEYS))
                 if path == "/api/mapkeys/save":
                     return self.send(200, content.save_map_keys(scene.mod, str(doc.get("map") or ""),
                                                                 doc.get("changes") or {}))

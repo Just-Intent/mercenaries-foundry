@@ -32,16 +32,20 @@ No. Gaza was made almost entirely by Python generators, not the editor:
 - Missions pane: mail subject and sender, closes_after, requires_intel, deck_mail, delete_mails, remove; a placed giver briefing in an HQ interior; the giver's map; briefing speakers kept.
 - Map pane: the pilot back's and travel pilots' prompt and question, the scripts list, tunnels.
 
+## Fixed in 0.434
+
+- A Map rules pane: relations, own_moods, any_captive, collateral_fines, detail, ambience, ambience_default, ambience_add, template_overrides, templates, shop, shop_url.
+
 ## Still missing, in priority order
 
 1. ~~Mission top-level fields~~ (0.433).
 2. **Map settings** (mapset.js): size / like / edge for a new map (prompts, scripts and tunnels: 0.433).
-3. **Map rules** (hq.js or a new section):
+3. ~~Map rules~~ (0.434: the Map rules pane). Was:
    - relations, own_moods, any_captive, collateral_fines, detail;
    - ambience, ambience_default, ambience_add;
    - template_overrides.
-4. **Template copies:** maps "templates" [{template, as, set}], 131 in Gaza. Written by make_look.py today.
-5. **Shop:** shop {open, mood, items[...]} and shop_url. Written by make_shop.py.
+4. ~~Template copies~~ (0.434, Map rules). maps "templates" [{template, as, set}], 131 in Gaza. Written by make_look.py today.
+5. ~~Shop~~ (0.434, Map rules). shop {open, mood, items[...]} and shop_url. Written by make_shop.py.
 6. **Challenges pane (new):** challenges/*.json, 38 in Gaza (destroy, race, deliver, homerun, taxi). Written by
    make_challenges.py.
 7. **Layer options:**

@@ -43,6 +43,40 @@ class MapKeysTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             content.save_map_keys(self.mod, "nowhere", {"medevac": None})
 
+    def test_map_rules(self):
+        """0.433: the Map rules panel's keys, checked as the build checks them."""
+        R = content.RULE_KEYS
+        rules = {"relations": {"allies": {"nk": "hostile", "civ": -20}}, "own_moods": {"allies": "friendly"},
+                 "any_captive": True, "collateral_fines": False, "detail": {"0": "snow", "17": "concrete"},
+                 "ambience_add": {"town": {"TYPE_NORMAL": "ambient.town", "thresholds": [0.3, 0.3, 0.4]}},
+                 "ambience_default": "town", "template_overrides": {"template_allies_chinook": "template_isle_chinook",
+                                                                    "template_allies_support_a10": {"GeometryFile": "x"}},
+                 "templates": [{"template": "template_hq-china-boss", "as": "template_isle_boss", "set": {"GeometryFile": "b"}}],
+                 "shop": {"open": "after sw_mafia20", "mood": "game",
+                          "items": [{"id": "taxi", "from": "template_support_deliverStolenCivCar", "name": "Taxi",
+                                     "price": 15000, "unlock": "start", "load": "template_isle_taxi"}]},
+                 "shop_url": "www.isle.com/%s"}
+        d = content.map_keys(self.mod, "isle", R)
+        self.assertEqual(set(d["keys"]), set(R))
+        self.assertIn("TYPE_NORMAL", d["ambience_types"])
+        content.save_map_keys(self.mod, "isle", rules, R)
+        doc = json.loads((self.mod / "maps" / "isle.json").read_text())
+        self.assertEqual({k: doc[k] for k in rules}, rules)
+        self.assertEqual(doc["start"], {"position": [1, 2, 3]})
+        for bad in ({"relations": {"allies": {"allies": "hostile"}}}, {"own_moods": {"nk": "hostile"}},
+                    {"any_captive": "yes"}, {"detail": {"40": "snow"}}, {"detail": {"1": "mud"}},
+                    {"ambience_add": {"town": {"TYPE_RAIN": "ambient.rain"}}}, {"ambience_default": "nowhere"},
+                    {"template_overrides": {"template_a": 3}}, {"templates": [{"as": "template_x"}]},
+                    {"templates": [{"template": "template_a", "as": "x"}]},
+                    {"shop": {"items": [{"id": "a b", "from": "template_x", "name": "A", "price": 1}]}},
+                    {"shop": {"open": "whenever", "items": []}}, {"shop_url": "www.far-too-long-a-name.com/%s"}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                content.save_map_keys(self.mod, "isle", dict(bad, **({"ambience_add": None} if "ambience_default" in bad else {})), R)
+        with self.assertRaises(ValueError):                        # not this panel's key
+            content.save_map_keys(self.mod, "isle", {"hqs": None}, R)
+        content.save_map_keys(self.mod, "isle", {k: None for k in R}, R)
+        self.assertEqual(sorted(json.loads((self.mod / "maps" / "isle.json").read_text())), ["from", "start"])
+
 
 class DeckFilesTests(unittest.TestCase):
     def test_deck_save_and_portrait(self):

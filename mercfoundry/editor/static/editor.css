@@ -248,3 +248,10 @@ code.copyable { display: block; white-space: pre-wrap; word-break: break-all; fo
 .mdl-row { border-bottom: 1px solid #333; padding: 4px 0; }
 .mdl-opts { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
 .mdl-row .warn, #models .warn { color: #e0a040; font-size: 12px; }
+/* Map rules (0.433) */
+.rules-grid { border-collapse: collapse; font-size: 10px; margin: 4px 0; width: 100%; table-layout: fixed; }
+.rules-grid th { font-weight: normal; color: #9aa4ae; padding: 1px 3px; text-align: left; }
+.rules-grid td { padding: 1px; }
+.rules-grid select { width: 100%; min-width: 0; font-size: 10px; padding: 0; }
+#rules details { margin: 6px 0; }
+#rules details > summary { cursor: pointer; font-weight: 600; }
