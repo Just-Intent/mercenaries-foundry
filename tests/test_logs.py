@@ -12,7 +12,7 @@ class CollectTest(unittest.TestCase):
             game = Path(d)
             (game / "foundry-sync.log").write_text("sync ok")
             (game / "mod-loader.ini").write_bytes(
-                ("﻿[Mod.0]\r\nFolder=\"Mercenaries Gaza\"\r\nEnabled=1\r\n").encode("utf-16-le"))
+                ("﻿[Mod.0]\r\nFolder=\"My Mod\"\r\nEnabled=1\r\n").encode("utf-16-le"))
             run = game / "mod-cache" / ("ab" * 32) / "runtime"
             (run / "preview-logs").mkdir(parents=True)
             (run / "preview-logs" / "preview-1.log").write_text("frame")
@@ -24,7 +24,7 @@ class CollectTest(unittest.TestCase):
             (game / "hangsnap").mkdir()
             (game / "hangsnap" / "hangsnap-1.txt").write_text("stacks")
             path = logs.collect(game)
-            self.assertEqual(path.parent, game / "Logs for Claude")
+            self.assertEqual(path.parent, game / "Foundry Logs")
             with zipfile.ZipFile(path) as z:
                 names = set(z.namelist())
                 about = z.read("about.txt").decode()
@@ -33,7 +33,7 @@ class CollectTest(unittest.TestCase):
             self.assertIn("mod-cache/abababababab/PoiDump.htm", names)
             self.assertIn("hangsnap/hangsnap-1.txt", names)
             self.assertFalse(any("sav" in n for n in names))
-            self.assertIn("mods on: Mercenaries Gaza", about)
+            self.assertIn("mods on: My Mod", about)
 
 
 class CaptureTourTest(unittest.TestCase):

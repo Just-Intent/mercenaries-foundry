@@ -1035,14 +1035,14 @@
    "name": "StreamQueue_Issue",
    "signature": "int __thiscall StreamQueue_Issue(StreamQueue *this)",
    "notes": "Starts the next queued read: a 64-entry ring (+0x04 read index, +0x08 write index, entries from +0x0C), sizes in 2 KB sectors, at most 0x7D000 bytes in flight (+0x3B0 reads, +0x3B4 bytes); the buffer comes from the callback at +0x3C0.",
-   "evidence": "retail code: the ring arithmetic (and 0x8000003F), shl 0xB of the sector count, the 0x7D000 limit; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): on the stack under the allocation retry"
+   "evidence": "retail code: the ring arithmetic (and 0x8000003F), shl 0xB of the sector count, the 0x7D000 limit; live test (2026-11-18, hangsnap of a frozen game on a big new map): on the stack under the allocation retry"
   },
   {
    "address": "0x00179390",
    "name": "Stream_AllocateBuffer",
    "signature": "void * __cdecl Stream_AllocateBuffer(int size)",
    "notes": "Heap_Allocate(size, 1, ...) with 0x645930 set to 4 while it runs (the allocation's tag).",
-   "evidence": "retail code: StreamQueue_Issue's +0x3C0 callback in the frozen game's stack; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): the caller of Heap_Allocate there"
+   "evidence": "retail code: StreamQueue_Issue's +0x3C0 callback in the frozen game's stack; live test (2026-11-18, hangsnap of a frozen game on a big new map): the caller of Heap_Allocate there"
   },
   {
    "address": "0x001F7230",
@@ -1056,7 +1056,7 @@
    "name": "Heap_AllocRetrying",
    "signature": "void * __cdecl Heap_AllocRetrying(int size, const void *tag, int flags)",
    "notes": "Tries Heap_TryAlloc; while it fails, runs the out-of-memory handlers (OutOfMemory_RunHandlers on g_OutOfMemoryHandlers) and tries again, with no limit: out of memory, the game stops here.",
-   "evidence": "retail code: the loop; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): the game thread sat in it, the handlers running on each try"
+   "evidence": "retail code: the loop; live test (2026-11-18, hangsnap of a frozen game on a big new map): the game thread sat in it, the handlers running on each try"
   },
   {
    "address": "0x001F70D0",
@@ -1077,14 +1077,14 @@
    "name": "OutOfMemory_WritePoiDump",
    "signature": "void __stdcall OutOfMemory_WritePoiDump(int attempt)",
    "notes": "An out-of-memory handler: writes ActorMemory_WriteReport to z:\\PoiDump.htm.",
-   "evidence": "retail code: the string at 0x2F4988; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): PoiDump.htm was rewritten every few seconds while the game was frozen"
+   "evidence": "retail code: the string at 0x2F4988; live test (2026-11-18, hangsnap of a frozen game on a big new map): PoiDump.htm was rewritten every few seconds while the game was frozen"
   },
   {
    "address": "0x0017F6B0",
    "name": "ActorMemory_WriteReport",
    "signature": "void __cdecl ActorMemory_WriteReport(const char *path)",
    "notes": "An HTML page, \"Actor Memory Usage\": each kind of placed object (Humans, Cars, ... Bounty) with each template's total, model and per-instance size and count, then totals by group.",
-   "evidence": "retail code: the section strings 0x2F4634-0x2F48BC; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): the file it wrote"
+   "evidence": "retail code: the section strings 0x2F4634-0x2F48BC; live test (2026-11-18, hangsnap of a frozen game on a big new map): the file it wrote"
   },
   {
    "address": "0x001EEBC0",
@@ -1097,7 +1097,7 @@
    "address": "0x00184890",
    "name": "Level_Load",
    "signature": "void __cdecl Level_Load(const char *level, const char *layer)",
-   "notes": "Loads the level's layer, then template_weapons, template_humans, template_vehicles, template_ruin and template_misc (with 0x413FC9 set: Utility_ReadLevelFile loads at once), then 0x17F490. Live test (2026-11-18, the Gaza mod's new map): a template_vehicles template spawned there, a template_vehicles_ch3 one wasn't loaded.",
+   "notes": "Loads the level's layer, then template_weapons, template_humans, template_vehicles, template_ruin and template_misc (with 0x413FC9 set: Utility_ReadLevelFile loads at once), then 0x17F490. Live test (2026-11-18, a mod's new map): a template_vehicles template spawned there, a template_vehicles_ch3 one wasn't loaded.",
    "evidence": "retail code: the five strings 0x2F5608-0x2F564C pushed to 0x180B10 in turn"
   },
   {

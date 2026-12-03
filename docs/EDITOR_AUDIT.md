@@ -1,24 +1,24 @@
-# Can all of Mercenaries Gaza be made in the editor? (2026-12-02, toolkit 0.432)
+# Can all of a total-conversion mod be made in the editor? (2026-12-02, toolkit 0.432)
 
-This is an audit of the Gaza mod's files against what the Foundry editor can create and change. A subagent read the
-mod, its git history and the editor's code; spot checks confirmed it.
+This is an audit of a big total-conversion mod's files (a big new map) against what the Foundry editor can create and
+change. A subagent read the mod, its git history and the editor's code; spot checks confirmed it.
 
 ## The short answer
 
-No. Gaza was made almost entirely by Python generators, not the editor:
+No. The mod was made almost entirely by Python generators, not the editor:
 - 260 of the mod's 282 commits change `tools/*.py`. That folder holds 74 generators, chained by
   `tools/after_gis.py` after `mercfoundry gis build`.
 - `mod.json` "generated" marks as tool-written:
-  - every mission and the gaza_* / sw_* encounters;
-  - the gaza_* scripts;
-  - `terrain/gaza.decals.json` and the heights;
-  - the gaza_* models and textures, `gis/gaza*.json` and the deck portraits;
-  - maps/gaza.json's hqs, interiors, medevac and template overrides.
+  - every mission and the mymod_* / sw_* encounters;
+  - the mymod_* scripts;
+  - `terrain/newmap.decals.json` and the heights;
+  - the mymod_* models and textures, `gis/newmap*.json` and the deck portraits;
+  - maps/newmap.json's hqs, interiors, medevac and template overrides.
 
 ## Fixed in 0.432
 
 - Saving a mission from the Missions pane dropped every objective, order, wave, radio and fail key not on a fixed
-  list, and rewrote the mail subject. Now every key is kept. All 22 Gaza missions round-trip with nothing lost.
+  list, and rewrote the mail subject. Now every key is kept. All 22 of the mod's missions round-trip with nothing lost.
 - The Missions pane has these now:
   - objective types **board** and **morale**;
   - lost, on_foot / foot_text, deliver_text and label;
@@ -56,20 +56,20 @@ No. Gaza was made almost entirely by Python generators, not the editor:
    - relations, own_moods, any_captive, collateral_fines, detail;
    - ambience, ambience_default, ambience_add;
    - template_overrides.
-4. ~~Template copies~~ (0.434, Map rules). maps "templates" [{template, as, set}], 131 in Gaza. Written by make_look.py today.
+4. ~~Template copies~~ (0.434, Map rules). maps "templates" [{template, as, set}], 131 in the mod. Written by make_look.py today.
 5. ~~Shop~~ (0.434, Map rules). shop {open, mood, items[...]} and shop_url. Written by make_shop.py.
-6. ~~Challenges pane~~ (0.435: Side contracts). Was: challenges/*.json, 38 in Gaza (destroy, race, deliver, homerun, taxi). Written by
+6. ~~Challenges pane~~ (0.435: Side contracts). Was: challenges/*.json, 38 in the mod (destroy, race, deliver, homerun, taxi). Written by
    make_challenges.py.
 7. ~~Layer options~~ (0.436). Was:
    - in mapset.js: after, until, loads, copy_loads, unnamed, note;
    - in encounters.js: squad size and member set.
-8. ~~Deck extras~~ (0.436; look / model / textures / landmark / contract / offset / at are Gaza's tools' inputs, not read by the build: kept). Was:
+8. ~~Deck extras~~ (0.436; look / model / textures / landmark / contract / offset / at are the mod's tools' inputs, not read by the build: kept). Was:
    - faction, after, until, unlock_mail, note;
    - per card: where, look, model, textures, intel, landmark, contract, offset, at, portrait.
 9. ~~Model specs~~ (0.437; new animation tables and clip import still to do). Was:
    - collision "mesh", nocoll[], copy + textures re-skins, joints, centre_line;
    - new animation tables (animtables/*.new.json) and clip import.
-10. ~~Ground~~ (0.442: Edit roads and Ground settings in the Terrain pane; tidy and unsquared are Gaza's tools'
+10. ~~Ground~~ (0.442: Edit roads and Ground settings in the Terrain pane; tidy and unsquared are the mod's tools'
     inputs, kept as they are). Was:
     - height painting over a heights.png map (the save refused);
     - selecting, editing and deleting existing roads (tidy, unsquared, ribbons, junctions_at, mesh);

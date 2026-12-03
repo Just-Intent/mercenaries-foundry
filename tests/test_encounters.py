@@ -40,11 +40,11 @@ class EncounterTests(unittest.TestCase):
         doc = {"map": "swn", "encounters": [{"name": "E", "points": {"A": [[0, 0, 0]]}, "squads": [
             {"name": "Runner", "points": ["A"], "members": [
                 {"from": "RoadblockRunner", "name": "Card", "position": [0, 0, 0],
-                 "set": {"GeometryFile": "gaza_card_clubs11"}}]}]}],
+                 "set": {"GeometryFile": "mymod_card_clubs11"}}]}]}],
                "game_squads": [{"encounter": "x", "name": "y", "members": [
                    {"from": "RoadblockRunner", "name": "G1", "position": [1, 0, 0], "set": {"GeometryFile": "own_guard"}}]}]}
         models = encounters.parse_list(self.build(doc)[encounters.LIST].decode("latin-1"))["model"]
-        self.assertEqual(models, ["gaza_card_clubs11", "own_guard"])
+        self.assertEqual(models, ["mymod_card_clubs11", "own_guard"])
 
     def test_copied_object_leaves_its_encounter(self):
         # a copy of an encounter's actor (a Deck card: encounter clubs3, squad

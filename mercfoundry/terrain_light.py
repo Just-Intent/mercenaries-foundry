@@ -383,7 +383,7 @@ def lighting_settings(doc, sun_text=None):
         raise ValueError("lighting: shadow is 0 (none) to 1 (only ambient light in shadow)")
     tint_map = doc.get("tint_map")
     if tint_map is not None and not (isinstance(tint_map, str) and re.fullmatch(r"[A-Za-z0-9_.\-]+\.png", tint_map)):
-        raise ValueError(f"lighting: tint_map names a PNG in the mod's terrain/ folder (e.g. gaza.tint.png), not {tint_map!r}")
+        raise ValueError(f"lighting: tint_map names a PNG in the mod's terrain/ folder (e.g. newmap.tint.png), not {tint_map!r}")
     strength = float(doc.get("tint_strength", 1.0))
     if not 0 <= strength <= 1:
         raise ValueError("lighting: tint_strength is 0 (none) to 1 (the map's full tint)")

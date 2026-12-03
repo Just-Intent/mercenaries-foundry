@@ -254,6 +254,33 @@ def prune_packaged(game, folder, result=None):
     return moved
 
 
+CONSOLE = "Foundry Console"
+
+
+def console_lists(game: Path, data_dir: Path) -> list:
+    """Foundry Console's name lists (templates.tsv for spawning by name,
+    objectnames.txt for naming objects), written from the player's own game
+    data when its folder is there without them: they are the game's names,
+    so a public package doesn't carry them (0.446)."""
+    from . import dsk, templates
+    folder = Path(game) / "mods" / CONSOLE
+    tsv, names = folder / "templates.tsv", folder / "objectnames.txt"
+    if not folder.is_dir() or (tsv.exists() and names.exists()):
+        return []
+    paths = sorted(Path(data_dir).glob("*.dsk"), key=lambda q: (q.name.lower() != "locked.dsk", q.name.lower()))
+    arcs = [dsk.Archive(q) for q in paths]
+    notes = []
+    if not tsv.exists():
+        rows = templates.collect(arcs)
+        tsv.write_text(templates.to_tsv(rows), encoding="utf-8")
+        notes.append(f"{CONSOLE}: wrote templates.tsv ({len(rows)} templates) from this PC's game data")
+    if not names.exists():
+        found = templates.object_names(arcs)
+        names.write_text("\n".join(found) + "\n", encoding="utf-8")
+        notes.append(f"{CONSOLE}: wrote objectnames.txt ({len(found)} names) from this PC's game data")
+    return notes
+
+
 def sync(game, data_dir=None, force=False, enable=False) -> SyncResult:
     from . import modbuild
     game = Path(game)
@@ -268,6 +295,7 @@ def sync(game, data_dir=None, force=False, enable=False) -> SyncResult:
     except OSError as err:
         result.notes.append(f"function sampler: couldn't write its address file: {err}")
     data_dir = Path(data_dir) if data_dir else retail_data(game)
+    result.notes += console_lists(game, data_dir)
     loader = read_loader(game)
     sources = [mods_dir / m.folder for m in loader
                if m.enabled and m.folder != OUTPUT and is_source(mods_dir / m.folder)]

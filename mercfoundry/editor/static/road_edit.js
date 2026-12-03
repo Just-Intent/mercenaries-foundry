@@ -4,7 +4,7 @@
 // listed junction there, move with it); Shift+click on it adds a point;
 // Delete takes the selected point off. Its texture, width, kind and priority,
 // and the map's mesh and junction settings, are in the pane. Save writes the
-// file (each road's own extra keys, as Gaza's "tidy" and "unsquared", stay).
+// file (each road's own extra keys, as a mod's "tidy" and "unsquared", stay).
 import * as THREE from 'three';
 
 const KINDS = ['', 'paved', 'street', 'alley', 'track'];

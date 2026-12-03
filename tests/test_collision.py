@@ -132,7 +132,7 @@ class CollisionTests(unittest.TestCase):
 
     def test_rotor_warnings(self):
         # 0.401: a rotor drawn flat while its joint spins it on a canted axis
-        # (Gaza's UH-60 tail rotor) is warned; one square to its axis isn't
+        # (a mod's UH-60 tail rotor) is warned; one square to its axis isn't
         import math as _m
         from types import SimpleNamespace as NS
         from mercfoundry.modbuild import rotor_warnings

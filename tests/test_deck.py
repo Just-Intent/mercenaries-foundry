@@ -6,19 +6,19 @@ from mercfoundry import deck, luacheck, missions, modbuild
 
 
 DOC = {"suit": "clubs", "faction": "nk", "note": "ignored",
-       "cards": [{"card": "2", "name": "Iyad Kassab", "alias": "The Mole", "role": "Tunnel foreman",
-                  "description": "Runs a digging crew.", "bounty": 40000, "actor": "gaza_card_clubs02",
-                  "layer": "gaza_card_clubs02"},
-                 {"card": "3", "name": "Mahmoud Sharaf", "bio": "Launch crew chief.", "actor": "gaza_card_clubs03"},
+       "cards": [{"card": "2", "name": "Viktor Kassel", "alias": "The Mole", "role": "Tunnel foreman",
+                  "description": "Runs a digging crew.", "bounty": 40000, "actor": "newmap_card_clubs02",
+                  "layer": "newmap_card_clubs02"},
+                 {"card": "3", "name": "Marko Sharov", "bio": "Launch crew chief.", "actor": "newmap_card_clubs03"},
                  {"card": "Q", "name": "Ziad Abu Hamid", "description": "Commands Zeitoun.", "bounty": 300000}]}
 
 
 class DeckTests(unittest.TestCase):
     def test_parse(self):
-        d = deck.parse("deck/clubs.json", DOC, {"gaza"})
-        self.assertEqual((d["map"], d["suit"]), ("gaza", "clubs"))       # the mod's one new map
+        d = deck.parse("deck/clubs.json", DOC, {"newmap"})
+        self.assertEqual((d["map"], d["suit"]), ("newmap", "clubs"))       # the mod's one new map
         two, three, queen = d["cards"]
-        self.assertEqual((two["rank"], two["bounty"], two["layer"]), (2, 40000, "gaza_card_clubs02"))
+        self.assertEqual((two["rank"], two["bounty"], two["layer"]), (2, 40000, "newmap_card_clubs02"))
         self.assertEqual(two["bio"], "Known as The Mole. Tunnel foreman. Runs a digging crew.")
         self.assertEqual(three["bio"], "Launch crew chief.")
         self.assertEqual(three["bounty"], deck.DEFAULT_BOUNTY)
@@ -30,25 +30,25 @@ class DeckTests(unittest.TestCase):
                     {"suit": "clubs", "cards": [{"card": "2", "name": "a", "layer": "l"}]},
                     {"suit": "clubs", "map": "isle", "cards": [{"card": "2", "name": "a"}]}):
             with self.assertRaises(ValueError):
-                deck.parse("deck/x.json", bad, {"gaza"})
+                deck.parse("deck/x.json", bad, {"newmap"})
         with self.assertRaises(ValueError):                              # two new maps: say which
-            deck.parse("deck/x.json", {"suit": "clubs", "cards": [{"card": "2", "name": "a"}]}, {"gaza", "isle"})
+            deck.parse("deck/x.json", {"suit": "clubs", "cards": [{"card": "2", "name": "a"}]}, {"newmap", "isle"})
 
     def test_unlock_mail_as_retails_ace_mail(self):
         mail = {"sender": "mail.senders.techgal", "subject": "The Shadow", "body": "His file is open.",
                 "vo": "fio.xfio085"}
-        d = deck.parse("deck/clubs.json", dict(DOC, unlock_mail=mail), {"gaza"})
+        d = deck.parse("deck/clubs.json", dict(DOC, unlock_mail=mail), {"newmap"})
         self.assertEqual(d["unlock_mail"]["mark"], 80)                    # retail's iTargetIntel
         m = deck.unlock_mail(d)
-        self.assertEqual(m[:4], ("foundry_deck_gaza_clubs_unlock", "mail.senders.techgal",
-                                 "MissionInfo.FoundryMail.DeckGazaClubs.Subject", "MissionInfo.FoundryMail.DeckGazaClubs.Body"))
-        self.assertEqual(m[4]["MissionInfo.FoundryMail.DeckGazaClubs.Body"], "His file is open.")
-        own = deck.unlock_mail(deck.parse("deck/clubs.json", dict(DOC, unlock_mail=dict(mail, sender="Shin Bet")), {"gaza"}))
-        self.assertEqual(own[1], "MissionInfo.FoundryMail.DeckGazaClubs.Sender")    # a name of the mod's own
-        self.assertIsNone(deck.unlock_mail(deck.parse("deck/clubs.json", DOC, {"gaza"})))
-        lua = deck.script([d], {("gaza", "clubs"): ("foundry_deck_gaza_clubs_unlock", 5)})
+        self.assertEqual(m[:4], ("foundry_deck_newmap_clubs_unlock", "mail.senders.techgal",
+                                 "MissionInfo.FoundryMail.DeckNewmapClubs.Subject", "MissionInfo.FoundryMail.DeckNewmapClubs.Body"))
+        self.assertEqual(m[4]["MissionInfo.FoundryMail.DeckNewmapClubs.Body"], "His file is open.")
+        own = deck.unlock_mail(deck.parse("deck/clubs.json", dict(DOC, unlock_mail=dict(mail, sender="Field Office")), {"newmap"}))
+        self.assertEqual(own[1], "MissionInfo.FoundryMail.DeckNewmapClubs.Sender")    # a name of the mod's own
+        self.assertIsNone(deck.unlock_mail(deck.parse("deck/clubs.json", DOC, {"newmap"})))
+        lua = deck.script([d], {("newmap", "clubs"): ("foundry_deck_newmap_clubs_unlock", 5)})
         self.assertEqual(luacheck.check(lua), [])
-        self.assertIn("unlock = { clubs = { id = 'foundry_deck_gaza_clubs_unlock', posted = 7, mark = 80, vo = 'fio.xfio085' } }", lua)
+        self.assertIn("unlock = { clubs = { id = 'foundry_deck_newmap_clubs_unlock', posted = 7, mark = 80, vo = 'fio.xfio085' } }", lua)
         # posted from the meter (a number card or a face card's contract) and on coming to the map
         meter = lua[lua.index("function foundry_DeckMeter(suit)"):]
         self.assertIn("foundry_DeckUnlock(m, suit, intel, TRUE)", meter[:meter.index("\nfunction foundry_DeckUnlock(")])
@@ -59,47 +59,47 @@ class DeckTests(unittest.TestCase):
         for bad in ({"subject": "a"}, {"subject": "a", "body": "b", "mark": 0}, {"subject": "a", "body": "b", "vo": "x"},
                     {"subject": "a", "body": "b", "when": 1}):
             with self.assertRaises(ValueError):
-                deck.parse("deck/clubs.json", dict(DOC, unlock_mail=bad), {"gaza"})
+                deck.parse("deck/clubs.json", dict(DOC, unlock_mail=bad), {"newmap"})
 
     def test_intel_mails_as_retails_card_info(self):
         # 0.393: retail's mission_MissionComplete3 posts the contract's card's
         # mail_cardinfo_<suit><rank> (cards.lua) and writes '<suit><rank>info'
         # 'newinfo'; a mod's deck sends its next card's after each contract
         doc = {"suit": "clubs", "cards": [
-            dict(DOC["cards"][0], where="in the tunnels under Shujaiyya"),
-            dict(DOC["cards"][1], intel={"subject": "Sharaf", "body": "He's at the launch site.", "after": "sw_china21"}),
-            {"card": "4", "name": "No Mail", "actor": "gaza_card_clubs04", "intel": False},
+            dict(DOC["cards"][0], where="in the tunnels under the old docks"),
+            dict(DOC["cards"][1], intel={"subject": "Sharov", "body": "He's at the launch site.", "after": "sw_china21"}),
+            {"card": "4", "name": "No Mail", "actor": "newmap_card_clubs04", "intel": False},
             {"card": "5", "name": "Off Map"},                               # no actor: not at large on the map
             DOC["cards"][2]]}
-        d = deck.parse("deck/clubs.json", doc, {"gaza"})
+        d = deck.parse("deck/clubs.json", doc, {"newmap"})
         mails = deck.intel_mails(d)
         self.assertEqual([m[0] for m in mails], [2, 3])
         two, three = mails
-        self.assertEqual(two[1:5], ("foundry_deck_gaza_clubs2_intel", "mail.senders.techgal",
-                                    "MissionInfo.FoundryMail.DeckGazaClubs2.Subject",
-                                    "MissionInfo.FoundryMail.DeckGazaClubs2.Body"))
-        body = two[5]["MissionInfo.FoundryMail.DeckGazaClubs2.Body"]
+        self.assertEqual(two[1:5], ("foundry_deck_newmap_clubs2_intel", "mail.senders.techgal",
+                                    "MissionInfo.FoundryMail.DeckNewmapClubs2.Subject",
+                                    "MissionInfo.FoundryMail.DeckNewmapClubs2.Body"))
+        body = two[5]["MissionInfo.FoundryMail.DeckNewmapClubs2.Body"]
         # (his bio, made from alias, role and description, isn't repeated)
-        self.assertTrue(body.startswith("We have a lead on Iyad Kassab, the Two of Clubs. Known as The Mole. "
+        self.assertTrue(body.startswith("We have a lead on Viktor Kassel, the Two of Clubs. Known as The Mole. "
                                         "Tunnel foreman. Runs a digging crew."), body)
-        self.assertIn("Our sources put him in the tunnels under Shujaiyya.", body)
-        # a bare place, as Gaza's "where": "in" it
+        self.assertIn("Our sources put him in the tunnels under the old docks.", body)
+        # a bare place, as a mod's "where": "in" it
         bare = deck.intel_mails(deck.parse("deck/clubs.json", {"suit": "clubs", "cards": [
-            {"card": "2", "name": "A", "actor": "a", "where": "bureij"}]}, {"gaza"}))[0][5]
-        self.assertIn("Our sources put him in Bureij.", bare["MissionInfo.FoundryMail.DeckGazaClubs2.Body"])
-        self.assertEqual(two[5]["MissionInfo.FoundryMail.DeckGazaClubs2.Subject"], "Intel: Iyad Kassab, the Two of Clubs")
-        self.assertEqual((three[5]["MissionInfo.FoundryMail.DeckGazaClubs3.Body"], three[6]),
+            {"card": "2", "name": "A", "actor": "a", "where": "eastgate"}]}, {"newmap"}))[0][5]
+        self.assertIn("Our sources put him in Eastgate.", bare["MissionInfo.FoundryMail.DeckNewmapClubs2.Body"])
+        self.assertEqual(two[5]["MissionInfo.FoundryMail.DeckNewmapClubs2.Subject"], "Intel: Viktor Kassel, the Two of Clubs")
+        self.assertEqual((three[5]["MissionInfo.FoundryMail.DeckNewmapClubs3.Body"], three[6]),
                          ("He's at the launch site.", "sw_china21"))
         for bad in ({"subject": "a"}, {"subject": "a", "body": "b", "after": "no spaces"}, {"body": "b", "when": 1}):
             with self.assertRaises(ValueError):
-                deck.parse("deck/clubs.json", {"suit": "clubs", "cards": [dict(DOC["cards"][0], intel=bad)]}, {"gaza"})
+                deck.parse("deck/clubs.json", {"suit": "clubs", "cards": [dict(DOC["cards"][0], intel=bad)]}, {"newmap"})
         with self.assertRaises(ValueError):                              # face cards come through contracts
-            deck.parse("deck/clubs.json", {"suit": "clubs", "cards": [dict(DOC["cards"][2], intel={"after": "x"})]}, {"gaza"})
-        lua = deck.script([d], intel={("gaza", "clubs", 2): ("foundry_deck_gaza_clubs2_intel", 9, ""),
-                                      ("gaza", "clubs", 3): ("foundry_deck_gaza_clubs3_intel", 10, "sw_china21")})
+            deck.parse("deck/clubs.json", {"suit": "clubs", "cards": [dict(DOC["cards"][2], intel={"after": "x"})]}, {"newmap"})
+        lua = deck.script([d], intel={("newmap", "clubs", 2): ("foundry_deck_newmap_clubs2_intel", 9, ""),
+                                      ("newmap", "clubs", 3): ("foundry_deck_newmap_clubs3_intel", 10, "sw_china21")})
         self.assertEqual(luacheck.check(lua), [])
-        self.assertIn("mail = 'foundry_deck_gaza_clubs2_intel', posted = 11, mailafter = false", lua)
-        self.assertIn("mail = 'foundry_deck_gaza_clubs3_intel', posted = 12, mailafter = 'sw_china21'", lua)
+        self.assertIn("mail = 'foundry_deck_newmap_clubs2_intel', posted = 11, mailafter = false", lua)
+        self.assertIn("mail = 'foundry_deck_newmap_clubs3_intel', posted = 12, mailafter = 'sw_china21'", lua)
         f = lua[lua.index("function foundry_DeckIntel(m, sContract)"):]
         f = f[:f.index("\nfunction ")]
         self.assertIn("Utility_WriteStringToScribbleMemory(pick.suit .. pick.rank .. 'info', 'newinfo')", f)
@@ -111,30 +111,30 @@ class DeckTests(unittest.TestCase):
         self.assertIn("'player0', c.actor, 300, TRUE)", lua)
         self.assertIn("if c.mail then Mail_Delete(c.mail) end", lua)
         # the contract's close sends it, on the map it was played on, unless "deck_mail": false
-        c, _ = missions.contract("sw_china21", {"map": "gaza", "deck_mail": False}, "t", "d")
+        c, _ = missions.contract("sw_china21", {"map": "newmap", "deck_mail": False}, "t", "d")
         self.assertTrue(c["nomail"])
         cs = missions.contracts_script([c])
         self.assertEqual(luacheck.check(cs), [])
         self.assertIn("nomail = true", cs)
         self.assertIn("if foundry_DeckIntel then foundry_DeckIntel(sFoundryOnMap, id) end", cs)
-        self.assertFalse(missions.contract("sw_china22", {"map": "gaza"}, "t", "d")[0]["nomail"])
+        self.assertFalse(missions.contract("sw_china22", {"map": "newmap"}, "t", "d")[0]["nomail"])
         ini = missions.add_mail("", "m", "s", "a", "b", deck.INTEL_FOLDER)
         self.assertIn("FolderPath\t\tmail.subject.deck", ini)
 
     def test_suit_after_a_contract(self):
         # "after": the suit's number cards appear once that contract is done
-        d = deck.parse("deck/clubs.json", dict(DOC, after="sw_allies22"), {"gaza"})
+        d = deck.parse("deck/clubs.json", dict(DOC, after="sw_allies22"), {"newmap"})
         self.assertEqual(d["after"], "sw_allies22")
         lua = deck.script([d])
         self.assertIn("bounty = 40000, after = 'sw_allies22', till = false }", lua)
         self.assertIn("and (not c.after or Utility_ReadNumberFromScribbleMemory('foundry_done_' .. c.after))", lua)
         self.assertEqual(luacheck.check(lua), [])
         with self.assertRaises(ValueError):
-            deck.parse("deck/clubs.json", dict(DOC, after=["sw_allies22"]), {"gaza"})
+            deck.parse("deck/clubs.json", dict(DOC, after=["sw_allies22"]), {"newmap"})
 
     def test_suit_until_a_contract(self):
         # "until": the act is over once that contract is done; its cards at large leave
-        d = deck.parse("deck/clubs.json", dict(DOC, until="sw_allies21"), {"gaza"})
+        d = deck.parse("deck/clubs.json", dict(DOC, until="sw_allies21"), {"newmap"})
         self.assertEqual(d["until"], "sw_allies21")
         lua = deck.script([d])
         self.assertEqual(luacheck.check(lua), [])
@@ -144,28 +144,28 @@ class DeckTests(unittest.TestCase):
         self.assertLess(look.index("if foundry_DeckOver(c) and Utility_DoesActorExist(c.actor) then"),
                         look.index("Actor_Remove(c.actor)"))
         with self.assertRaises(ValueError):
-            deck.parse("deck/clubs.json", dict(DOC, until=3), {"gaza"})
+            deck.parse("deck/clubs.json", dict(DOC, until=3), {"newmap"})
 
     def test_face_found_by_name(self):
         with tempfile.TemporaryDirectory() as t:
             mod = Path(t)
             (mod / "deck").mkdir()
             (mod / "deck" / "clubs2.png").write_bytes(b"x")
-            d = deck.parse("deck/clubs.json", DOC, {"gaza"}, mod)
+            d = deck.parse("deck/clubs.json", DOC, {"newmap"}, mod)
             self.assertEqual(d["cards"][0]["face"], "deck/clubs2.png")
             self.assertEqual(d["cards"][1]["face"], "")
-        self.assertEqual(deck.face_texture("Gaza", "clubs", 2), "gaza_clubs2_face")
+        self.assertEqual(deck.face_texture("Newmap", "clubs", 2), "newmap_clubs2_face")
 
     def test_strings_and_script(self):
-        d = deck.parse("deck/clubs.json", DOC, {"gaza"})
+        d = deck.parse("deck/clubs.json", DOC, {"newmap"})
         s = deck.strings(d)
-        self.assertEqual(s["cards.clubs.2.charName"], "Iyad Kassab")
+        self.assertEqual(s["cards.clubs.2.charName"], "Viktor Kassel")
         self.assertEqual(s["cards.clubs.12.Name"], "Queen of Clubs")
         lua = deck.script([d])
         self.assertEqual(luacheck.check(lua), [])
         # number cards placed only; the face card comes through a contract
-        self.assertIn("{ suit = 'clubs', rank = 2, actor = 'gaza_card_clubs02', layer = 'gaza_card_clubs02', bounty = 40000, after = false, till = false }", lua)
-        self.assertIn("{ suit = 'clubs', rank = 3, actor = 'gaza_card_clubs03', layer = false, bounty = 12500, after = false, till = false }", lua)
+        self.assertIn("{ suit = 'clubs', rank = 2, actor = 'newmap_card_clubs02', layer = 'newmap_card_clubs02', bounty = 40000, after = false, till = false }", lua)
+        self.assertIn("{ suit = 'clubs', rank = 3, actor = 'newmap_card_clubs03', layer = false, bounty = 12500, after = false, till = false }", lua)
         self.assertNotIn("rank = 12", lua)
         # retail's verify flow and the PDA's keys
         self.assertIn("mission_ObjectiveVerify{", lua)
@@ -181,29 +181,29 @@ class DeckTests(unittest.TestCase):
 
     def test_others_stand_in(self):
         doc = dict(DOC, others={"name": "Unknown", "bio": "Not on this front.", "face": "deck/other.png"})
-        d = deck.parse("deck/clubs.json", doc, {"gaza"})
+        d = deck.parse("deck/clubs.json", doc, {"newmap"})
         s = deck.others_strings(d["others"], {"clubs"})
         self.assertEqual(s["cards.spades.14.charName"], "Unknown")
         self.assertNotIn("cards.spades.2.bio", deck.others_strings(d["others"], {"clubs", "spades"}))   # a deck of its own
         self.assertEqual(s["cards.diamonds.2.bio"], "Not on this front.")
         self.assertNotIn("cards.clubs.4.charName", s)         # the deck's own suit isn't a stand-in
-        self.assertEqual(deck.other_face_texture("Gaza"), "gaza_deck_other_face")
+        self.assertEqual(deck.other_face_texture("Newmap"), "newmap_deck_other_face")
         with self.assertRaises(ValueError):
-            deck.parse("deck/clubs.json", dict(DOC, others={"colour": "red"}), {"gaza"})
+            deck.parse("deck/clubs.json", dict(DOC, others={"colour": "red"}), {"newmap"})
 
     def test_medevac_and_hq_respawn_checked(self):
         for medevac, hq in (({"position": [1, 2]}, None), (None, {"cups": {"position": [1, 2, 3]}}),
                             (None, {"allies": {"heading": 3}}), (None, ["allies"])):
             with self.assertRaises(ValueError):
-                modbuild._move_player_start(b"", medevac, "maps/gaza.json", hq)
+                modbuild._move_player_start(b"", medevac, "maps/newmap.json", hq)
 
     def test_two_suits_on_one_map(self):
-        clubs = deck.parse("deck/clubs.json", DOC, {"gaza"})
-        spades = deck.parse("deck/spades.json", dict(DOC, suit="spades"), {"gaza"})
+        clubs = deck.parse("deck/clubs.json", DOC, {"newmap"})
+        spades = deck.parse("deck/spades.json", dict(DOC, suit="spades"), {"newmap"})
         lua = deck.script([clubs, spades])
         self.assertEqual(luacheck.check(lua), [])
-        self.assertIn("gaza = { suits = { 'clubs', 'spades' }", lua)
-        self.assertIn("{ suit = 'spades', rank = 2, actor = 'gaza_card_clubs02'", lua)
+        self.assertIn("newmap = { suits = { 'clubs', 'spades' }", lua)
+        self.assertIn("{ suit = 'spades', rank = 2, actor = 'newmap_card_clubs02'", lua)
         self.assertIn("Utility_WriteNumberToScribbleMemory('foundry_deck_on_' .. suit, 1)", lua)
         self.assertIn("ipairs({ 'clubs', 'diamonds', 'hearts', 'spades' })", lua)
 
@@ -212,8 +212,8 @@ class DeckTests(unittest.TestCase):
         # the map it's the act in play (clubs, then spades once the Ace of
         # Clubs is done), and the game's chapter is back on leaving
         from mercfoundry import luarun
-        clubs = deck.parse("deck/clubs.json", dict(DOC, until="sw_allies21"), {"gaza"})
-        spades = deck.parse("deck/spades.json", dict(DOC, suit="spades", after="sw_allies21"), {"gaza"})
+        clubs = deck.parse("deck/clubs.json", dict(DOC, until="sw_allies21"), {"newmap"})
+        spades = deck.parse("deck/spades.json", dict(DOC, suit="spades", after="sw_allies21"), {"newmap"})
         lua = deck.script([spades, clubs])
         self.assertEqual(luacheck.check(lua), [])
         self.assertIn("acts = { { suit = 'clubs', after = false, till = 'sw_allies21' }, "
@@ -227,22 +227,22 @@ class DeckTests(unittest.TestCase):
         g["Utility_WriteStringToScribbleMemory"] = lambda k, v, *_: mem.__setitem__(k, v) or []
         g["Utility_EraseValueFromScribbleMemory"] = lambda k, *_: (mem.pop(k, None), [])[1]
         it.run(lua, "deck")
-        it.call("foundry_DeckEnter", "gaza")
+        it.call("foundry_DeckEnter", "newmap")
         self.assertEqual(mem["chapter"], 1)                     # clubs' act: clubs' page and bar
         mem["foundry_done_sw_allies21"] = 1
-        it.call("foundry_DeckEnter", "gaza")                    # back to free roam after the Ace of Clubs
+        it.call("foundry_DeckEnter", "newmap")                    # back to free roam after the Ace of Clubs
         self.assertEqual(mem["chapter"], 4)                     # spades' act
         it.call("foundry_DeckLeave")
         self.assertEqual(mem["chapter"], 2)                     # the game's own back
         self.assertNotIn("foundry_deck_keep_chapter_set", mem)
 
     def test_map_and_free_roam_hooks(self):
-        text = modbuild.map_script("gaza", {}, [], deck=True)
-        self.assertIn("Utility_LoadUtilityScript('foundry_deck')\nfoundry_DeckEnter('gaza')\nfoundry_DeckArm('gaza')",
+        text = modbuild.map_script("newmap", {}, [], deck=True)
+        self.assertIn("Utility_LoadUtilityScript('foundry_deck')\nfoundry_DeckEnter('newmap')\nfoundry_DeckArm('newmap')",
                       text)
-        with_contacts = modbuild.map_script("gaza", {}, [], contacts=True, deck=True)
-        free = with_contacts[with_contacts.index("function foundry_gaza_FreeRoam()"):]
-        self.assertIn("foundry_DeckEnter('gaza')", free.split("\nfunction ")[0])
+        with_contacts = modbuild.map_script("newmap", {}, [], contacts=True, deck=True)
+        free = with_contacts[with_contacts.index("function foundry_newmap_FreeRoam()"):]
+        self.assertIn("foundry_DeckEnter('newmap')", free.split("\nfunction ")[0])
         layers = missions.layers_script([], deck=True)
         self.assertIn("foundry_DeckLeave()", layers)
         self.assertEqual(luacheck.check(layers), [])

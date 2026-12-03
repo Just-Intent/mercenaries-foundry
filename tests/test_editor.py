@@ -154,10 +154,10 @@ class MissionSaveKeepsKeysTests(unittest.TestCase):
         from mercfoundry.editor.scene import Scene
         objectives = [{"type": "defend", "text": "Film", "targets": ["rep"], "seconds": 45, "on_foot": True,
                        "foot_text": "Out!", "label": True, "lost": "Gone", "_open": True},
-                      {"type": "morale", "text": "Hold", "foes": ["enc:Foes"], "seconds": 60, "meter": "Settlers",
+                      {"type": "morale", "text": "Hold", "foes": ["enc:Foes"], "seconds": 60, "meter": "Villagers",
                        "stay": "yard", "start": 50, "abandon": 0}]
         orders = [{"when": "start", "do": "strike", "targets": ["a", "b"], "spacing": 0, "delay": 0},
-                  {"when": "start", "squad": "enc:Idf", "do": "attack", "target_squad": "enc:Foes", "faction": "allies"}]
+                  {"when": "start", "squad": "enc:Friends", "do": "attack", "target_squad": "enc:Foes", "faction": "allies"}]
         waves = [{"when": "done:1", "objects": ["truck"], "delay": 5}]
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "missions").mkdir()
@@ -196,7 +196,7 @@ class MissionSaveKeepsKeysTests(unittest.TestCase):
                     "closes_after": ["sw_allies21"], "requires_intel": {"suit": "clubs", "mark": 80}, "deck_mail": False,
                     "delete_mails": ["sw_sk20_done"], "remove": ["sw_china9_officer"],
                     "giver": {"mode": "placed", "position": [1, 2, 3], "heading": 90, "interior": "allies",
-                              "briefing": "Gen: Go.\nCol. Smith: Now. Quickly.\nNo speaker here", "map": "gaza"}}
+                              "briefing": "Gen: Go.\nCol. Smith: Now. Quickly.\nNo speaker here", "map": "newmap"}}
             sc.save_mission("sw", body)
             doc = json.loads((Path(d) / "missions" / "sw_china9.json").read_text(encoding="utf-8"))
             self.assertEqual(doc["closes_after"], "sw_allies21")
@@ -206,7 +206,7 @@ class MissionSaveKeepsKeysTests(unittest.TestCase):
             self.assertEqual(doc["remove"], ["sw_china9_officer"])
             self.assertEqual(doc["mail"], {"sender": "mail.senders.china", "subject": "Contract: 'T'", "body": "b"})
             c = doc["contact"]
-            self.assertEqual((c["position"], c["interior"], c["map"]), ([1.0, 2.0, 3.0], "allies", "gaza"))
+            self.assertEqual((c["position"], c["interior"], c["map"]), ([1.0, 2.0, 3.0], "allies", "newmap"))
             self.assertEqual(c["briefing"], [{"speaker": "Gen", "text": "Go.", "seconds": 4},
                                              "Col. Smith: Now. Quickly.", "No speaker here"])
             body.update(closes_after=[], requires_intel={"suit": "spades", "mark": 60}, deck_mail=True,

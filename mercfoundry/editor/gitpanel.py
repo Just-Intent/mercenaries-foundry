@@ -10,8 +10,8 @@ be the mod's.
 
 mod.json "generated" lists files the mod's own tools write, so edits made
 by hand (or in the editor) get overwritten when the tools run again:
-    "generated": ["encounters/gaza_*.json",
-                  {"file": "maps/gaza.json", "keys": ["hqs", "interiors"]}]
+    "generated": ["encounters/mymod_*.json",
+                  {"file": "maps/newmap.json", "keys": ["hqs", "interiors"]}]
 A string is a glob (relative to the mod folder, / between folders); an
 object marks only some keys of a JSON file as generated.
 

@@ -51,7 +51,10 @@ TYPE_SCRIPTS = {"race": "challenge_race", "destroy": "challenge_destroy", "deliv
 # rider (aiType civilian, anchored 2 km out) runs from the car instead. The
 # build gives each rider a copy with these (<rider>_fare).
 TAXI_FARE = {"aiType": "general", "anchorDistance": "10", "anchorStrength": ".9"}
-TAXI_RIDERS = ("template_gaza_civ_civilian01", "template_gaza_civ_civilian02", "template_gaza_civ_civilian03")
+# the game's civilians (template_humans, loaded on every map); a district's
+# "riders" names a mod's own
+TAXI_RIDERS = ("template_civ_civilian01", "template_civ_civilian02", "template_civ_civilian03",
+               "template_civ_civilian04")
 
 
 def taxi_module(map_name):

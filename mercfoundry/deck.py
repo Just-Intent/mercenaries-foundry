@@ -358,7 +358,7 @@ if Foundry_Log then Foundry_Log('deck: entering ' .. m .. ' (in the PDA: ' .. to
 if on == m then foundry_DeckMails(m) foundry_DeckChapter(m) return end
 if on then foundry_DeckLeave() end
 -- every suit, the map's unused ones too: they show its stand-in cards
--- ("others"), and kept the game's states and meters (0.303: Gaza's
+-- ("others"), and kept the game's states and meters (0.303: a new map's
 -- PDA showed SW's diamonds and hearts intel)
 for j, suit in ipairs({{ 'clubs', 'diamonds', 'hearts', 'spades' }}) do
 for i, k in ipairs(foundry_DeckKeys(suit)) do
@@ -383,7 +383,7 @@ end
 -- draws the intel bar there only (0xCB040, 0xC7950): on a deck's map it's
 -- the suit whose act is on (its "after" done, its "until" not yet; once all
 -- are over, the last begun), the game's kept and put back on leaving. Without
--- it Gaza's PDA stayed on clubs, with their bar, after the clubs act (0.337).
+-- it a new map's PDA stayed on clubs, with their bar, after the clubs act (0.337).
 function foundry_DeckChapter(m)
 local d = tFoundryDecks[m]
 if not d or not d.acts then return end

@@ -1,5 +1,5 @@
 """Placement helpers (0.441): where things can stand on a map, and the ways
-between them, as a mod's own generators work them out (Gaza's tools/make_missions.py
+between them, as a mod's own generators work them out (a mod's tools/make_missions.py
 Ground): the nearest open ground to a point (off buildings, trees, the drawn
 roads and water), whether a sight line between two points is clear (no
 footprint across it, no hill), a path along the drawn roads from one point to
@@ -170,7 +170,7 @@ class Placement:
         return top * (1 - tz) + bot * tz
 
     def blocked(self, x, z, margin=MARGIN):
-        """The footprint (name, layer) at (x, z), or None. Tried with the yaw both ways round, as Gaza's tools do."""
+        """The footprint (name, layer) at (x, z), or None. Tried with the yaw both ways round, as a mod's tools do."""
         for ox, oz, yaw, (x0, z0, x1, z1), name, layer in self.cells.get((int(x // CELL), int(z // CELL)), ()):
             dx, dz = x - ox, z - oz
             for a in (yaw, -yaw):

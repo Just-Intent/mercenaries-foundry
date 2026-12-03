@@ -209,7 +209,7 @@ class SnapshotTest(unittest.TestCase):
         self.assertNotIn("what it looks like", out)          # no known wait on these stacks
 
     def test_out_of_memory_wait(self):
-        # the frozen Gaza game (2026-11-18): the stream queue's allocation
+        # a frozen playtest (2026-11-18): the stream queue's allocation
         # retrying, with the memory report written on each try
         class Map:
             names = {0x100: "sub_0017F6B0", 0x200: "sub_001F70F0", 0x300: "sub_00222190", 0x400: "WinMain"}
@@ -233,7 +233,7 @@ if __name__ == "__main__":
 
 class HeapTest(unittest.TestCase):
     def test_out_of_memory_readout(self):
-        # the Gaza freeze: 317 KB free in pieces, the largest 137,920 bytes,
+        # the same freeze: 317 KB free in pieces, the largest 137,920 bytes,
         # while the model streamer waits for 158,176 for a model's geometry
         mem = {}
 

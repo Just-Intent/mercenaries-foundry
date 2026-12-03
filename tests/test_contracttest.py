@@ -195,8 +195,8 @@ class ContractTestTests(unittest.TestCase):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
                "orders": [{"when": "start", "targets": ["tank1"], "do": "attack", "target_squad": "enc:Foes"},
-                          {"when": "start", "squad": "enc:Idf", "do": "attack", "target": "doc"}]}
-        members = {"enc:Foes": ["f1", "f2"], "enc:Idf": ["s1"]}
+                          {"when": "start", "squad": "enc:Friends", "do": "attack", "target": "doc"}]}
+        members = {"enc:Foes": ["f1", "f2"], "enc:Friends": ["s1"]}
         scripts, world = build()
         scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
                                                                    lambda z: [1.0, 2.0, 3.0])
@@ -206,7 +206,7 @@ class ContractTestTests(unittest.TestCase):
         g.advance(3)
         notes = " | ".join(g.notes)
         self.assertIn("order attack: tank1 on f1", notes)
-        self.assertIn("order attack to enc:Idf", notes)
+        self.assertIn("order attack to enc:Friends", notes)
         g.kill("f1")
         g.advance(4)
         self.assertIn("order attack: tank1 on f2", " | ".join(g.notes))
@@ -215,7 +215,7 @@ class ContractTestTests(unittest.TestCase):
         self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
 
     def test_a_big_destroy_marks_in_sets_and_counts_everyone(self):
-        # 0.445 (Gaza's Hold the Fence): 23 targets, 2 dead before it starts;
+        # 0.445 (a mod's defend contract): 23 targets, 2 dead before it starts;
         # the engine's marker slots are few, so at most 8 marked at once, each
         # set under its own name; deaths count even when the verb never calls back
         names = [f"t{i}" for i in range(1, 24)]
@@ -255,15 +255,15 @@ end
         self.assertEqual(len(set(m.split("=")[0] for m in made)), len(made))
 
     def morale_game(self, **extra):
-        obj = dict({"type": "morale", "text": "Hold", "foes": "enc:Foes", "friends": ["enc:Idf"], "zone": "lz",
-                    "seconds": 60, "meter": "Settler morale"}, **extra)
+        obj = dict({"type": "morale", "text": "Hold", "foes": "enc:Foes", "friends": ["enc:Friends"], "zone": "lz",
+                    "seconds": 60, "meter": "Village morale"}, **extra)
         doc = {"objectives": [obj], "fail": []}
-        members = {"enc:Foes": ["f1", "f2"], "enc:Idf": ["s1"]}
+        members = {"enc:Foes": ["f1", "f2"], "enc:Friends": ["s1"]}
         scripts, world = build()
         scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
                                                                    lambda z: [1.0, 2.0, 3.0])
         world.actors |= {"f1", "f2", "s1"}
-        world.strings["sw.sk30.obj.foundry1.meter"] = "[yellow]Settler morale:[n][bar%02d]"
+        world.strings["sw.sk30.obj.foundry1.meter"] = "[yellow]Village morale:[n][bar%02d]"
         world.strings["sw.sk30.obj.foundry1.leave"] = "Back!"
         world.strings["sw.sk30.obj.foundry1.lost"] = "Morale gone"
         return scripts, world
@@ -308,9 +308,9 @@ end
         self.assertIn("foesdead = true", lua)
         self.assertIn("drain = 1, gain = 2", lua)
         self.assertIn("o.value = o.start or fFoundryMorale or 100", lua)
-        strings, _, _ = missions.text_plan("sw_sk30", dict(doc, objectives=[dict(doc["objectives"][0], meter="Settlers")]),
+        strings, _, _ = missions.text_plan("sw_sk30", dict(doc, objectives=[dict(doc["objectives"][0], meter="Villagers")]),
                                            "SW_SK30")
-        self.assertEqual(strings["sw.sk30.obj.foundry1.meter"], "[yellow]Settlers:[n][bar%02d]")
+        self.assertEqual(strings["sw.sk30.obj.foundry1.meter"], "[yellow]Villagers:[n][bar%02d]")
         for bad in ({"type": "morale", "text": "x", "foes": "enc:Foes"},                 # no end
                     {"type": "morale", "text": "x", "foes_dead": True},                   # no foes
                     {"type": "morale", "text": "x", "seconds": 5, "start": 0},
@@ -324,14 +324,14 @@ end
         self.assertEqual([c for c, _ in ct.contracts_in(scripts)], ["sw_sk30"])
 
 
-GAZA = Path(__file__).resolve().parents[1] / "external/Mercenaries-Recompiled/game_files/mercenaries-retail/DATAxbox"
+RETAIL = Path(__file__).resolve().parents[1] / "external/Mercenaries-Recompiled/game_files/mercenaries-retail/DATAxbox"
 
 
-@unittest.skipUnless(GAZA.exists(), "needs the retail game files")
+@unittest.skipUnless(RETAIL.exists(), "needs the retail game files")
 class RetailNamesTests(unittest.TestCase):
     def test_engine_names_are_the_calls_no_script_defines(self):
         from mercfoundry.gamesim import built_scripts
-        names = ct.retail_names(built_scripts(GAZA))
+        names = ct.retail_names(built_scripts(RETAIL))
         self.assertIn("Event_ActorInBoundary", names["engine"])
         self.assertIn("mission_GenericInit", names["defined"])
         self.assertNotIn("mission_GenericInit", names["engine"])

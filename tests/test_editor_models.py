@@ -58,25 +58,25 @@ class TrafficZoneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             mod = Path(d)
             (mod / "encounters").mkdir()
-            doc = {"map": "gaza", "load": "map",
+            doc = {"map": "newmap", "load": "map",
                    "traffic": {"air": {"density": 600, "spawn": ["template_drone"], "note": "kept"}},
                    "paths": {"t_air_01": {"points": []}, "other": {"points": []}}}
-            (mod / "encounters" / "gaza_drones.json").write_text(json.dumps(doc), encoding="utf-8")
-            z = content.traffic_zones(mod, "GAZA")[0]
+            (mod / "encounters" / "newmap_drones.json").write_text(json.dumps(doc), encoding="utf-8")
+            z = content.traffic_zones(mod, "NEWMAP")[0]
             self.assertEqual((z["zone"], z["routes"], z["spawn"], z["other"]),
                              ("air", 1, [{"template": "template_drone", "weight": 1}], {"note": "kept"}))
-            content.save_traffic_zone(mod, "gaza_drones", "air", {"density": 300, "urgency": 10, "spawn": [
+            content.save_traffic_zone(mod, "newmap_drones", "air", {"density": 300, "urgency": 10, "spawn": [
                 {"template": "template_drone", "weight": 1}, {"template": "template_heli", "weight": 3}]})
-            read = lambda: json.loads((mod / "encounters" / "gaza_drones.json").read_text(encoding="utf-8"))  # noqa: E731
+            read = lambda: json.loads((mod / "encounters" / "newmap_drones.json").read_text(encoding="utf-8"))  # noqa: E731
             self.assertEqual(read()["traffic"]["air"], {"density": 300, "spawn": [
                 "template_drone", {"template": "template_heli", "weight": 3}], "note": "kept", "urgency": 10})
             for bad in ({"density": -1}, {"spawn": [{"template": "civ", "weight": 1}]},
                         {"spawn": [{"template": "template_x", "weight": 16}]}):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
-                    content.save_traffic_zone(mod, "gaza_drones", "air", bad)
-            out = content.save_traffic_zone(mod, "gaza_drones", "air", {}, delete=True)
+                    content.save_traffic_zone(mod, "newmap_drones", "air", bad)
+            out = content.save_traffic_zone(mod, "newmap_drones", "air", {}, delete=True)
             self.assertEqual(out["routes"], 1)
-            self.assertEqual(read(), {"map": "gaza", "load": "map", "paths": {"other": {"points": []}}})
+            self.assertEqual(read(), {"map": "newmap", "load": "map", "paths": {"other": {"points": []}}})
 
 
 class ScriptsPaneTests(unittest.TestCase):

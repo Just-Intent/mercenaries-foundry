@@ -1,8 +1,14 @@
 """Package the game folder for playtesting on another PC.
 
     python packaging\\playtest.py                  dist/playtest/<name>.zip
-    python packaging\\playtest.py --mods "Mercenaries Gaza" "Foundry Console"
+    python packaging\\playtest.py --mods "My Mod" "Foundry Console"
     python packaging\\playtest.py --exe dist\\playtest\\<older>.zip --tag STABLE
+    python packaging\\playtest.py --public       dist/release/<name>.zip
+
+--public makes the package for anyone (a GitHub release): Foundry Console
+only (no other mods), this PC's settings, the build cache and the game's
+names left out, a README for new players, the example mod, and where the
+source is.
 
 --exe pins the game exe (and its map) from an older package or an exe file,
 everything else as now: for playing on a port build known to run while a newer
@@ -22,7 +28,7 @@ the mod no longer has are moved to foundry-trash by the launcher's sync,
 before the mod is built.
 
 Two scripts in the package, for sending results back:
-- Collect-Logs.cmd   gathers every log into "Logs for Claude\\logs-<time>.zip"
+- Collect-Logs.cmd   gathers every log into "Foundry Logs\\logs-<time>.zip"
 - Freeze-Snapshot.cmd  while the game is frozen: snapshots its threads and
                        memory into hangsnap\\, then collects the logs
 """
@@ -57,16 +63,16 @@ echo Taking a snapshot of the frozen game...
 type "hangsnap\hangsnap-%T%.txt" | more
 "foundry\python\python.exe" "foundry\mercfoundry.pyz" logs . --open
 echo.
-echo Send the newest zip in "Logs for Claude". You can close the game now.
+echo Send the newest zip in "Foundry Logs". You can close the game now.
 pause
 """
 
 COLLECT = r"""@echo off
-rem Gathers every log into one zip in "Logs for Claude" and opens that folder.
+rem Gathers every log into one zip in "Foundry Logs" and opens that folder.
 cd /d "%~dp0"
 "foundry\python\python.exe" "foundry\mercfoundry.pyz" logs . --open
 echo.
-echo Send the newest zip in "Logs for Claude".
+echo Send the newest zip in "Foundry Logs".
 pause
 """
 
@@ -94,9 +100,9 @@ Making or editing mods
 
 Sending results back
   - Something went wrong (crash, odd behaviour, a launch error): run
-    Collect-Logs.cmd and send the newest zip in "Logs for Claude".
+    Collect-Logs.cmd and send the newest zip in "Foundry Logs".
   - The game froze (stopped responding): leave it open, run
-    Freeze-Snapshot.cmd, then send the newest zip in "Logs for Claude".
+    Freeze-Snapshot.cmd, then send the newest zip in "Foundry Logs".
   Logging is on in developer.ini. F8 in game marks a moment in the logs;
   F9 opens the developer menu.
   - A capture tour (when this build has capture_tour.txt): in game, stand
@@ -107,6 +113,70 @@ Sending results back
 If Windows blocks the game ("could not start" in the launcher), Smart App
 Control or antivirus refused the unsigned exe on that PC.
 """
+
+
+PUBLIC_README = """Mercenaries Foundry {version} for Mercenaries Recompiled (Windows x64)
+{rule}
+
+Modding tools for Mercenaries: Playground of Destruction, on top of the
+Mercenaries Recompiled PC port. This package holds the port's launcher and a
+game exe built with Foundry's port patches (plugin calls, hooks and script
+commands, the mod sync hook), the Foundry toolkit with Python included, the
+Foundry editor and the Foundry Console plugin.
+
+No game data is included. You need your own USA retail Xbox copy of
+Mercenaries as an ISO.
+
+Getting started
+  1. Unzip this folder anywhere you can write to (not Program Files).
+  2. Run "Mercenaries Recompiled.exe" and pick your Mercenaries ISO when it
+     asks. It extracts and checks the game data once.
+  3. Choose Launch Modded. Foundry Console is on: F7 opens its window, F8
+     its in-game panel (inspector, spawning by name, a Lua line). Its name
+     lists are written from your game data on that first modded launch.
+
+Making mods
+  Run "Foundry Editor.cmd": the editor opens in your browser (a local page;
+  nothing leaves your PC). Pick a mod or make a new one, edit, and save; the
+  launcher builds Foundry mods from your own game data before each modded
+  launch (into a mod called "Foundry Mods"). examples\\faster-humvee is a
+  small mod to start from: copy it into mods\\, turn it on in the launcher.
+  The command line toolkit: foundry\\python\\python.exe foundry\\mercfoundry.pyz --help
+
+Sharing mods
+  Share a mod's source folder (mod.json and its files), never a build: a
+  build holds copies of the game's archives. Run
+    foundry\\python\\python.exe foundry\\mercfoundry.pyz mod pack <mod> <out> --data game_files\\mercenaries-retail\\DATAxbox --check
+  to turn edits of game files into changes only. Players drop the folder
+  into mods\\ and turn it on in the launcher.
+
+Reporting a problem
+  - Run Collect-Logs.cmd and attach the newest zip in "Foundry Logs".
+  - If the game froze, leave it open, run Freeze-Snapshot.cmd, then attach
+    the newest zip.
+  Logging is on in developer.ini (set logging=0 to turn it off).
+
+Updating
+  Unzip a newer package over this folder. Your game data, saves and mods
+  stay.
+
+Source, documentation, licences
+  Foundry (MIT): {repo}
+  The port, with Foundry's patches: {port_repo} at {port_commit}
+  Mercenaries Recompiled is by KraftMacAndChee (Trenton Turner), building
+  on sp00nz's xboxrecomp; this build carries its licences (licenses\\,
+  compat\\, tools\\, SDL2-LICENSE.txt). Python: foundry\\python\\LICENSE.txt.
+  An unofficial fan project, not affiliated with the game's publishers.
+
+If Windows blocks the game ("could not start" in the launcher), Smart App
+Control or antivirus refused the unsigned exe.
+"""
+REPO = "https://github.com/Just-Intent/mercenaries-foundry"
+PORT_REPO = "https://github.com/Just-Intent/Mercenaries-Recompiled"
+PUBLIC_MODS = ["Foundry Console"]
+# never in a public package: this PC's settings, game-derived files
+PUBLIC_SKIP_ROOT = ("capture_tour.txt", "mercenaries_recomp.ini")
+PUBLIC_SKIP_MOD = ("templates.tsv", "objectnames.txt")     # the game's names: written on the player's PC
 
 
 def enabled_mods(release: Path):
@@ -153,12 +223,13 @@ def _ignored(src: Path):
     return test
 
 
-def _add_tree(z, src: Path, arc: str):
+def _add_tree(z, src: Path, arc: str, skip=()):
     ignored = _ignored(src)
     written = []
     for p in sorted(src.rglob("*")):
         rel = p.relative_to(src).as_posix()
-        if p.is_file() and not p.name.endswith(SKIP_SUFFIXES) and ".bak-" not in p.name and not ignored(rel):
+        if p.is_file() and not p.name.endswith(SKIP_SUFFIXES) and ".bak-" not in p.name and not ignored(rel) \
+                and rel not in skip:
             z.write(p, f"{arc}/{rel}")
             written.append(rel)
     return written
@@ -174,7 +245,12 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "dist" / "playtest"), help="folder for the zip")
     ap.add_argument("--exe", help="the game exe from an older playtest zip (or an exe file; its .map beside it)")
     ap.add_argument("--tag", help="added to the package's name")
+    ap.add_argument("--public", action="store_true",
+                    help="a package for anyone: Foundry Console only, nothing of this PC's or the game's")
     args = ap.parse_args()
+    public = args.public
+    if public and args.out == str(ROOT / "dist" / "playtest"):
+        args.out = str(ROOT / "dist" / "release")
     sys.path.insert(0, str(ROOT))
     from mercfoundry import __version__
     import hashlib
@@ -182,11 +258,14 @@ def main():
     release = Path(args.release)
     # the toolkit's own scratch and checklist mods stay out unless asked for:
     # their test contracts count against the game's 64 (0.217's package hung at boot)
-    mods = args.mods or [m for m in enabled_mods(release) if m != BUILT_MOD and m not in DEV_MODS]
+    if public:
+        mods = args.mods or list(PUBLIC_MODS)
+    else:
+        mods = args.mods or [m for m in enabled_mods(release) if m != BUILT_MOD and m not in DEV_MODS]
     missing = [m for m in mods if not (release / "mods" / m).is_dir()]
     if missing:
         sys.exit(f"not in {release / 'mods'}: {', '.join(missing)}")
-    if args.mods is None and BUILT_MOD in enabled_mods(release):
+    if args.mods is None and not public and BUILT_MOD in enabled_mods(release):
         loader = [m for m in enabled_mods(release) if m in mods or m == BUILT_MOD]   # same order; the sync re-creates it
     else:
         loader = list(mods)
@@ -202,7 +281,7 @@ def main():
     # keys include the toolkit's source, so they match the packaged pyz.
     from mercfoundry import sync as _sync
     sources = [release / "mods" / m for m in loader if m != BUILT_MOD and _sync.is_source(release / "mods" / m)]
-    if sources:
+    if sources and not public:      # the cache holds what was made from the game's data
         import os
         import tempfile
         env = dict(os.environ, MERCFOUNDRY_CACHE=str(release / "foundry" / "cache"))
@@ -232,18 +311,35 @@ def main():
     exe_hash = hashlib.sha256(exe_bytes).hexdigest()
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     name = f"Mercenaries-Foundry-Playtest-{__version__}-{stamp}" + (f"-{args.tag}" if args.tag else "")
+    if public:
+        name = f"Mercenaries-Foundry-{__version__}-win64" + (f"-{args.tag}" if args.tag else "")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{name}.zip"
     top = "Mercenaries Foundry Playtest"
     readme = README.format(name=name, rule="=" * (31 + len(name)), version=__version__, exe_hash=exe_hash,
                            mods=", ".join(mods) or "(none)")
+    if public:
+        top = "Mercenaries Foundry"
+        port = ROOT / "external" / "Mercenaries-Recompiled"
+        port_commit = subprocess.run(["git", "-C", str(port), "rev-parse", "HEAD"], capture_output=True,
+                                     text=True).stdout.strip() or "(unknown)"
+        dirty = subprocess.run(["git", "-C", str(port), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True).stdout.strip()
+        if dirty:
+            print("warning: the port has uncommitted changes; the exe may not match the published source",
+                  file=sys.stderr)
+        title = f"Mercenaries Foundry {__version__} for Mercenaries Recompiled (Windows x64)"
+        readme = PUBLIC_README.format(version=__version__, rule="=" * len(title), repo=REPO, port_repo=PORT_REPO,
+                                      port_commit=port_commit)
     if args.exe:
         readme = readme.replace("Mods: ", f"Game exe pinned from {Path(args.exe).name}\nMods: ", 1)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         if not (release / "Foundry Editor.cmd").is_file():      # the editor's starter, from packaging/
             z.write(ROOT / "packaging" / "Foundry Editor.cmd", f"{top}/Foundry Editor.cmd")
         for f in ROOT_FILES:
+            if public and f in PUBLIC_SKIP_ROOT:
+                continue
             if f in pinned:
                 z.writestr(f"{top}/{f}", pinned[f])
             elif (release / f).is_file():
@@ -256,7 +352,8 @@ def main():
         foundry = release / "foundry"
         for p in sorted(foundry.rglob("*")):
             rel = p.relative_to(foundry).as_posix()
-            if p.is_file() and rel != "mercfoundry.pyz" and ".bak" not in p.name:
+            if p.is_file() and rel != "mercfoundry.pyz" and ".bak" not in p.name \
+                    and not (public and (rel.split("/")[0] == "cache" or rel == "README.txt")):
                 z.write(p, f"{top}/foundry/{rel}")
         z.write(pyz, f"{top}/foundry/mercfoundry.pyz")
         if hang.is_file():
@@ -267,15 +364,21 @@ def main():
             # the mod's files, listed: unzipped over an older package, the
             # launcher's sync moves the files a mod no longer has (deleted
             # since) to foundry-trash before building it
-            files = _add_tree(z, release / "mods" / m, f"{top}/mods/{m}")
+            files = _add_tree(z, release / "mods" / m, f"{top}/mods/{m}",
+                              skip=PUBLIC_SKIP_MOD if public else ())
             import json
             z.writestr(f"{top}/mods/{m}/{PACKAGE_LIST}",
                        json.dumps({"package": name, "files": files}, indent=0) + "\n")
         z.writestr(f"{top}/mod-loader.ini", loader_ini(loader))
         z.writestr(f"{top}/Freeze-Snapshot.cmd", FREEZE.replace("\n", "\r\n"))
         z.writestr(f"{top}/Collect-Logs.cmd", COLLECT.replace("\n", "\r\n"))
-        z.writestr(f"{top}/README-PLAYTEST.txt", readme.replace("\n", "\r\n"))
-        z.writestr(f"{top}/Logs for Claude/README.txt",
+        if public:
+            z.writestr(f"{top}/README.txt", readme.replace("\n", "\r\n"))
+            z.write(ROOT / "LICENSE", f"{top}/LICENSE-Foundry.txt")
+            _add_tree(z, ROOT / "examples" / "faster-humvee", f"{top}/examples/faster-humvee")
+        else:
+            z.writestr(f"{top}/README-PLAYTEST.txt", readme.replace("\n", "\r\n"))
+        z.writestr(f"{top}/Foundry Logs/README.txt",
                    "Collect-Logs.cmd and Freeze-Snapshot.cmd put zips here. Send the newest one.\r\n")
     print(f"wrote {path} ({path.stat().st_size / 1048576:.0f} MB)")
     print(f"mods: {', '.join(mods)}")

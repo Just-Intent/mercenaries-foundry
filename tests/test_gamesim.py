@@ -139,7 +139,7 @@ if __name__ == "__main__":
 class StorePopupTests(unittest.TestCase):
     """A map's store puts its items back after each level load; only the
     first unlock may show the game's "new support item" popup (0.305: each
-    settlers contract's start showed the last ones again)."""
+    faction contract's start showed the last ones again)."""
 
     def scripts(self):
         doc = {"start": {"position": [10, 0, 10]},

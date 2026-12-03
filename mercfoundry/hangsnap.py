@@ -270,7 +270,7 @@ def group_threads(threads):
 KNOWN_WAITS = [
     (0x001F70F0, "out of memory: the game is retrying an allocation that failed (Heap_AllocRetrying), "
                  "running its out-of-memory handlers between tries; it won't get further until memory frees up"),
-    # 0.407: the general allocator retries too, when its caller asked to try once (Gaza 2026-11-29)
+    # 0.407: the general allocator retries too, when its caller asked to try once (a playtest, 2026-11-29)
     (0x001F7070, "out of memory: the general allocator (0x1F7070) is retrying an allocation that failed, "
                  "running its out-of-memory handlers between tries; the game's log has an [alloc-stuck] line "
                  "with its size and callers (port 0.407 on)"),

@@ -6,7 +6,7 @@ values. Uses luarun's Lua 5.0 interpreter on the built archives' scripts.
 What it models (from the retail code and the game's own logs; see each):
 - script values (scribble memory): text, numbers written as "%f";
 - faction relations: kept in memory across level loads (the 0.302 logs: SW's
-  moods were still there when Gaza's ScriptInit ran);
+  moods were still there when a new map's ScriptInit ran);
 - player data: Utility_SavePlayerData copies the relations to the player
   into script values, Utility_LoadPlayerData and a save's load from the menu
   (0x189490 from the front end) read them back;

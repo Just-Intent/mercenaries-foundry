@@ -80,10 +80,10 @@ Script commands it adds, for the Lua box or any script:
   `"any_captive"`. Not yet run in game: what verifying such a captive does
   (the PDA, pay) is to be seen.
 - Card probe (logged with the ground probe, every 2 s): once per card man
-  in range (a name with "card" or "deck_") and once per unnamed Gaza
+  in range (a name with "card" or "deck_") and once per unnamed mod
   character model, "card probe: <name> draws <GeometryFile>; <model>_head
   loaded | not in the texture table; <model>_body ...". For copied models
-  whose own textures don't show (Gaza's card men, 0.262).
+  whose own textures don't show (a mod's card men, 0.262).
 - `Foundry_MapFines(false)`: until the next level loads, no fine for a
   death the player causes (0x56FD0's $100), through a byte the port reads
   (0x87BF00). Used by a new map's `"collateral_fines": false`. Since 0.280

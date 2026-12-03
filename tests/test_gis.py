@@ -562,7 +562,7 @@ class RasterTest(unittest.TestCase):
         x, y = gis.utm_from_latlon(0.0, 33.0, 36)            # on zone 36's central meridian, at the equator
         self.assertAlmostEqual(x, 500000.0, places=3)
         self.assertAlmostEqual(y, 0.0, places=3)
-        x, y = gis.utm_from_latlon(31.5, 34.45, 36)          # Gaza City
+        x, y = gis.utm_from_latlon(31.5, 34.45, 36)          # lat 31.5, lon 34.45
         self.assertAlmostEqual(x, 637900, delta=2000)
         self.assertAlmostEqual(y, 3486200, delta=2000)
 
@@ -624,21 +624,21 @@ class RasterTest(unittest.TestCase):
 
 
 class KitTest(unittest.TestCase):
-    KIT = {"gaza_house_a": {"kind": "house", "base": "nkvillage_bld_house02", "x": 10, "z": 12, "height": 10},
-           "gaza_palm_a": {"kind": "palm", "base": "haeju_fruittree", "x": 8, "z": 8, "height": 10}}
+    KIT = {"newmap_house_a": {"kind": "house", "base": "nkvillage_bld_house02", "x": 10, "z": 12, "height": 10},
+           "newmap_palm_a": {"kind": "palm", "base": "haeju_fruittree", "x": 8, "z": 8, "height": 10}}
 
     def test_own_kit_replaces_kinds_and_draws_own_models(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "models").mkdir()
             (Path(tmp) / "models" / "kit.json").write_text(json.dumps(self.KIT))
             kit, plants, geometry = gis.load_kit({"kit": "models/kit.json"}, tmp, log=lambda *a: None)
-            self.assertEqual(kit["house"], [("gaza_house_a", 10.0, 12.0, 10.0)])
+            self.assertEqual(kit["house"], [("newmap_house_a", 10.0, 12.0, 10.0)])
             self.assertEqual(kit["block"], gis.KIT["block"])                      # kinds it lacks stay retail
             self.assertEqual(list(plants), ["palm"])
             kit2, _, _ = gis.load_kit({"kit": {"file": "models/kit.json", "retail": True}}, tmp, log=lambda *a: None)
             self.assertEqual(len(kit2["house"]), len(gis.KIT["house"]) + 1)
-        objs = gis.use_geometry([{"from": "model:gaza_house_a"}, {"from": "model:city_bld_office03"}], geometry)
-        self.assertEqual(objs[0], {"from": "model:nkvillage_bld_house02", "set": {"GeometryFile": "gaza_house_a"}})
+        objs = gis.use_geometry([{"from": "model:newmap_house_a"}, {"from": "model:city_bld_office03"}], geometry)
+        self.assertEqual(objs[0], {"from": "model:nkvillage_bld_house02", "set": {"GeometryFile": "newmap_house_a"}})
         self.assertEqual(objs[1], {"from": "model:city_bld_office03"})
 
     def test_no_kit_is_retail(self):
@@ -662,7 +662,7 @@ class PlantsTest(unittest.TestCase):
         road = ("primary", [(-200.0, 0.0), (200.0, 0.0)])
         house = {"_rect": [(50, 50), (70, 50), (70, 70), (50, 70)]}
         urban = bytearray(b"\xff" * (side * side))
-        plants = {"palm": [("gaza_palm_a", 8, 8, 10)], "olive": [("gaza_olive_a", 6, 6, 5)]}
+        plants = {"palm": [("newmap_palm_a", 8, 8, 10)], "olive": [("newmap_olive_a", 6, 6, 5)]}
         plan = {"plants": {"max": 400, "spacing": 9.0}}
         out = gis.place_plants(plan, s, Cover(), ground, hm, 20.0, [road], [house], urban, side, g.x0, g.z0,
                                plants, log=lambda *a: None)
@@ -674,7 +674,7 @@ class PlantsTest(unittest.TestCase):
             self.assertFalse(50 - 1 < x < 70 + 1 and 50 - 1 < z < 70 + 1, o)        # not in the house
             if abs(x) < 190:
                 self.assertGreater(abs(z), width / 2, o)                              # not on the road
-            self.assertIn(o["from"], ("model:gaza_palm_a", "model:gaza_olive_a"))
+            self.assertIn(o["from"], ("model:newmap_palm_a", "model:newmap_olive_a"))
         self.assertTrue(any(o["_kind"] == "palm" and abs(abs(o["position"][2]) - (width / 2 + 3)) < 0.01
                             for o in out))                                            # palms line the road
 
@@ -808,15 +808,15 @@ class SeaZoneFileTest(unittest.TestCase):
         import json, tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "maps" / "gaza" / "boundaries.json"
+            p = Path(tmp) / "maps" / "newmap" / "boundaries.json"
             p.parent.mkdir(parents=True)
-            p.write_text(json.dumps({"boundaries": {"gaza_sea_1": {"old": 1}, "gaza_sea_2": {"old": 2},
-                                                    "gaza_killbox": {"k": 1}, "amb_market": {"a": 1}}}))
-            gis.write_sea_zones(p, "gaza", [{"new": 1}])
+            p.write_text(json.dumps({"boundaries": {"newmap_sea_1": {"old": 1}, "newmap_sea_2": {"old": 2},
+                                                    "newmap_killbox": {"k": 1}, "amb_market": {"a": 1}}}))
+            gis.write_sea_zones(p, "newmap", [{"new": 1}])
             got = json.loads(p.read_text())["boundaries"]
-            self.assertEqual(got, {"gaza_killbox": {"k": 1}, "amb_market": {"a": 1}, "gaza_sea": {"new": 1}})
-            gis.write_sea_zones(p, "gaza", [])
-            self.assertEqual(set(json.loads(p.read_text())["boundaries"]), {"gaza_killbox", "amb_market"})
-            p.write_text(json.dumps({"boundaries": {"gaza_sea": {}}}))
-            gis.write_sea_zones(p, "gaza", [])
+            self.assertEqual(got, {"newmap_killbox": {"k": 1}, "amb_market": {"a": 1}, "newmap_sea": {"new": 1}})
+            gis.write_sea_zones(p, "newmap", [])
+            self.assertEqual(set(json.loads(p.read_text())["boundaries"]), {"newmap_killbox", "amb_market"})
+            p.write_text(json.dumps({"boundaries": {"newmap_sea": {}}}))
+            gis.write_sea_zones(p, "newmap", [])
             self.assertFalse(p.exists())

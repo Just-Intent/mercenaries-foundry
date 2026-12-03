@@ -58,7 +58,7 @@ sheet and yours, takes a PNG (saved as `textures/<name>.png`), and **Add a sheet
 (radar markers, flags, faction icons, the Deck screen, PDA frames and buttons).
 
 ### Generators
-What Gaza's tools did by script, in the editor (World > Generators):
+What a mod's tools did by script, in the editor (World > Generators):
 - **Kits:** select objects (Shift+click, or Shift+drag a box) and **Save the selection as a kit** (`kits/<name>.json`:
   each object's offset from the group's middle, its height above the ground and its heading). **Stamp near the
   view's centre** puts the kit on the nearest free ground: no object or drawn road under it, the ground no steeper
@@ -122,7 +122,7 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   **Push** sends commits to its upstream, or the first time to `origin`
   (or its only remote). Files the mod's own tools write are orange, from
   `mod.json` "generated":
-  `"generated": ["encounters/gaza_*.json", {"file": "maps/gaza.json", "keys": ["hqs", "interiors"]}]`
+  `"generated": ["encounters/mymod_*.json", {"file": "maps/newmap.json", "keys": ["hqs", "interiors"]}]`
   (a glob, relative to the mod folder; or a JSON file with only some keys
   generated): an edit to them is overwritten when those tools run again.
   **Build** builds the game's source mods as the launcher does before a
@@ -296,7 +296,7 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   and the map's **Roads as meshes**, **Junction surfaces** and junction
   texture. Listed junctions keep naming the same roads as roads are deleted,
   split (the junction goes to the half nearest it) or switched; one left with
-  fewer than two roads goes. A road's own extra keys (a tool's, as Gaza's
+  fewer than two roads goes. A road's own extra keys (a tool's, as a mod's
   `tidy` and `unsquared`) stay as they are. Each edit is on the editor's
   history (Ctrl+Z); Save writes the file. With the roads read, **Road** lays
   a new one into them.
@@ -342,7 +342,7 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   of a game map (blank: flat and nearly empty), and switches to it. **Ground**
   picks its size: as the copy's, or flat ground 256, 512 or 1024 cells a side
   (2, 4 or 8 km at 8 m; `"size"`), with the copy's texture layers and no
-  roads. Every retail map is 512 or smaller; on Gaza's 1024 map players met
+  roads. Every retail map is 512 or smaller; on a 1024 map players met
   walls inside the map in the north and south (not yet explained). The build
   puts invisible walls along a new map's edge (`"edge": "open"` for none). It
   appears in the Map list like the game's maps, with the copied map's ground
@@ -409,7 +409,7 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   with the faction's HQ target type and blip). SW's and NW's own HQs don't
   move.
   The flags' art is in the texture `radarmapels`: 14 x 9 flags at x 112-125,
-  China at y 52, SK 65, Allied 78, Mafia 91, NK 104 (found by the Gaza mod,
+  China at y 52, SK 65, Allied 78, Mafia 91, NK 104 (found by a total-conversion mod,
   which repaints them).
   **HQ interiors** (`"interiors"` in `maps/<name>.json`, file only):
   `{"allies": {"guard": {"position", "heading", "name", "template"?,
@@ -522,7 +522,7 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   [formats/dsk.md](formats/dsk.md)). It lights objects and characters. While
   the panel is open the 3D view shows the sun as a yellow disc, with a line
   to it from the view's centre. **From a place and time** sets it from a
-  latitude, longitude, date, local time and UTC offset (filled in for Gaza:
+  latitude, longitude, date, local time and UTC offset (filled in with an example:
   31.5 N, 34.45 E).
   **Ground lighting** bakes the ground's shading from that sun: **Light the
   ground from the sun** writes `terrain/<map>.lighting.json` with its
@@ -976,7 +976,7 @@ changing the game's anywhere else (these are files, not editor tools yet):
   that has a copy named `template_<map>_<rest>` (of `template_<rest>`)
   naming the copy instead, so a contract's spawns, squads and targets get
   the map's look without each file naming it. Or explicit pairs:
-  `"use_copies": {"template_china_jeep": "template_gaza_technical"}`, each
+  `"use_copies": {"template_china_jeep": "template_mymod_technical"}`, each
   one of the map's `"templates"` copies. The files on disk are left as they
   are; Lua scripts the mod writes itself aren't changed.
 - **Rules for one map:** an objects rule with `"map"` changes only that map:
@@ -993,10 +993,10 @@ changing the game's anywhere else (these are files, not editor tools yet):
 as retail's deck. Shape:
 
 ```json
-{"suit": "clubs", "map": "gaza",
+{"suit": "clubs", "map": "newmap",
  "cards": [{"card": "2", "name": "Iyad Kassab", "alias": "The Mole", "role": "Tunnel foreman",
             "description": "...", "bounty": 40000,
-            "actor": "gaza_card_clubs02", "layer": "gaza_card_clubs02", "face": "deck/clubs2.png"},
+            "actor": "mymod_card_clubs02", "layer": "mymod_card_clubs02", "face": "deck/clubs2.png"},
            {"card": "Q", "name": "...", "description": "...", "bounty": 300000}]}
 ```
 
@@ -1052,9 +1052,9 @@ deliver and homerun modules): one file each, `challenges/<id>.json` (`<id>`:
 lower-case letters, digits, `_`):
 
 ```json
-{"map": "gaza", "type": "race", "title": "Coast Road Run", "description": "...",
+{"map": "newmap", "type": "race", "title": "Coast Road Run", "description": "...",
  "goals": ["..."], "rules": ["Stay in the vehicle."], "bonuses": [],
- "starter": {"template": "template_hamas_technical_empty", "position": [x, y, z], "heading": 90},
+ "starter": {"template": "template_mymod_technical_empty", "position": [x, y, z], "heading": 90},
  "reward": 5000, "faction": {"mafia": 20}, "honor_attitude": false,
  "levels": [150, 120, 100], "time": 150,
  "checkpoints": [[x, y, z], ...], "laps": 1, "radius": 10}

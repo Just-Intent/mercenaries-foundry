@@ -64,9 +64,9 @@ CORNERS = ((1, 0), (1, 1), (0, 0), (0, 1))   # (dz, dx) of each stored corner
 MARGIN = 0.21      # share of a road texture's width that's see-through at each side (retail u: -497..2553)
 # A road narrower than this (m) also takes every cell its centre line
 # passes through (0.386): kept by the cell's centre alone, a road under a
-# cell's diagonal wide (11.3 m) showed in patches (Gaza: a 4 m alley missing
+# cell's diagonal wide (11.3 m) showed in patches (a big map: a 4 m alley missing
 # under 43% of its line, a 7 m track 14%). Only the line's cells, not all
-# its band touches: that took 50,708 cells on Gaza, past the map's 32,767
+# its band touches: that took 50,708 cells on a big map, past the map's 32,767
 NARROW = 12.0
 
 
@@ -379,7 +379,7 @@ def plain_patch(roads, ids, x, z, dirs, span, texture, size, spacing, covered):
                 # 0.410: a cell past both roads' ends where they meet at an
                 # angle has no strip (each stops at its end): filled when two
                 # of the roads' lines, ends rounded, come within half a span
-                # (Gaza: a cell-sized hole of grass in a 96 degree corner)
+                # (a big map: a cell-sized hole of grass in a 96 degree corner)
                 continue
             corners = [((c + dx) * spacing - ox, (r + dz) * spacing - oz) for dz, dx in CORNERS]
             if centre and all(min(_nearest_on(pts, px, pz)[0] for pts in lines) <= asphalt * PLAIN_INNER

@@ -2659,7 +2659,7 @@ end
 -- near, as the objective's zone is reached) got its ring but never counted
 -- (0.306: sw_allies20's Guards). Looked again every second.
 --
--- 0.445 (Gaza's Hold the Fence: 23 targets, 10 marked, the rest never
+-- 0.445 (a mod's defend contract: 23 targets, 10 marked, the rest never
 -- counted): the engine has 32 marker slots for everything marked at once
 -- (Objective_SetTargetActor, 0x160370: a slot per marked actor, 0x15FF30),
 -- shared with every other objective, the HQ door and the starter. So a
@@ -4925,7 +4925,7 @@ def layers_script(layers, pilots=(), arrive=False, welcome=(), deck=False, relat
             "end",
             # Not at once: SW's level is still loading its files when this
             # runs, and a level load begun then waited for good on its loading
-            # picture (a Gaza save, 0.296). Black, then the new map 3 s later,
+            # picture (a new map's save, 0.296). Black, then the new map 3 s later,
             # as a pilot's trip leaves from a settled world.
             "function foundry_ResumeAfter(m)",
             "sFoundryResumeMap = m",
@@ -4941,14 +4941,14 @@ def layers_script(layers, pilots=(), arrive=False, welcome=(), deck=False, relat
             "end",
             # On a game map, a new map's moods, cards and relations go back
             # to the game's first, a save going back to its new map too: they
-            # came after the resume's return, so a Gaza save's wake on SW
+            # came after the resume's return, so a new map save's wake on SW
             # left them in (0.301); that map's ScriptInit swaps its own in.
             "function foundry_LeaveNewMaps()"]
     if moods:
         out += ["foundry_MoodsLeave()   -- the game's faction moods back (a new map's \"own_moods\")"]
     if deck:
         # first, so nothing failing after it leaves a new map's meter in the
-        # game's keys on SW (a save from Gaza showed Gaza's clubs meter there)
+        # game's keys on SW (a save from a new map showed its clubs meter there)
         out += ["Utility_LoadUtilityScript('foundry_deck')", "foundry_DeckLeave()   -- the game's cards back in the PDA"]
     if relations:
         out += ["-- faction relations a new map set (its \"relations\"), as they were"] + relations_restore_lines(relations)
@@ -5236,7 +5236,7 @@ def map_mission_lua(map_name, free_roam=(), back=None):
     # free roam, and the player landed off SW's map at the contract's start
     start = [f"sFoundryOnMap = {_lua(map_name)}",
              # a save sent back here went black on SW (foundry_ResumeAfter);
-             # a level load doesn't lift it (0.298: Gaza stayed black)
+             # a level load doesn't lift it (0.298: a new map stayed black)
              "if Utility_ReadNumberFromScribbleMemory('foundry_resume_black') then",
              "Utility_EraseValueFromScribbleMemory('foundry_resume_black')",
              f"Event_RelativeTimer({_lua(P + 'ResumeLit')}, 'b', 1.0)",
@@ -5279,7 +5279,7 @@ Utility_LoadUtilityScript('util_misc')
 Utility_LoadUtilityScript('gameflow')
 gameflow_GenericInit()
 -- The arc's map: loading this map sets SkipTo_Map to it (tried in game:
--- 'gaza'), so the contract keeps its arc's in a key of its own, and
+-- a new map), so the contract keeps its arc's in a key of its own, and
 -- SkipTo_Map is the arc's again while the mission runs (mission.lua reads
 -- it for the mission's id, its layer and its mission.ini data).
 local q = Utility_ReadStringFromScribbleMemory('foundry_play_arc')
@@ -5314,7 +5314,7 @@ end
 util_DefaultSupport()
 -- 0.392: the contracts script into this (the master script's) Lua state
 -- now, while the level's scripts are all there: loaded only when the
--- mission closed (FreeRoam), it once defined nothing (Gaza playtest:
+-- mission closed (FreeRoam), it once defined nothing (a playtest:
 -- foundry_ReturnFromContract a nil value after sw_china25, twice)
 Utility_LoadUtilityScript('foundry_contracts')
 if not foundry_ReturnFromContract then {P}Said('foundry_contracts did not load before the contract') end
@@ -6112,7 +6112,7 @@ def _sections(text):
 # The game reads mission.ini's MissionName list into a table of 64 at boot
 # (RsMissionDataManager, 0x15F650: 16 rows of 4 entries at 0x3C0900). Past 64
 # its loop stops advancing and asks Config_FindKey for the same MissionName
-# forever: the game hangs before the main menu (Gaza's 12 plus the Editor
+# forever: the game hangs before the main menu (a mod's 12 plus the Editor
 # Test's 3 on retail's 52, playtest 0.217). The port fork (Patch-Generated,
 # "Mission table room") moves the table to 0x879000 with room for 96: 44 for
 # mods. A stock port exe still hangs past 64.

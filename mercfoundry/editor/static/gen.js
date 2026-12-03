@@ -1,4 +1,4 @@
-// Generators: what Gaza's tools did by script, in the editor.
+// Generators: what a mod's tools did by script, in the editor.
 // - Kits: a selection of objects saved as a kit (kits/<name>.json), stamped
 //   on the nearest free ground to the view's centre (no object or road under
 //   it, gentle ground, above a height if you give one), or filling a zone.
@@ -190,9 +190,9 @@ export function createGenerators(ctx) {
   function zoneRow(z, i) {
     const n = (k, ph, title) => `<label class="sky-row" title="${title}"><span>${k === 'density' ? 'Density' : k === 'urgency' ? 'Urgency' : 'Civilians'}</span><input type="number" min="0" data-zk="${k}" value="${esc(z[k] ?? '')}" placeholder="${ph}"></label>`;
     return `<details class="deck-card" data-zone="${i}"><summary><b>${esc(z.zone)}</b> <span class="hint">${esc(z.layer)}, ${z.routes} route(s), ${z.spawn.length} spawn(s)</span></summary>
-      ${n('density', '(the game\'s)', 'How many it keeps alive near the player (Gaza: 250 cars, 240 walkers, 600 drones)')}
-      ${n('urgency', '(the game\'s)', 'How hard it tops itself up (Gaza: 10)')}
-      ${n('civ_density', '(none)', 'The share of the game\'s civilians among them (Gaza: 40 walkers, 0 cars)')}
+      ${n('density', '(the game\'s)', 'How many it keeps alive near the player (a big map: 250 cars, 240 walkers, 600 drones)')}
+      ${n('urgency', '(the game\'s)', 'How hard it tops itself up (a big map: 10)')}
+      ${n('civ_density', '(none)', 'The share of the game\'s civilians among them (a big map: 40 walkers, 0 cars)')}
       <label class="sky-row" title="An encounter whose squads it spawns, instead of templates"><span>Encounter</span><input data-zs="encounter" value="${esc(z.encounter || '')}" placeholder="(none)"></label>
       <label class="sky-row"><span>Squad</span><input data-zs="squad" value="${esc(z.squad || '')}" placeholder="(none)"></label>
       <p class="hint">Who spawns: a template and how often (a weight of 2 is twice as often). 15 at most, weights counted.</p>

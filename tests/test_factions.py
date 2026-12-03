@@ -49,13 +49,13 @@ class FactionTests(unittest.TestCase):
         # as "army" (default: the adjective); South Korea untouched
         strings = {"a": "North Korea and the DPRK", "b": "a KPA Soldier of the Korean People's Army",
                    "c": "North Koreans fired on South Korean troops", "d": "Destroy NK forces", "e": "an NK tank"}
-        e = factions.plan(strings, {"nk": {"name": "Hamas", "people": "Hamas fighters", "army": "Qassam"},
+        e = factions.plan(strings, {"nk": {"name": "Cartel", "people": "Cartel gunmen", "army": "Black Hand"},
                                     "everywhere": True})
-        self.assertEqual(e["a"], "Hamas and the Hamas")
-        self.assertEqual(e["b"], "a Qassam Soldier of the Qassam")
-        self.assertEqual(e["c"], "Hamas fighters fired on South Korean troops")
-        self.assertEqual(e["d"], "Destroy Hamas forces")
-        self.assertEqual(e["e"], "a Hamas tank")
+        self.assertEqual(e["a"], "Cartel and the Cartel")
+        self.assertEqual(e["b"], "a Black Hand Soldier of the Black Hand")
+        self.assertEqual(e["c"], "Cartel gunmen fired on South Korean troops")
+        self.assertEqual(e["d"], "Destroy Cartel forces")
+        self.assertEqual(e["e"], "a Cartel tank")
 
     def test_refused(self):
         for doc in ({"nkorea": {"name": "X"}}, {"china": {"adjective": "X"}}, {"china": "X"}):

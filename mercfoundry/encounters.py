@@ -351,7 +351,7 @@ LAYER_KINDS = ("world", "encounter", "path", "lineregion", "region")
 # Properties that name a model the object draws: its own, its ruin, its
 # wheels, a helicopter's break-up pieces (geometryNameRuinA/B, with their
 # nodeNameRuinA/B), a weapon's thrown round (GeometryFileDependent: the
-# model its projectile draws; Gaza's thrown pager was in no list, 0.323).
+# model its projectile draws; a mod's thrown pager was in no list, 0.323).
 # A model one names must load wherever the object does.
 MODEL_PROPERTIES = ("geometryfile", "geometrynameruined", "geometrynamewheel", "geometrynameruina", "geometrynameruinb",
                     "geometryfiledependent")
@@ -416,7 +416,7 @@ def build(layer, doc, find_source, source_loads=None):
         # An object copied out of an encounter (a Deck card, a squad's soldier)
         # keeps naming that encounter and squad, which the new layer doesn't
         # have: the actor crashed the game where it woke, about 220 m away
-        # (eax -4 in 0x1F7D90; Gaza's number cards copied from deck_clubsNN,
+        # (eax -4 in 0x1F7D90; a mod's number cards copied from deck_clubsNN,
         # encounter clubsN, squad Squad1). Retail's actors outside any
         # encounter say "none" for both (2,908 objects).
         own = {k.lower() for k, _ in source.get("properties", [])}
@@ -466,7 +466,7 @@ def build(layer, doc, find_source, source_loads=None):
     # models a copy is given (a new object's GeometryFile, its ruin) load with
     # the layer: objects' and squad members' alike (a squad wave's card man,
     # drawn as a model of the mod's own, spawned with nothing loading it and
-    # crashed the game: sw_sk21_w1's Runner, gaza_card_clubs11)
+    # crashed the game: sw_sk21_w1's Runner, mymod_card_clubs11)
     given = []
     members = [m for enc in doc.get("encounters", []) for sq in enc.get("squads", []) for m in sq.get("members", [])]
     members += [m for sq in doc.get("game_squads", []) for m in sq.get("members", [])]

@@ -3,7 +3,7 @@
 // checked as the build checks it: the game's Lua 5.0 loses a script that
 // doesn't parse, whole and silently, and a misspelt call does nothing. Tools:
 // the mod's own generators (tools/*.py) run in its folder, as their author
-// runs them, for what they make in bulk (Gaza's events, pager, ruins...).
+// runs them, for what they make in bulk (a mod's events, pagers, ruins...).
 
 export function createScripts(ctx) {
   const {$, status, post, reloadMap} = ctx;
@@ -40,7 +40,7 @@ export function createScripts(ctx) {
     if (!l) { box.innerHTML = html + '<p class="hint">Loading...</p>'; bind(); return; }
     html += `<label class="sky-row"><span>Script</span><select id="sc-pick"><option value="">choose</option>
         ${l.scripts.map((s) => `<option value="${esc(s.name)}"${s.name === st.name ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-      <div class="buttons"><input id="sc-new-name" placeholder="new script's name, e.g. gaza_market"><button id="sc-new">New script</button></div>
+      <div class="buttons"><input id="sc-new-name" placeholder="new script's name, e.g. mymod_market"><button id="sc-new">New script</button></div>
       ${l.diffs.length ? `<p class="hint">Changes to game scripts (made by mod pack; edit the .diff by hand): ${l.diffs.map(esc).join(', ')}.</p>` : ''}`;
     if (st.name) {
       html += `${st.tools.length ? `<p class="warn">Written by ${st.tools.map(esc).join(', ')}: running it again replaces your edits here.</p>` : ''}

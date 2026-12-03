@@ -62,12 +62,12 @@ def template_piece(pieces, texture):
     # 0.357: counted by the words that say how it's drawn, not the joint and
     # panel words (1, 2) every piece has its own: counting whole materials,
     # each was one of a kind and the first won (civ_veh_bus's one opaque
-    # pane, so Gaza's bus glass was opaque)
+    # pane, so a mod's bus glass was opaque)
     def how(p):
         return tuple(w for i, w in enumerate(p.material) if i not in (1, 2))
     # 0.405: only the pieces drawn up close (lod_mask bit 1) when there are
     # any, and a tie goes to translucent: civ_veh_unaidtruck has one pane of
-    # each, the opaque one its far level's, so Gaza's aid truck glass was opaque
+    # each, the opaque one its far level's, so a mod's truck glass was opaque
     near = [p for p in same if getattr(p, "lod_mask", 1) & 1] or same
     counts = {}
     for p in near:
@@ -693,7 +693,7 @@ def import_pieces(model_record: bytes, segments_record: bytes, objs: list,
                 # 0.350: a piece's box is solid, and most of the piece isn't on
                 # its faces: a crown of leaves, a tent's slopes or a building's
                 # open shell made one block that stopped bullets and the player
-                # metres from anything drawn (Gaza's olive trees)
+                # metres from anything drawn (a mod's olive trees)
                 big.append((plan[1].name, tuple(round(2 * h, 1) for h in half3)))
 
         def into(target):
@@ -780,7 +780,7 @@ def import_pieces(model_record: bytes, segments_record: bytes, objs: list,
     struct.pack_into("<6f", info, 8, *nlo, *nhi)
     mins, maxs = bounds[0:3], bounds[3:6]
     if fresh_bounds and any(plan[1].positions for plan in plans):
-        # 0.353: a new model kept its base's bounds (gaza_moto the Daewoo's
+        # 0.353: a new model kept its base's bounds (mymod_moto the Daewoo's
         # 2.3 x 1.7 x 4.5 m), which the game takes for the thing's size
         mins, maxs = [float("inf")] * 3, [float("-inf")] * 3
     for k, plan in enumerate(plans):

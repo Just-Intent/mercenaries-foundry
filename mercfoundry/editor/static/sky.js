@@ -115,8 +115,8 @@ export function createSky(ctx) {
     ray.geometry.setFromPoints([new THREE.Vector3(), v]);
   }
 
-  // Place and time for "From a place and time" (Gaza by default: the map this was made for).
-  st.when = {lat: 31.5, lon: 34.45, date: '2025-06-21', time: '15:00', utc: 3};
+  // Place and time for "From a place and time" (the game's Korea by default: a summer afternoon near the DMZ).
+  st.when = {lat: 38.0, lon: 127.0, date: '2025-06-21', time: '15:00', utc: 9};
   st.whenOpen = false;
   function setSun(bearing, height) {
     if (!Number.isFinite(bearing) || !Number.isFinite(height)) return status('The sun needs a bearing and a height', true);
@@ -289,7 +289,7 @@ export function createSky(ctx) {
           <label>Longitude <input id="sun-lon" type="number" step="0.01" value="${st.when.lon}"></label></div>
         <div class="sun-row"><label>Date <input id="sun-date" type="date" value="${st.when.date}"></label>
           <label>Time <input id="sun-time" type="time" value="${st.when.time}"></label>
-          <label title="Hours ahead of UTC (Gaza in summer: 3)">UTC+ <input id="sun-utc" type="number" step="0.5" value="${st.when.utc}"></label></div>
+          <label title="Hours ahead of UTC (e.g. 1 for central Europe in winter, 2 in summer)">UTC+ <input id="sun-utc" type="number" step="0.5" value="${st.when.utc}"></label></div>
         <div class="buttons"><button id="sun-set">Set the sun</button> <span id="sun-what" class="hint"></span></div>
       </details>
       <h3>Ground lighting</h3>

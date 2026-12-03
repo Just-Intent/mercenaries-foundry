@@ -75,7 +75,7 @@ class JunctionTest(unittest.TestCase):
 
 class StraightOnTest(unittest.TestCase):
     def test_road_pieces_meeting_straight_get_no_surface(self):
-        # 0.417: two pieces meeting end to end nearly straight (Gaza: squares mid-road)
+        # 0.417: two pieces meeting end to end nearly straight (a big new map: squares mid-road)
         doc = {"mesh": True, "junction_texture": "plain",
                "roads": [{"texture": ST, "points": [[-60, 0], [0, 0]], "span": 26},
                          {"texture": ST, "points": [[0, 0], [60, 5]], "span": 26}]}

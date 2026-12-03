@@ -7,7 +7,7 @@ game map, in one of two ways:
                near-straight edge on the map's west side, and its length is
                squeezed unevenly (towns near real scale, fields between them
                squeezed hardest).  Made for a long coastal territory such as
-               the Gaza Strip; an OSM boundary relation clips it.
+               a coastal strip; an OSM boundary relation clips it.
   "districts": squares of the real world, each turned and set down at a
                point on the map, the gaps blended.
 
@@ -2096,7 +2096,7 @@ def sea_zones(sea, hm, grid, level, tile=2048.0, step_rows=8, margin=24.0, cells
     numgrids * gridsize metre cells (retail: 16 x 2 = 32 m) and draws a cell
     only while its centre is within the camera's draw distance plus half its
     diagonal: past that the sea floor shows bare (32 m cells showed no sea
-    from Gaza's beach; 128 m ones, water in patches; 512 m ones, a missing
+    from a new map's beach; 128 m ones, water in patches; 512 m ones, a missing
     square here and there from a helicopter).  16 x 128 (2048 m cells)
     reaches about 1.45 km further, and a whole map's sea is 16 of them.  A cell with a corner in the zone is drawn whole,
     so keep the water a little under the lowest land.  [] without sea."""
@@ -2147,7 +2147,7 @@ def load_kit(plan, mod, log=print):
     """The plan's own models (its "kit": {"file": "models/kit.json", "retail":
     false}): (building kit, extras, geometry). The file maps a model name to
     {"kind", "base", "x", "z", "height"}, as a mod's models/*.new.json models
-    are made (a tool's output, e.g. the Gaza mod's tools/make_models.py).
+    are made (a tool's output, e.g. a mod's tools/make_models.py).
     Kinds house, block, tower and shed replace the retail kit's kind ("retail":
     true adds to it). extras: the other kinds (plants: palm, olive, citrus;
     rubble, mosque, tent, aid) as kind -> [(name, x, z, height)], and under
@@ -3227,7 +3227,7 @@ def _build(plan, mod, extra, extra_roads, log):
         objects, skipped = place_buildings(items, ground, kit=kit, limit=plan.get("max_buildings"))
     wrecked = set_wrecks(objects, plant_kit)
     if wrecked:
-        log(f"wrecks: {wrecked} buildings fall into Gaza rubble when destroyed")
+        log(f"wrecks: {wrecked} buildings fall into rubble when destroyed")
     use_geometry(objects, geometry)
     kinds = {}
     for o in objects:

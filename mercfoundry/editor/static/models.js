@@ -2,7 +2,7 @@
 // settings. A new model (a .glb on a game model's skeleton) gets a collision
 // box fitted to each of its pieces unless it keeps its base's own collision:
 // right for aircraft, whose base has tuned boxes (a box fitted round a rotor
-// held Gaza's extraction Black Hawk off the ground and its passengers out),
+// held a mod's extraction Black Hawk off the ground and its passengers out),
 // or uses its pieces' own triangles ("mesh": walls you walk inside). Its
 // shadow is the base's shadow mesh, or none. 0.437: pieces without
 // collision, joint positions, wheel models, locked models, and re-skins (a
@@ -70,7 +70,7 @@ export function createModels(ctx) {
         <label class="field" title="A joint's position from its parent, where the .glb moved it (one a line: joint = x, y, z)">Joints moved<textarea data-joints rows="2" placeholder="(as the base) e.g. turret = 0, 1.4, 0.2">${esc(jointsText(s.joints))}</textarea></label>
         <label class="check" title="A wheel model: drawn on the vehicle's centre line (x 0), as the game's wheels are"><input type="checkbox" data-centre ${s.centre_line ? 'checked' : ''}> Wheel (centre line)</label>` : ''}
         <label class="check" title="Also in locked.dsk: loaded with the map, not streamed (a model the game needs at once: the player's vehicle, a set piece)"><input type="checkbox" data-locked ${s.locked ? 'checked' : ''}> Always loaded</label>
-        <label class="field" title="Textures it draws instead of the base's (one a line: the base's texture = the mod's texture, from textures/)">Textures swapped<textarea data-tex rows="2" placeholder="(the base's) e.g. veh_hmmwv_body = gaza_hmmwv_idf">${esc(texText(s.textures))}</textarea></label>
+        <label class="field" title="Textures it draws instead of the base's (one a line: the base's texture = the mod's texture, from textures/)">Textures swapped<textarea data-tex rows="2" placeholder="(the base's) e.g. veh_hmmwv_body = mymod_hmmwv_body">${esc(texText(s.textures))}</textarea></label>
         <div class="buttons"><button data-save-more>Save these</button></div>
       </details></div>`;
   }
@@ -93,9 +93,9 @@ export function createModels(ctx) {
     html += `<details class="mdl-new"><summary><b>+ Re-skin a game model</b></summary>
         <p class="hint">The game model as it is (collision, skeleton, animation) under a new name, drawing the textures you name.
           Put the textures in textures/ (the Look pane, or your own .png files).</p>
-        <label class="sky-row"><span>New name</span><input id="mdl-copy-name" placeholder="e.g. gaza_veh_hmmwv_idf"></label>
+        <label class="sky-row"><span>New name</span><input id="mdl-copy-name" placeholder="e.g. mymod_veh_hmmwv"></label>
         <label class="sky-row"><span>Game model</span><input id="mdl-copy-base" placeholder="e.g. veh_hmmwv"></label>
-        <label class="field">Textures swapped (the base's = yours)<textarea id="mdl-copy-tex" rows="2" placeholder="veh_hmmwv_body = gaza_hmmwv_idf"></textarea></label>
+        <label class="field">Textures swapped (the base's = yours)<textarea id="mdl-copy-tex" rows="2" placeholder="veh_hmmwv_body = mymod_hmmwv_body"></textarea></label>
         <div class="buttons"><button id="mdl-copy">Make it</button></div>
       </details>
       <input id="models-filter" type="search" value="${esc(st.filter)}" placeholder="find a model or its base, e.g. blackhawk">

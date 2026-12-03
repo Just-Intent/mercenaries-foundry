@@ -11665,7 +11665,7 @@
     "Stream_AllocateBuffer"
    ],
    "evidence": [
-    "retail code: StreamQueue_Issue's +0x3C0 callback in the frozen game's stack; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): the caller of Heap_Allocate there"
+    "retail code: StreamQueue_Issue's +0x3C0 callback in the frozen game's stack; live test (2026-11-18, hangsnap of a frozen game on a big new map): the caller of Heap_Allocate there"
    ],
    "file": "RsMain.cpp",
    "file_evidence": "direct",
@@ -11975,7 +11975,7 @@
     "ActorMemory_WriteReport"
    ],
    "evidence": [
-    "retail code: the section strings 0x2F4634-0x2F48BC; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): the file it wrote"
+    "retail code: the section strings 0x2F4634-0x2F48BC; live test (2026-11-18, hangsnap of a frozen game on a big new map): the file it wrote"
    ],
    "file": "RsMain.cpp",
    "file_evidence": "between",
@@ -11988,7 +11988,7 @@
     "OutOfMemory_WritePoiDump"
    ],
    "evidence": [
-    "retail code: the string at 0x2F4988; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): PoiDump.htm was rewritten every few seconds while the game was frozen"
+    "retail code: the string at 0x2F4988; live test (2026-11-18, hangsnap of a frozen game on a big new map): PoiDump.htm was rewritten every few seconds while the game was frozen"
    ],
    "file": "RsMain.cpp",
    "file_evidence": "between",
@@ -12615,7 +12615,7 @@
    ],
    "file": "RsMainStateGame.cpp",
    "file_evidence": "between",
-   "notes": "Loads the level's layer, then template_weapons, template_humans, template_vehicles, template_ruin and template_misc (with 0x413FC9 set: Utility_ReadLevelFile loads at once), then 0x17F490. Live test (2026-11-18, the Gaza mod's new map): a template_vehicles template spawned there, a template_vehicles_ch3 one wasn't loaded.",
+   "notes": "Loads the level's layer, then template_weapons, template_humans, template_vehicles, template_ruin and template_misc (with 0x413FC9 set: Utility_ReadLevelFile loads at once), then 0x17F490. Live test (2026-11-18, a mod's new map): a template_vehicles template spawned there, a template_vehicles_ch3 one wasn't loaded.",
    "signature": "void __cdecl Level_Load(const char *level, const char *layer)"
   },
   {
@@ -14964,7 +14964,7 @@
     "Heap_AllocRetrying"
    ],
    "evidence": [
-    "retail code: the loop; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): the game thread sat in it, the handlers running on each try"
+    "retail code: the loop; live test (2026-11-18, hangsnap of a frozen game on a big new map): the game thread sat in it, the handlers running on each try"
    ],
    "notes": "Tries Heap_TryAlloc; while it fails, runs the out-of-memory handlers (OutOfMemory_RunHandlers on g_OutOfMemoryHandlers) and tries again, with no limit: out of memory, the game stops here.",
    "signature": "void * __cdecl Heap_AllocRetrying(int size, const void *tag, int flags)"
@@ -15798,7 +15798,7 @@
     "StreamQueue_Issue"
    ],
    "evidence": [
-    "retail code: the ring arithmetic (and 0x8000003F), shl 0xB of the sector count, the 0x7D000 limit; live test (2026-11-18, hangsnap of a frozen game on the Gaza mod's map): on the stack under the allocation retry"
+    "retail code: the ring arithmetic (and 0x8000003F), shl 0xB of the sector count, the 0x7D000 limit; live test (2026-11-18, hangsnap of a frozen game on a big new map): on the stack under the allocation retry"
    ],
    "notes": "Starts the next queued read: a 64-entry ring (+0x04 read index, +0x08 write index, entries from +0x0C), sizes in 2 KB sectors, at most 0x7D000 bytes in flight (+0x3B0 reads, +0x3B4 bytes); the buffer comes from the callback at +0x3C0.",
    "signature": "int __thiscall StreamQueue_Issue(StreamQueue *this)"

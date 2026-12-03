@@ -204,11 +204,11 @@ class TracksCueTest(unittest.TestCase):
         data = GAME_AMBIENT.read_bytes()
         bank = xsb.parse(data)
         template = bank.cue("city_dense_dist_war")
-        out = xsb.add_cues(data, [("gaza_city", 80, 0, template.sound), ("gaza_market", 81, 0, template.sound)])
+        out = xsb.add_cues(data, [("mymod_city", 80, 0, template.sound), ("mymod_market", 81, 0, template.sound)])
         new = xsb.parse(out)
         self.assertEqual(new.problems, [])
         self.assertEqual(xsb.crc(out), struct.unpack_from("<H", out, 6)[0])
-        for name, wave in (("gaza_city", 80), ("gaza_market", 81)):
+        for name, wave in (("mymod_city", 80), ("mymod_market", 81)):
             s = new.sounds[new.cue(name).sound]
             self.assertEqual((s.kind, s.waves), ("tracks", [("ambient", wave)]))
         for c in bank.cues:                  # the game's own are unchanged
@@ -218,7 +218,7 @@ class TracksCueTest(unittest.TestCase):
 class RuntimeControlTest(unittest.TestCase):
     """Banks with runtime controls (the helicopter banks' rotor_speed, stick
     and damage): they stay last and find their curves after a cue is added
-    (0.306: Gaza's vh_lbird lost them and entering a helicopter crashed)."""
+    (0.306: a mod's vh_lbird lost them and entering a helicopter crashed)."""
 
     def bank_with_controls(self):
         base = bytearray(make_xsb(["fx"], [("engine", 0), ("one", 1)],

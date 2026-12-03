@@ -429,7 +429,7 @@ def road_lines(mod, map_name):
             for r in doc.get("roads") or [] if len(r.get("points") or []) >= 2]
 
 
-# traffic as Gaza's tools lay it (tools/make_traffic.py, make_peds.py): cars one
+# traffic as a mod's tools lay it (tools/make_traffic.py, make_peds.py): cars one
 # lane each way on the right, walkers just inside each kerb
 TRAFFIC_KINDS = {
     "cars": {"step": 40.0, "per_path": 9, "join": 22.0, "width": 6, "prefix": "t",
@@ -627,7 +627,7 @@ def save_traffic_zone(mod, layer, zone, spec, delete=False):
     """A traffic zone's settings in encounters/<layer>.json "traffic": spec
     {density, urgency, civ_density, encounter?, squad?, spawn: [{template,
     weight}]}: empty values are left out; spawn entries of weight 1 are
-    written as the template's name alone (as Gaza's tools write them); other
+    written as the template's name alone (as a mod's tools write them); other
     keys the zone has stay. delete: the zone and its routes (paths
     t_/p_<zone>_*) go."""
     from .. import encounters

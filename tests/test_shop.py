@@ -25,13 +25,13 @@ def doc(*items):
 
 class ShopTest(unittest.TestCase):
     def items(self, *its):
-        return shop.items("maps/gaza.json", "gaza", doc(*its))
+        return shop.items("maps/newmap.json", "newmap", doc(*its))
 
     def test_names_and_unlocks(self):
         it = self.items({"id": "hermes", "from": "template_support_p_surgicalstrike", "name": "Hermes",
                          "price": 90000, "unlock": "intel spades 80"})[0]
-        self.assertEqual(it["weapon"], "template_support_gaza_hermes")
-        self.assertEqual(it["ammo"], "template_sam_gaza_hermes")
+        self.assertEqual(it["weapon"], "template_support_newmap_hermes")
+        self.assertEqual(it["ammo"], "template_sam_newmap_hermes")
         self.assertEqual(it["unlock"], ("intel", "spades", 80))
         self.assertEqual(shop.parse_unlock("w", "after sw_mafia20"), ("after", "sw_mafia20"))
         self.assertEqual(shop.parse_unlock("w", None), ("start",))
@@ -44,22 +44,22 @@ class ShopTest(unittest.TestCase):
 
     def test_template_entries(self):
         its = self.items({"id": "hermes", "from": "template_support_p_surgicalstrike", "name": "Hermes",
-                          "price": 90000, "aircraft": "template_gaza_hermes"},
+                          "price": 90000, "aircraft": "template_newmap_hermes"},
                          {"id": "taxi", "from": "template_support_deliverStolenCivCar", "name": "Taxi",
-                          "price": 15000, "load": "template_gaza_taxi_empty"})
-        known = {"template_gaza_hermes", "template_gaza_taxi_empty"}
+                          "price": 15000, "load": "template_newmap_taxi_empty"})
+        known = {"template_newmap_hermes", "template_newmap_taxi_empty"}
         out = shop.template_entries(its, shop.catalogue_blocks(GAME_INI), props_of, lambda t: t.lower() in known)
         ammo, weapon = out[0], out[1]
-        self.assertEqual(ammo, {"template": "template_sam_p_surgicalstrike", "as": "template_sam_gaza_hermes",
-                                "set": {"MonetaryCost": "90000", "AirstrikeName": "template_gaza_hermes"}})
-        self.assertEqual(weapon["set"]["Ammo"], "template_sam_gaza_hermes")
+        self.assertEqual(ammo, {"template": "template_sam_p_surgicalstrike", "as": "template_sam_newmap_hermes",
+                                "set": {"MonetaryCost": "90000", "AirstrikeName": "template_newmap_hermes"}})
+        self.assertEqual(weapon["set"]["Ammo"], "template_sam_newmap_hermes")
         self.assertEqual(weapon["set"]["HudTextureName"], "SupportIconX1Y2")
-        self.assertEqual(out[2]["set"]["spawnObjectTemplateName"], "template_gaza_taxi_empty")
+        self.assertEqual(out[2]["set"]["spawnObjectTemplateName"], "template_newmap_taxi_empty")
         self.assertEqual(its[1]["category"], "Vehicle")
         self.assertEqual(its[1]["picture"], "shop_civcar")
         # an airstrike's aircraft on a delivery, a missing load, a non-shop "from"
         bad = self.items({"id": "x", "from": "template_support_deliverStolenCivCar", "name": "X", "price": 1,
-                          "aircraft": "template_gaza_hermes"})
+                          "aircraft": "template_newmap_hermes"})
         with self.assertRaises(ValueError):
             shop.template_entries(bad, shop.catalogue_blocks(GAME_INI), props_of, lambda t: True)
         bad = self.items({"id": "x", "from": "template_support_deliverStolenCivCar", "name": "X", "price": 1,
@@ -77,25 +77,25 @@ class ShopTest(unittest.TestCase):
         text = shop.catalogue_text(GAME_INI, its)
         blocks = shop.catalogue_blocks(text)
         self.assertEqual(len(blocks), 3)
-        self.assertEqual(blocks[2]["Template_object_name"], "template_support_gaza_hermes")
+        self.assertEqual(blocks[2]["Template_object_name"], "template_support_newmap_hermes")
         self.assertEqual(blocks[2]["DefaultPrice"], "90000")
         self.assertIn("\r\n", text)
         s = shop.strings(its)
-        self.assertEqual(s["support.gaza.hermes"], "Hermes")
-        self.assertEqual(s["shop.gaza.hermes.short"], "A drone.")
-        self.assertEqual(s["shop.gaza.hermes.long"], "A drone.")
-        lua = shop.lua("foundry_gaza_", "gaza", its)
-        self.assertIn("Foundry_MapShop('template_support_gaza_hermes')", lua)
+        self.assertEqual(s["support.newmap.hermes"], "Hermes")
+        self.assertEqual(s["shop.newmap.hermes.short"], "A drone.")
+        self.assertEqual(s["shop.newmap.hermes.long"], "A drone.")
+        lua = shop.lua("foundry_newmap_", "newmap", its)
+        self.assertIn("Foundry_MapShop('template_support_newmap_hermes')", lua)
         self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_done_sw_allies21')", lua)
         # unlocked as often as the shop's own list lacks it (a load replaces the list)
-        self.assertIn("foundry_gaza_ShopUnlock('template_support_gaza_hermes')", lua)
+        self.assertIn("foundry_newmap_ShopUnlock('template_support_newmap_hermes')", lua)
         self.assertIn("if Foundry_ShopUnlocked then have = Foundry_ShopUnlocked(t) end", lua)
         # what the save unlocked before is restored as Shop() runs, not 2 s in
         # (a trip's store looked empty until the first look)
-        body = lua[lua.index("function foundry_gaza_Shop()"):]
+        body = lua[lua.index("function foundry_newmap_Shop()"):]
         body = body[:body.index("Event_RelativeTimer")]
-        self.assertIn("Foundry_ShopRestore('template_support_gaza_hermes')", body)
-        self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_shop_template_support_gaza_hermes')", body)
+        self.assertIn("Foundry_ShopRestore('template_support_newmap_hermes')", body)
+        self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_shop_template_support_newmap_hermes')", body)
         from mercfoundry import luacheck
         self.assertEqual(luacheck.check(lua), [])
         with self.assertRaises(ValueError):
@@ -103,7 +103,7 @@ class ShopTest(unittest.TestCase):
         # the game's lock is left alone unless "open": then Foundry Console opens it here only
         self.assertNotIn("Shop_SetShopLocked", lua)
         self.assertNotIn("Foundry_MapShopOpen", lua)
-        self.assertIn("Foundry_MapShopOpen()", shop.lua("foundry_gaza_", "gaza", its, True))
+        self.assertIn("Foundry_MapShopOpen()", shop.lua("foundry_newmap_", "newmap", its, True))
         self.assertEqual(shop.is_open("w", {"shop": {"open": True, "items": []}}), (True, "ignore"))
         self.assertFalse(shop.is_open("w", {"shop": {"items": []}}))
         with self.assertRaises(ValueError):
@@ -115,18 +115,18 @@ class ShopTest(unittest.TestCase):
         for bad in ({"open": True, "mood": "friendly"}, {"mood": "game"}):
             with self.assertRaises(ValueError):
                 shop.is_open("w", {"shop": bad})
-        ruled = shop.lua("foundry_gaza_", "gaza", its, rule)
+        ruled = shop.lua("foundry_newmap_", "newmap", its, rule)
         self.assertEqual(luacheck.check(ruled), [])
-        fn = ruled[ruled.index("function foundry_gaza_ShopOpenRule()"):]
+        fn = ruled[ruled.index("function foundry_newmap_ShopOpenRule()"):]
         fn = fn[:fn.index("\nend\n")]
         self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_done_sw_mafia20')", fn)
         self.assertIn("Foundry_MapShopOpen('game')", fn)
         self.assertIn("Foundry_MapShopLock()", fn)
-        for f in ("function foundry_gaza_Shop()", "function foundry_gaza_ShopUnlocks()"):
+        for f in ("function foundry_newmap_Shop()", "function foundry_newmap_ShopUnlocks()"):
             body = ruled[ruled.index(f):]
-            self.assertIn("foundry_gaza_ShopOpenRule()", body[:body.index("\nend\n")])
-        self.assertIn("Foundry_MapShopOpen()", shop.lua("foundry_gaza_", "gaza", its, (True, "ignore")))
-        self.assertIn("Foundry_MapShopOpen('game')", shop.lua("foundry_gaza_", "gaza", its, (True, "game")))
+            self.assertIn("foundry_newmap_ShopOpenRule()", body[:body.index("\nend\n")])
+        self.assertIn("Foundry_MapShopOpen()", shop.lua("foundry_newmap_", "newmap", its, (True, "ignore")))
+        self.assertIn("Foundry_MapShopOpen('game')", shop.lua("foundry_newmap_", "newmap", its, (True, "game")))
 
     def test_load_list(self):
         text = "[model]\r\nload a\r\n\r\n[texture]\r\nload shop_x\r\n"

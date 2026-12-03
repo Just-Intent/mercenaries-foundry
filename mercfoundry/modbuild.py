@@ -720,8 +720,8 @@ def map_copies(map_file):
     """0.441: maps/<map>.json "use_copies": the map's template copies its
     missions, encounters and challenges name in place of the game's templates.
     true: each copy named template_<map>_<rest> stands for template_<rest>
-    (as Gaza's tools name them); or {"template_nk_soldier":
-    "template_gaza_nk_soldier", ...}. {} when the map has no such rule."""
+    (as a mod's tools name them); or {"template_nk_soldier":
+    "template_mymod_nk_soldier", ...}. {} when the map has no such rule."""
     try:
         mtime = map_file.stat().st_mtime
     except OSError:
@@ -984,7 +984,7 @@ def _also_locked(data, key, mr, sr, spec_doc, where, result, name):
     """models/<name>.new.json "locked": true (0.356) also puts the new model in
     locked.dsk, as retail keeps every vehicle and every moving prop (657
     models: aircraft, cars, gates, fences, lamps, debris) in locked.dsk beside
-    streamed.dsk. Gaza's extraction Black Hawk, a copy of allies_veh_blackhawk
+    streamed.dsk. A mod's extraction Black Hawk, a copy of allies_veh_blackhawk
     in streamed.dsk alone, hovered 3-5 m over a physics body that sat on the
     ground. Locked models stay loaded: use it for what moves."""
     want = spec_doc.get("locked", False)
@@ -1011,8 +1011,8 @@ def model_word_follows(inst):
     names the geometry it draws (or it has none). Otherwise the word is the
     kind of thing the game knows it as: retail's soldier is
     allies_hum_soldier drawing allies_hum_mgsoldier, its extraction
-    helicopter allies_veh_blackhawkextr drawing allies_veh_blackhawk. Gaza's
-    copies that moved the word to their new model couldn't be shot (the IDF
+    helicopter allies_veh_blackhawkextr drawing allies_veh_blackhawk. A mod's
+    copies that moved the word to their new model couldn't be shot (its
     soldiers) or wouldn't land (the extraction Black Hawk; 0.237)."""
     geo = next((str(v) for k, v in inst.get("properties") or [] if str(k).lower() == "geometryfile"), "")
     return not geo or str(inst.get("model") or "").lower() == geo.lower()
@@ -1173,7 +1173,7 @@ def _trim_like_loads(data, more, own_layers):
 
 # The template layers the level loader (Level_Load, 0x184890) reads for every
 # level, and the one a new map's own script loads (map_script): their
-# templates are there already (tried in game on the Gaza map, 2026-11-18: a
+# templates are there already (tried in game on a big new map, 2026-11-18: a
 # template_vehicles one spawned, a template_vehicles_ch3 one wasn't loaded).
 LEVEL_TEMPLATE_LAYERS = ("template_weapons", "template_humans", "template_vehicles", "template_ruin", "template_misc")
 NEW_MAP_TEMPLATE_LAYERS = LEVEL_TEMPLATE_LAYERS + ("template_vehicles_ch2",)
@@ -1505,7 +1505,7 @@ def _apply_encounters(data, folder, result):
             # a map's own layer (sw, nw): its list loads the whole map, terrain
             # and all; and an HQ's briefing templates (template_hq-<faction>)
             # load its whole room. Take only what this object needs (0.237's
-            # exit cubes brought the allies' whole HQ to Gaza, four times, and
+            # exit cubes brought the allies' whole HQ to a new map, four times, and
             # the game crashed drawing on arrival)
             return _object_loads(obj, lists[layer], archives)
         return lists[layer]
@@ -2258,7 +2258,7 @@ def _usable_chairs(data, result):
     """Each interior's chair (maps json "interiors" "chair" "object") made
     usable as retail's HQ chairs are (template_hq-<faction>-chair:
     objectType building, isusable TRUE): a static prop never shows a use
-    prompt, so a player seated in it could never stand up (Gaza's chairs,
+    prompt, so a player seated in it could never stand up (a mod's chairs,
     copies of a static tent, did that)."""
     want = {}
     for m, inside in (getattr(data, "new_map_interiors", {}) or {}).items():
@@ -2376,7 +2376,7 @@ def _apply_map_layers(data, result):
 # Every path a level loads (its own path record and each layer's) goes in one
 # table of 2048 slots (made at 0x205427; filled by the path class's register
 # method 0x124850 -> 0x2054C0). Adding a name probes for a free slot with no
-# limit (0x1F2A60), so the 2048th path hangs the load for ever: Gaza did, at
+# limit (0x1F2A60), so the 2048th path hangs the load for ever: a big map did, at
 # 2,771 paths (2026-11-18). Retail's biggest path record has 150. It's a
 # table of its own: named objects aren't in it. MAP_PATH_ROOM is kept free
 # for paths mission layers load later.
@@ -2407,7 +2407,7 @@ def _count_paths(data, layer):
 
 # Traffic routes (paths named t_<zone>_<id> for vehicles, p_<zone>_<id> for
 # walkers) join their zones only up to the game's 1,024; the rest never do
-# (Gaza's car lanes, after 1,020 walker routes, stayed empty: "0 of 1024 routes").
+# (a big map's car lanes, after 1,020 walker routes, stayed empty: "0 of 1024 routes").
 ROUTE_CAP = 1024
 _ROUTE = re.compile(r"(?i)^[tp]_[^_]+_")
 
@@ -2466,7 +2466,7 @@ def _check_map_paths(data, result):
 
 # A model's geometry (its segments record's CSEG) is unpacked into one block
 # of the game's main heap when it streams in. Retail keeps nearly all of it
-# under 138 KB (vehicles and the C-17 aside); Gaza's 158 KB block, on a heap
+# under 138 KB (vehicles and the C-17 aside); a mod's 158 KB block, on a heap
 # whose largest gap was 138 KB, froze the game waiting for memory forever.
 BIG_GEOMETRY = 131_072
 
@@ -2507,8 +2507,8 @@ def _check_models_exist(data, result):
     the mod builds. A character placed with a model that doesn't exist still
     spawns: the game draws a stand-in, and once the actor wakes (about 220 m
     away) animating its skeleton on the stand-in wrote out of bounds and
-    crashed the game later in unrelated places (Gaza's number cards, whose
-    models/gaza_card_*.new.json had gone missing: nine crashes)."""
+    crashed the game later in unrelated places (a mod's number cards, whose
+    models/mymod_card_*.new.json had gone missing: nine crashes)."""
     from . import encounters
     LIST = name_hash("list")
     known = {r.key for _, r in data.records(model.MODEL)} | \
@@ -2549,7 +2549,7 @@ def _check_models_exist(data, result):
 def _check_animation_tables(data, result):
     """An object a mod places with an AnimationTable its level doesn't load
     still spawns; when it wakes, the game animates it with no table (or a
-    stale one) and writes past what it has: Gaza's face-card men, copies of
+    stale one) and writes past what it has: a mod's face-card men, copies of
     template_c3_CARD with sw_china3's clubs_facecards, scribbled index pairs
     (FFFF00xx) over the game's memory. Each new layer's objects: the table in
     the layer's own list, its map's list or a layer that loads with the map,
@@ -2620,7 +2620,7 @@ def _check_animation_tables(data, result):
     # An animation table drives joints by their order in the skeleton it was
     # made for: a model whose skeleton differs (another character's, even
     # with the same joints in another order: nk_hum_clubqueencard and
-    # nk_hum_clubncard from joint 7) gets the wrong bones, and Gaza's
+    # nk_hum_clubncard from joint 7) gets the wrong bones, and a mod's
     # face-card men (clubncard copies with clubs_facecards) were where its
     # crashes were. Each table a mod pairs with a model: the model's
     # skeleton should be one retail uses that table with.
@@ -3182,7 +3182,7 @@ BIG_TEXTURE = 524_372
 def _warn_big_texture(result, where, size):
     """The game streams each texture through its main heap in one piece: on a
     full heap a gap that big may not be free, and the game then waits for memory
-    forever (seen on Gaza with a 1024x1024 texture)."""
+    forever (seen on a new map with a 1024x1024 texture)."""
     if size > BIG_TEXTURE:
         result.warnings.append(
             f"{where}: {size // 1024} KB built, more than any retail texture but one "
@@ -3307,7 +3307,7 @@ def _new_animtables(data, folder, result):
         return
     tables = {r.key: (a, r) for a, r in data.records(animtable.ANIMTABLE)}
     LIST = name_hash("list")
-    # a fallback may be another of the mod's new tables (gaza_press -> gaza_civilian)
+    # a fallback may be another of the mod's new tables (mymod_press -> mymod_civilian)
     own = {name_hash(p.name[:-len(".new.json")]) for p in specs}
     for f in specs:
         name = f.name[:-len(".new.json")]
@@ -3451,8 +3451,8 @@ def _new_animtables(data, folder, result):
         # loaded where the base is: in the template layer every level loads
         # (LEVEL_TEMPLATE_LAYERS: template_humans has the people's tables)
         # when the base is there, only there; otherwise in each list that
-        # loads the base. 0.253-0.254 added it to all 79 of Gaza's lists
-        # loading nk_civilian (and Gaza crashed drawing its first frame)
+        # loads the base. 0.253-0.254 added it to all 79 of a mod's lists
+        # loading nk_civilian (and that map crashed drawing its first frame)
         lists = 0
         loaded_clips = set()
         always = {name_hash(n) for n in LEVEL_TEMPLATE_LAYERS}
@@ -3626,7 +3626,7 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
              # 0.364: the player's money back. Retail's maps call
              # Utility_LoadPlayerData in global's ScriptInit, which sets it from
              # the script value PlayerMoney (0x189490; Utility_SavePlayerData
-             # and every save write it); a new map never did, so on Gaza the
+             # and every save write it); a new map never did, so on a new map the
              # player kept a new actor's $0 after a load or a trip. Only the
              # money: the rest of the player data holds the faction relations,
              # which the map's own moods swap
@@ -4875,9 +4875,9 @@ def _texture_names(data):
 
 
 # Retail's triangle-mesh collision stays at 404 triangles or fewer (226
-# shapes; craters, rocks, vehicles). Gaza's two physics failures, a freeze
+# shapes; craters, rocks, vehicles). A big mod's two physics failures, a freeze
 # (0.291) and a crash (0.400) in the same collision routine (0x1AA640), came
-# beside its largest meshes (gaza_rubble_b 1,440, gaza_rubble_c 1,210).
+# beside its largest meshes (mymod_rubble_b 1,440, mymod_rubble_c 1,210).
 MESH_TRIANGLES = 400
 
 
@@ -4939,7 +4939,7 @@ def simplify_mesh(verts, tris, most):
 
 # a spinning rotor's pieces: thicker along the spin axis than this share of
 # their reach wobble as they turn (retail's are at most 0.21: the Black Hawk's
-# drooping main blades; Gaza's flat UH-60 tail rotor on its 12-degree canted
+# drooping main blades; a mod's flat UH-60 tail rotor on its 12-degree canted
 # axis was 0.43, "like a broken fan")
 ROTOR_WOBBLE = 0.3
 
@@ -5504,7 +5504,7 @@ def _trim_map_skies(data, folder, result):
                                       f"(its own sky doesn't use them)")
 
 
-# Gaza (2026-11-18), a dense new map: no freezes reported at 13.2 MB of listed
+# A dense new map (2026-11-18): no freezes reported at 13.2 MB of listed
 # textures; froze waiting for memory at 18-19 MB and at 24 MB.
 MAP_TEXTURE_BUDGET = 14_000_000
 
@@ -5534,7 +5534,7 @@ def _map_texture_total(data, folder, result):
         result.changes.append(f"map {name}: its list loads {len(names)} textures, {total / 1e6:.1f} MB")
         if total > MAP_TEXTURE_BUDGET:
             result.warnings.append(
-                f"maps/{name}.json: its list loads {total / 1e6:.1f} MB of textures. The Gaza map froze "
+                f"maps/{name}.json: its list loads {total / 1e6:.1f} MB of textures. A big new map froze "
                 f"waiting for memory at 18 MB and more and ran at 13 MB; keep a dense map under "
                 f"{MAP_TEXTURE_BUDGET / 1e6:.0f} MB (smaller skins on vehicles seen only from afar)")
 
@@ -5791,7 +5791,7 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
                     if own:
                         # "own_moods" too: the maps step, later, records it,
                         # so foundry_layers was written without the game's
-                        # moods put back (SW and Gaza shared one set, 0.301)
+                        # moods put back (SW and a new map shared one set, 0.301)
                         data.map_own_moods = getattr(data, "map_own_moods", set())
                         data.map_own_moods.add(mf.stem.lower())
             has_global = any(r.key == name_hash("global") for _, r in data.records(SCRIPT))

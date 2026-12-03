@@ -1137,7 +1137,7 @@ def main(argv=None):
     s.add_argument("--tool", help="hangsnap.exe to run (default: tools/hangsnap/out/hangsnap.exe, built on first use)")
     s = add("logs", cmd_logs, "gather a game folder's logs into one zip to send for diagnosis")
     s.add_argument("game", help="the game folder (with Mercenaries Recompiled.exe)")
-    s.add_argument("--out", help='folder for the zip (default: <game>/Logs for Claude)')
+    s.add_argument("--out", help='folder for the zip (default: <game>/Foundry Logs)')
     s.add_argument("--open", action="store_true", help="open the folder afterwards")
     s = add("capture-tour", cmd_capture_tour, "write capture_tour.txt: the points the developer menu's Capture tour photographs")
     s.add_argument("decals", nargs="?", help="a decals file whose roads' junctions (or extent, with --grid) to use")

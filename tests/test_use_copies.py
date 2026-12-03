@@ -16,7 +16,7 @@ class UseCopiesTests(unittest.TestCase):
             (root / sub).mkdir()
         (root / "maps" / "isle.json").write_text(json.dumps({"use_copies": rule, "templates": [
             {"template": "template_nk_soldier", "as": "template_isle_nk_soldier", "set": {}},
-            {"template": "template_china_jeep", "as": "template_hamas_technical", "set": {}}]}), encoding="utf-8")
+            {"template": "template_china_jeep", "as": "template_mymod_technical", "set": {}}]}), encoding="utf-8")
         return root
 
     def write(self, root, sub, doc):
@@ -39,9 +39,9 @@ class UseCopiesTests(unittest.TestCase):
 
     def test_explicit_copies_and_bad_rules(self):
         with tempfile.TemporaryDirectory() as d:
-            root = self.mod(d, {"template_china_jeep": "template_hamas_technical"})
+            root = self.mod(d, {"template_china_jeep": "template_mymod_technical"})
             out = modbuild._doc(self.write(root, "encounters", {"map": "ISLE", "squads": [["template_china_jeep", 2]]}))
-            self.assertEqual(out["squads"], [["template_hamas_technical", 2]])
+            self.assertEqual(out["squads"], [["template_mymod_technical", 2]])
         with tempfile.TemporaryDirectory() as d:
             root = self.mod(d, {"template_china_jeep": "template_nope"})
             with self.assertRaises(ValueError):

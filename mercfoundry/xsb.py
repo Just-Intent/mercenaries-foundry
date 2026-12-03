@@ -41,7 +41,7 @@ cleanly this way):
         Every one of the 113 retail banks fits this exactly (23 have
         controls). A bank that grows must move them, or the game reads
         garbage when a script or the engine sets one (0.306: entering a
-        helicopter with Gaza's vh_lbird crashed in XACT, 0x27FA56).
+        helicopter with a mod's vh_lbird crashed in XACT, 0x27FA56).
 """
 import re
 import struct

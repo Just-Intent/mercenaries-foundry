@@ -374,7 +374,7 @@ class MissionTests(unittest.TestCase):
             missions.objectives_script("sw_allies11", {"objectives": [{"type": "use", "prompt": "x"}]}, lambda squad: [])
 
     def test_verify_a_deck_card(self):
-        doc = {"objectives": [{"type": "verify", "text": "Verify the Jack", "targets": ["gaza_jack"], "blip": "clubs",
+        doc = {"objectives": [{"type": "verify", "text": "Verify the Jack", "targets": ["newmap_jack"], "blip": "clubs",
                                "card": "J", "suit": "clubs", "bounty": 200000}]}
         lua = missions.objectives_script("sw_mafia21", doc, lambda squad: [])
         self.assertIn("suit = 'clubs', rank = 11, cardpay = 200000", lua)
@@ -393,7 +393,7 @@ class MissionTests(unittest.TestCase):
                                            lambda squad: [])
 
     def test_contract_requires_cards(self):
-        doc = {"title": "The Shadow", "map": "gaza", "contact": {"interior": "allies"},
+        doc = {"title": "The Shadow", "map": "newmap", "contact": {"interior": "allies"},
                "requires_cards": {"suit": "clubs", "cards": ["J", "Q", "K"]}}
         c, _ = missions.contract("sw_allies22", doc, "t", "d")
         self.assertEqual(c["requires_cards"], ["clubs11", "clubs12", "clubs13"])
@@ -407,7 +407,7 @@ class MissionTests(unittest.TestCase):
 
     def test_return_to(self):
         from mercfoundry import luacheck
-        doc = {"title": "The Shadow", "map": "gaza", "contact": {"interior": "allies", "briefing": ["Go."]},
+        doc = {"title": "The Shadow", "map": "newmap", "contact": {"interior": "allies", "briefing": ["Go."]},
                "return_to": "allies"}
         c, _ = missions.contract("sw_allies21", doc, "t", "d")
         spot, _ = missions.contract("sw_allies23", dict(doc, return_to={"position": [1, 2, 3], "heading": 90}), "t", "d")
@@ -423,20 +423,20 @@ class MissionTests(unittest.TestCase):
         self.assertIn("bFoundryReturning = 1 Event_RelativeTimer('foundry_BackOut'", ret)
         self.assertIn("function foundry_BackIn() Cinematic_FadeIn(0.5) bFoundryReturning = nil end", lua)
         from mercfoundry import shop, luarun
-        its = [{"weapon": "template_support_gaza_hermes", "unlock": ("after", "sw_allies21")}]
+        its = [{"weapon": "template_support_newmap_hermes", "unlock": ("after", "sw_allies21")}]
         unlocked = []
         it = luarun.Interpreter()
         it.globals["Utility_ReadNumberFromScribbleMemory"] = lambda k, *_: [1 if k.startswith("foundry_done_") else None]
         it.globals["Utility_WriteNumberToScribbleMemory"] = lambda *a: None
         it.globals["Event_RelativeTimer"] = lambda *a: None
         it.globals["Shop_UnlockItem"] = lambda t, *_: unlocked.append(t)
-        it.run(shop.lua("foundry_gaza_", "gaza", its), "shop")
+        it.run(shop.lua("foundry_newmap_", "newmap", its), "shop")
         it.globals["bFoundryReturning"] = 1
-        it.call("foundry_gaza_ShopUnlocks")
+        it.call("foundry_newmap_ShopUnlocks")
         self.assertEqual(unlocked, [])                                   # held while the return is under way
         it.globals["bFoundryReturning"] = None
-        it.call("foundry_gaza_ShopUnlocks")
-        self.assertEqual(unlocked, ["template_support_gaza_hermes"])     # then unlocked
+        it.call("foundry_newmap_ShopUnlocks")
+        self.assertEqual(unlocked, ["template_support_newmap_hermes"])     # then unlocked
         for bad in ("nk", {"position": [1, 2]}, 5):
             with self.assertRaises(ValueError):
                 missions.contract("sw_allies21", dict(doc, return_to=bad), "t", "d")
@@ -444,7 +444,7 @@ class MissionTests(unittest.TestCase):
 
     def test_closes_after(self):
         from mercfoundry import luacheck
-        doc = {"title": "Clubs one", "map": "gaza", "contact": {"interior": "allies", "briefing": ["Go."]},
+        doc = {"title": "Clubs one", "map": "newmap", "contact": {"interior": "allies", "briefing": ["Go."]},
                "closes_after": "sw_allies21"}
         c, _ = missions.contract("sw_allies20", doc, "t", "d")
         self.assertEqual(c["closes_after"], ["sw_allies21"])
@@ -458,34 +458,34 @@ class MissionTests(unittest.TestCase):
 
     def test_placed_giver_into_the_hq_room(self):
         from mercfoundry import luacheck
-        doc = {"title": "The Shadow", "map": "gaza", "contact": {
+        doc = {"title": "The Shadow", "map": "newmap", "contact": {
             "interior": "allies", "position": [10, 2, 30], "marker": "none", "name": "Ace Contract",
             "briefing": ["Find him."]}}
         c, _ = missions.contract("sw_allies21", doc, "t", "d")
-        self.assertEqual((c["interior"], c["map"], c["target_type"]), ("allies", "gaza", None))
+        self.assertEqual((c["interior"], c["map"], c["target_type"]), ("allies", "newmap", None))
         lua = missions.contracts_script([c])
         self.assertEqual(luacheck.check(lua), [])
         use = lua[lua.index("function foundry_Use_sw_allies21()"):]
         use = use[:use.index("\nend")]
-        self.assertIn("foundry_gaza_HqEnterFor('allies', 'sw_allies21', 'foundry_contact_sw_allies21')", use)
+        self.assertIn("foundry_newmap_HqEnterFor('allies', 'sw_allies21', 'foundry_contact_sw_allies21')", use)
         self.assertNotIn("QuestionBox", use)
         self.assertIn("if c.interior and not c.px then", lua)
-        room = missions.interiors_lua("foundry_gaza_", {})
-        self.assertIn("function foundry_gaza_HqEnterFor(f, id, giver)", room)
-        self.assertIn("local bMine = (foundry_gaza_HqOnly and c.id == foundry_gaza_HqOnly) or "
-                      "(not foundry_gaza_HqOnly and not c.px)", room)
+        room = missions.interiors_lua("foundry_newmap_", {})
+        self.assertIn("function foundry_newmap_HqEnterFor(f, id, giver)", room)
+        self.assertIn("local bMine = (foundry_newmap_HqOnly and c.id == foundry_newmap_HqOnly) or "
+                      "(not foundry_newmap_HqOnly and not c.px)", room)
 
     def test_card_man_appears_with_his_objective(self):
         from mercfoundry import luacheck
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "z1"},
-                              {"type": "verify", "text": "Verify the Jack", "targets": ["gaza_card_clubs11"],
+                              {"type": "verify", "text": "Verify the Jack", "targets": ["newmap_card_clubs11"],
                                "card": "J", "suit": "clubs"}],
-               "waves": [{"when": "starts:2", "objects": ["gaza_card_clubs11"]},
+               "waves": [{"when": "starts:2", "objects": ["newmap_card_clubs11"]},
                          {"when": "starts:2", "squad": "enc:Runner"}],
                "fail": [{"type": "escapes", "squad": "enc:Runner", "zone": "away"}]}
         lua = missions.objectives_script("sw_mafia21", doc, lambda squad: ["runner1"])
         self.assertEqual(luacheck.check(lua), [])
-        self.assertIn("tFoundryWaveOf = { ['gaza_card_clubs11'] = 'sw_mafia21_w1', ['runner1'] = 'sw_mafia21_w2' }", lua)
+        self.assertIn("tFoundryWaveOf = { ['newmap_card_clubs11'] = 'sw_mafia21_w1', ['runner1'] = 'sw_mafia21_w2' }", lua)
         # the verify objective and the escape fail wait for their wave, then arm
         start = lua[lua.index("function foundry_Start(o)"):]
         self.assertLess(start.index("local sWave = o.targets and foundry_WaitsFor(o.targets)"),
@@ -495,18 +495,18 @@ class MissionTests(unittest.TestCase):
         self.assertIn("foundry_Arm(o)", up[:up.index("\nfunction ")])
         self.assertIn("f.waitFor = nil foundry_ArmFail(f)", up[:up.index("\nfunction ")])
         # the object moves out of the mission's layer into the wave's
-        layer = {"map": "gaza", "objects": [{"name": "gaza_card_clubs11", "from": "deck_clubs03"},
+        layer = {"map": "newmap", "objects": [{"name": "newmap_card_clubs11", "from": "deck_clubs03"},
                                             {"name": "crate", "from": "x"}],
                  "encounters": [{"name": "enc", "squads": [{"name": "Runner", "members": []}]}]}
         rest, waves = missions.split_waves("sw_mafia21", doc, layer)
         self.assertEqual([o["name"] for o in rest["objects"]], ["crate"])
-        self.assertEqual(waves[0], ("sw_mafia21_w1", {"map": "gaza", "objects": [layer["objects"][0]]}))
+        self.assertEqual(waves[0], ("sw_mafia21_w1", {"map": "newmap", "objects": [layer["objects"][0]]}))
         with self.assertRaises(ValueError):
             missions.split_waves("sw_mafia21", {"waves": [{"when": "start", "objects": ["nobody"]}]}, layer)
 
     def test_contract_requires_intel_as_retail_aces(self):
         from mercfoundry import luacheck
-        doc = {"title": "The Shadow", "map": "gaza", "contact": {"interior": "allies"}, "requires_intel": "clubs"}
+        doc = {"title": "The Shadow", "map": "newmap", "contact": {"interior": "allies"}, "requires_intel": "clubs"}
         c, _ = missions.contract("sw_allies22", doc, "t", "d")
         self.assertEqual(c["requires_intel"], ("clubs", 80))              # retail's iTargetIntel
         lua = missions.contracts_script([c])
@@ -717,7 +717,7 @@ class MissionTests(unittest.TestCase):
         self.assertIn("if sFoundryDoneMail then Mail_Post(sFoundryDoneMail) end", lua)
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["MissionInfo.FoundryMail.SWAllies11.Subject"], "Thanks")    # always loaded
-        # 0.422: radio lines with text didn't take the mail's key (Gaza's sw_allies20 mail came blank)
+        # 0.422: radio lines with text didn't take the mail's key (a mod's sw_allies20 mail came blank)
         talk = {**doc, "radio": [{"when": "start", "text": "Go."}, {"when": "end", "sound": "fio.S10DONE", "text": "Done."}]}
         strings, _, _ = missions.text_plan("sw_allies11", talk, "SW_Allies11")
         self.assertEqual(strings["MissionInfo.FoundryMail.SWAllies11.Subject"], "Thanks")
@@ -931,7 +931,7 @@ class MissionTests(unittest.TestCase):
                     {"targets": ["a"], "do": "board"},
                     {"targets": ["a"], "do": "board", "vehicle": "v", "seat": "roof"},
                     {"targets": ["a"], "do": "path", "to": "p", "speed": 9},
-                    {"targets": ["a"], "do": "attack", "faction": "the idf"},
+                    {"targets": ["a"], "do": "attack", "faction": "the rebels"},
                     {"targets": [], "do": "attack"}):
             with self.assertRaises(ValueError, msg=bad):
                 missions.objectives_script("sw_china30", {"objectives": doc["objectives"][:1], "orders": [bad]},
@@ -1272,18 +1272,18 @@ class TravelTests(unittest.TestCase):
 
     def test_tunnel_both_ways_after_a_contract(self):
         from mercfoundry import luacheck
-        doc = {"tunnels": [{"name": "gaza_tunnel", "after": "sw_allies21", "ends": [
-            {"position": [0, 10, 100], "heading": 0, "question": "To Rafah?"},
+        doc = {"tunnels": [{"name": "newmap_tunnel", "after": "sw_allies21", "ends": [
+            {"position": [0, 10, 100], "heading": 0, "question": "To the coast?"},
             {"position": [5, 12, -900], "heading": 90, "arrive": [6, 12, -900], "question": "To the north?"}]}]}
         rows = missions.tunnels("maps/isle.json", "isle", doc)
         a, b = rows[0]["ends"]
-        self.assertEqual(a["actor"], "foundry_tunnel_isle_gaza_tunnel_1")
+        self.assertEqual(a["actor"], "foundry_tunnel_isle_newmap_tunnel_1")
         self.assertEqual(a["arrive"], [0.0, 10.3, 102.0])            # 2 m out of its mouth along +z
         self.assertEqual((a["blip"], b["blip"]), ("GoS", "GoN"))
         lua = missions.tunnels_lua("foundry_isle_Tunnel", rows)
         self.assertEqual(luacheck.check(lua), [])
         # end 1 takes the player to end 2's place, facing its heading (player yaw = heading + 180)
-        self.assertIn("question = 'To Rafah?', after = 'sw_allies21', marker = TRUE, blip = 'GoS', "
+        self.assertIn("question = 'To the coast?', after = 'sw_allies21', marker = TRUE, blip = 'GoS', "
                       "tx = 6.00, ty = 12.00, tz = -900.00, th = 270.0", lua)
         self.assertIn("tx = 0.00, ty = 10.30, tz = 102.00, th = 180.0", lua)
         self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_done_' .. t.after)", lua)

@@ -727,7 +727,7 @@ class ModBuildTests(unittest.TestCase):
         for m in ("hilux", "hilux_wheel", "global_invisible", "thrown_round"):
             self.assertIn(f"load {m}\n", loads)
         # a model that exists nowhere is refused: a character drawn with the
-        # game's stand-in corrupted memory once it woke (Gaza's number cards)
+        # game's stand-in corrupted memory once it woke (a mod's number cards)
         self.write("objects/hilux.json", json.dumps([{"template": "jeep_template", "set": {"GeometryFile": "no_such_model"}}]))
         with self.assertRaisesRegex(ValueError, "no_such_model .*don't exist|don't exist.*no_such_model"):
             modbuild.build(self.project, self.data, self.out)
@@ -762,7 +762,7 @@ class ModBuildTests(unittest.TestCase):
         modbuild._apply_rule(crate, {"set": {"GeometryFile": "foundry_crate"}})
         self.assertEqual(crate["model"], "foundry_crate")                 # the word named its geometry
         soldier = {"model": "allies_hum_soldier", "properties": [["GeometryFile", "allies_hum_mgsoldier"]]}
-        modbuild._apply_rule(soldier, {"set": {"GeometryFile": "gaza_allies_hum_mgsoldier"}})
+        modbuild._apply_rule(soldier, {"set": {"GeometryFile": "newmap_allies_hum_mgsoldier"}})
         self.assertEqual(soldier["model"], "allies_hum_soldier")          # the kind: kept (shots hit it)
         self.assertTrue(modbuild.model_word_follows({"model": "x", "properties": []}))
 
@@ -771,15 +771,15 @@ class ModBuildTests(unittest.TestCase):
         doc = {"interiors": {"allies": {"guard": {"position": [1, 2, 3]}, "room": {"position": [10, 0, 10], "heading": 90},
                                         "leaders": ["boss"],
                                         "camera": {"bounds": [[5, 0, 5], [15, 0, 13]], "distance": 2}}}}
-        one = missions.interiors("maps/gaza.json", "gaza", doc)["allies"]
+        one = missions.interiors("maps/newmap.json", "newmap", doc)["allies"]
         fw = one["follow"]
         self.assertEqual((fw["distance"], fw["height"], fw["look"], fw["bounds"]), (2.0, 2.1, 1.3, [5.3, 5.3, 14.7, 12.7]))
         self.assertAlmostEqual(fw["facing"][0], 1.0)                      # heading 90: facing +x
-        text = modbuild.map_script("gaza", {}, [], contacts=True, inside={"allies": one})
+        text = modbuild.map_script("newmap", {}, [], contacts=True, inside={"allies": one})
         self.assertEqual(luacheck.check(text), [])
         self.assertIn("follow = { dist = 2.00, up = 2.10, look = 1.30, fx = 1.0000, fz = 0.0000, x0 = 5.30, z0 = 5.30, x1 = 14.70, z1 = 12.70 }", text)
-        self.assertIn("if h.follow then foundry_gaza_HqFollowOn(h) return end", text)
-        self.assertIn("Event_RelativeTimer('foundry_gaza_HqFollow', 'b', 0.033)", text)
+        self.assertIn("if h.follow then foundry_newmap_HqFollowOn(h) return end", text)
+        self.assertIn("Event_RelativeTimer('foundry_newmap_HqFollow', 'b', 0.033)", text)
         self.assertNotIn("math.", text)                                  # the game's Lua has no math library
         # eased, looking at the chest (not the feet: it framed knees and boots)
         self.assertIn("Camera_SetInterestPosition(l[1], l[2], l[3])", text)
@@ -787,16 +787,16 @@ class ModBuildTests(unittest.TestCase):
         self.assertIn("tx, tz = x + dx / l * fw.dist, z + dz / l * fw.dist", text)
         self.assertNotIn("Camera_MoveToPosition", text)
         # the HUD back on every way out and on the map's start (0.241 lost it for good)
-        rel = text[text.index("function foundry_gaza_HqRelease()"):]
-        self.assertIn("Ui_EnableHud(TRUE)", rel[:rel.index("if not foundry_gaza_HqHeld then return end")])
+        rel = text[text.index("function foundry_newmap_HqRelease()"):]
+        self.assertIn("Ui_EnableHud(TRUE)", rel[:rel.index("if not foundry_newmap_HqHeld then return end")])
         self.assertIn("Ui_EnableHud(TRUE)", text[:text.index("\nend\n")])
         # "fixed": the 0.231 camera at its spot
         doc["interiors"]["allies"]["camera"] = {"mode": "fixed", "position": [12, 2, 12]}
-        self.assertIsNone(missions.interiors("maps/gaza.json", "gaza", doc)["allies"]["follow"])
+        self.assertIsNone(missions.interiors("maps/newmap.json", "newmap", doc)["allies"]["follow"])
         for bad in ({"mode": "orbit"}, {"distance": 20}, {"bounds": [[1, 1]]}, {"bounds": [[1, 1], [1.2, 1.2]]}):
             doc["interiors"]["allies"]["camera"] = bad
             with self.assertRaises(ValueError):
-                missions.interiors("maps/gaza.json", "gaza", doc)
+                missions.interiors("maps/newmap.json", "newmap", doc)
 
     def test_sky(self):
         # sky/<map>.json: the base sky and atmosphere presets in the map's level config files
@@ -1121,14 +1121,14 @@ class MapTextureLoadTests(unittest.TestCase):
         data = FakeData()
         modbuild.detail_given["isle"] = {18}          # maps json "detail" gave 18
         try:
-            got = modbuild._decal_detail(data, "isle", ["gaza_decal_track", "sw_decal_road_straight", "farm_grass"])
+            got = modbuild._decal_detail(data, "isle", ["newmap_decal_track", "sw_decal_road_straight", "farm_grass"])
         finally:
             modbuild.detail_given.pop("isle")
         self.assertEqual(got, ["16 rock", "17 concrete"])     # 18 as given
         self.assertEqual(data.files["DATAxbox/TEST/isle_XBOX.ini"],
                          b"layerDetail 15 2\nlayerDetail 16 2\nlayerDetail 17 1\nlayerDetail 18 1\n")
         # a map whose config the build didn't write: left alone
-        self.assertEqual(modbuild._decal_detail(data, "other", ["gaza_decal_track"]), [])
+        self.assertEqual(modbuild._decal_detail(data, "other", ["newmap_decal_track"]), [])
 
 class RotationRuleTests(unittest.TestCase):
     def test_rule_rotation_replaces_the_whole_rotation(self):
@@ -1143,7 +1143,7 @@ class RotationRuleTests(unittest.TestCase):
 class ModelSizeTests(unittest.TestCase):
     def test_big_geometry_warns(self):
         # a model's geometry unpacks into one heap block as it streams in; a
-        # 158 KB one froze Gaza on a heap whose largest gap was 138 KB
+        # 158 KB one froze a big new map on a heap whose largest gap was 138 KB
         import struct
         from mercfoundry import ucfb
         seg = lambda n: ucfb.wrap(b"CSEG", struct.pack("<II", n, 4) + b"\0" * 4)
@@ -1245,70 +1245,70 @@ class MapScriptTests(unittest.TestCase):
             mdir = Path(tmp) / "maps"
             mdir.mkdir()
             main = {"from": "blank", "hud_textures": {"a": "b"}, "own_moods": {"allies": 0}, "templates": [
-                        {"template": "template_x", "as": "template_gaza_x"}],
-                    "template_overrides": {"template_y": "template_gaza_x"}, "shop": {"items": []},
+                        {"template": "template_x", "as": "template_newmap_x"}],
+                    "template_overrides": {"template_y": "template_newmap_x"}, "shop": {"items": []},
                     "hq_respawn": {"allies": {"position": [1, 2, 3], "heading": 90}},
                     "medevac": {"position": [4, 5, 6], "heading": 0}}
-            (mdir / "gaza.json").write_text(json.dumps(main))
-            (mdir / "gaza_ace.json").write_text(json.dumps({"from": "blank", "like": "gaza", "collateral_fines": True}))
-            doc = modbuild._map_doc(mdir / "gaza_ace.json")
+            (mdir / "newmap.json").write_text(json.dumps(main))
+            (mdir / "newmap_ace.json").write_text(json.dumps({"from": "blank", "like": "newmap", "collateral_fines": True}))
+            doc = modbuild._map_doc(mdir / "newmap_ace.json")
             self.assertEqual(doc["hud_textures"], {"a": "b"})
-            self.assertEqual(doc["template_overrides"], {"template_y": "template_gaza_x"})
+            self.assertEqual(doc["template_overrides"], {"template_y": "template_newmap_x"})
             self.assertTrue(doc["collateral_fines"])                     # its own wins
             self.assertNotIn("shop", doc)                                # only LIKE_KEYS
-            self.assertNotIn("templates", doc)                           # loaded as gaza_templates instead
-            self.assertEqual(doc["_like"]["name"], "gaza")
-            to, by, default = modbuild._after_mission("maps/gaza_ace.json", "gaza_ace", doc)
-            self.assertEqual((to, by["allies"][:3], default[:3]), ("gaza", (1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
+            self.assertNotIn("templates", doc)                           # loaded as newmap_templates instead
+            self.assertEqual(doc["_like"]["name"], "newmap")
+            to, by, default = modbuild._after_mission("maps/newmap_ace.json", "newmap_ace", doc)
+            self.assertEqual((to, by["allies"][:3], default[:3]), ("newmap", (1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
             # a deck with no "map": the main map, not the mission map
             d = deck.parse("deck/clubs.json", {"suit": "clubs", "cards": [{"card": "A", "name": "x"}]},
-                           {"gaza", "gaza_ace"}, Path(tmp))
-            self.assertEqual(d["map"], "gaza")
-            for bad in ({"like": "gaza_ace"}, {"like": "nowhere"}, {"like": 3}):
+                           {"newmap", "newmap_ace"}, Path(tmp))
+            self.assertEqual(d["map"], "newmap")
+            for bad in ({"like": "newmap_ace"}, {"like": "nowhere"}, {"like": 3}):
                 (mdir / "bad.json").write_text(json.dumps(bad))
                 with self.assertRaises(ValueError):
                     modbuild._map_doc(mdir / "bad.json")
             # the mission map: the main map's moods, a back trip in its FreeRoam
-            back = ("gaza", by, default)
-            text = modbuild.map_script("gaza_ace", doc, [], contacts=True, back=back)
+            back = ("newmap", by, default)
+            text = modbuild.map_script("newmap_ace", doc, [], contacts=True, back=back)
             self.assertEqual(luacheck.check(text), [])
-            self.assertIn("foundry_MoodsEnter('gaza', ", text)
-            free = text[text.index("function foundry_gaza_ace_FreeRoam()"):]
-            self.assertTrue(free.startswith("function foundry_gaza_ace_FreeRoam()\nif foundry_gaza_ace_Back() then return end"))
-            b = text[text.index("function foundry_gaza_ace_Back()"):]
+            self.assertIn("foundry_MoodsEnter('newmap', ", text)
+            free = text[text.index("function foundry_newmap_ace_FreeRoam()"):]
+            self.assertTrue(free.startswith("function foundry_newmap_ace_FreeRoam()\nif foundry_newmap_ace_Back() then return end"))
+            b = text[text.index("function foundry_newmap_ace_Back()"):]
             self.assertLess(b.index("local f = Utility_ReadStringFromScribbleMemory('foundry_active_faction')"),
                             b.index("foundry_ReturnFromContract()"))       # read before it's settled (and erased)
-            self.assertIn("Utility_ResetToBaseLayerOnly('gaza')", text)
-            self.assertIn("foundry_gaza_ace_tBack = { allies = { 1.00, 2.00, 3.00, ", text)
+            self.assertIn("Utility_ResetToBaseLayerOnly('newmap')", text)
+            self.assertIn("foundry_newmap_ace_tBack = { allies = { 1.00, 2.00, 3.00, ", text)
             # the main map puts the player there when they're back
-            main_text = modbuild.map_script("gaza", dict(main, start={"position": [9, 9, 9]}), [], back_in=True)
+            main_text = modbuild.map_script("newmap", dict(main, start={"position": [9, 9, 9]}), [], back_in=True)
             self.assertEqual(luacheck.check(main_text), [])
             self.assertLess(main_text.index("Actor_SetPosition('player0', 9.00, 9.00, 9.00)"),
-                            main_text.index("foundry_gaza_BackIn()"))
+                            main_text.index("foundry_newmap_BackIn()"))
             self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_back_x')", main_text)
         # the giver on the main map's HQ interior, the contract played on the mission map
-        c, _ = missions.contract("sw_allies21", {"map": "gaza_ace", "contact": {"interior": "allies", "map": "gaza"}}, "t", "d")
-        self.assertEqual((c["map"], c["play"]), ("gaza", "gaza_ace"))
+        c, _ = missions.contract("sw_allies21", {"map": "newmap_ace", "contact": {"interior": "allies", "map": "newmap"}}, "t", "d")
+        self.assertEqual((c["map"], c["play"]), ("newmap", "newmap_ace"))
 
     def test_weather_on_arrival(self):
         # a new map can force one of the weather presets as the player arrives
         # (the one on in the map they came from otherwise stays)
-        text = modbuild.map_script("gaza", {"weather": "gaza", "start": {"position": [1, 2, 3]}}, [])
-        self.assertIn("Mission_EnableAtmosphere('gaza', true)", text)
+        text = modbuild.map_script("newmap", {"weather": "newmap", "start": {"position": [1, 2, 3]}}, [])
+        self.assertIn("Mission_EnableAtmosphere('newmap', true)", text)
         from mercfoundry import luacheck
         self.assertEqual(luacheck.check(text), [])
-        self.assertNotIn("Mission_EnableAtmosphere", modbuild.map_script("gaza", {}, []))
+        self.assertNotIn("Mission_EnableAtmosphere", modbuild.map_script("newmap", {}, []))
 
     def test_own_moods(self):
         # a new map's factions' moods kept apart from the game's
         from mercfoundry import luacheck, missions
-        text = modbuild.map_script("gaza", {"own_moods": {"allies": "friendly", "sk": -20}}, [])
+        text = modbuild.map_script("newmap", {"own_moods": {"allies": "friendly", "sk": -20}}, [])
         self.assertEqual(luacheck.check(text), [])
-        self.assertLess(text.index("foundry_MoodsEnter('gaza', { allies = 60, sk = -20 })"),
+        self.assertLess(text.index("foundry_MoodsEnter('newmap', { allies = 60, sk = -20 })"),
                         text.index("Debug_EnableCallStack(false)"))
         self.assertIn("function foundry_MoodsLeave()", text)
-        self.assertIn("foundry_MoodsEnter('gaza', nil)", modbuild.map_script("gaza", {"own_moods": True}, []))
-        self.assertNotIn("MoodsEnter", modbuild.map_script("gaza", {}, []))
+        self.assertIn("foundry_MoodsEnter('newmap', nil)", modbuild.map_script("newmap", {"own_moods": True}, []))
+        self.assertNotIn("MoodsEnter", modbuild.map_script("newmap", {}, []))
         with self.assertRaises(ValueError):
             missions.own_moods("w", {"own_moods": {"nk": 10}})
         layers = missions.layers_script([], moods=True)
@@ -1320,55 +1320,55 @@ class MapScriptTests(unittest.TestCase):
     def _interiors(self):
         from mercfoundry import missions
         doc = {"interiors": {"allies": {
-            "guard": {"position": [10, 0, 20], "heading": 90, "name": "IDF HQ Guard"},
+            "guard": {"position": [10, 0, 20], "heading": 90, "name": "Allied HQ Guard"},
             "room": {"position": [500, -50, 500], "heading": 180},
-            "exit": {"object": "idf_door"},
-            "leaders": ["idf_chief", "idf_second"],
+            "exit": {"object": "allied_door"},
+            "leaders": ["allied_chief", "allied_second"],
             "greeting": [{"speaker": "Chief", "text": "Sit down.", "seconds": 3}],
             "idle": ["Nothing today."]}}}
-        return missions.interiors("maps/gaza.json", "gaza", doc)
+        return missions.interiors("maps/newmap.json", "newmap", doc)
 
     def test_hq_flags_and_interiors_without_contracts(self):
         from mercfoundry import luacheck, missions
         inside = self._interiors()
-        self.assertEqual(inside["allies"]["guard"], "foundry_hqguard_gaza_allies")
-        hqs = missions.hq_flags("maps/gaza.json", {"allies": [1, 2, 3], "china": [4, 5, 6]})
-        text = modbuild.map_script("gaza", {}, [], hqs=hqs, inside=inside)
+        self.assertEqual(inside["allies"]["guard"], "foundry_hqguard_newmap_allies")
+        hqs = missions.hq_flags("maps/newmap.json", {"allies": [1, 2, 3], "china": [4, 5, 6]})
+        text = modbuild.map_script("newmap", {}, [], hqs=hqs, inside=inside)
         self.assertEqual(luacheck.check(text), [])
         init = text[:text.index("\nend\n")]
-        self.assertIn("foundry_gaza_HqFlags()", init)
-        self.assertIn("foundry_gaza_HqArm()", init)
-        self.assertIn("sFoundryOnMap = 'gaza'", text)
+        self.assertIn("foundry_newmap_HqFlags()", init)
+        self.assertIn("foundry_newmap_HqArm()", init)
+        self.assertIn("sFoundryOnMap = 'newmap'", text)
         # every HQ point gets its flag, guard or not (a far guard may not exist
         # yet); a guard whose HQ has a point is ringed in the world only
         self.assertIn("Objective_SetTargetVector('foundry_hq_allies'", text)
         self.assertIn("marker = 'ring'", text)
         self.assertIn("'OBJECTIVE_TYPE_PRIMARY', h.guard, h.name, h.ttype, FALSE, FALSE, TRUE, h.blip)", text)   # gold, no blip
         # the guards are looked for for as long as free roam lasts
-        self.assertIn("Event_RelativeTimer('foundry_gaza_HqLook', 'b', 5.0)", text)
+        self.assertIn("Event_RelativeTimer('foundry_newmap_HqLook', 'b', 5.0)", text)
         self.assertNotIn("HqWaits < 15", text)
         # the game's Lua has no string library (string.upper stopped the guards' set-up)
         from mercfoundry import luacheck as lc
         self.assertFalse([n for n, _ in lc.names(text)[1] if n.startswith(("string.", "math.", "os."))])
-        solo = modbuild.map_script("gaza", {}, [], inside=inside)          # no "hqs": the guard is the flag
+        solo = modbuild.map_script("newmap", {}, [], inside=inside)          # no "hqs": the guard is the flag
         self.assertIn("marker = 'hq'", solo)
         # a fixed camera in the room (never the follow camera behind its walls):
         # on the boss while lines play, on the player otherwise, off on leaving
         self.assertIn("Camera_SetMode('RS_SCRIPT_VIEW')", text)
         self.assertIn("Camera_SetMode('RS_ACTOR_VIEW')", text)
         self.assertRegex(text, r"cx = [-\d.]+, cy = [-\d.]+, cz = [-\d.]+")
-        self.assertIn("foundry_gaza_HqCam(h.leaders[1])", text)
+        self.assertIn("foundry_newmap_HqCam(h.leaders[1])", text)
         # the greeting on the first visit only (per save), then the briefing
-        self.assertIn("local sKey = 'foundry_hq_greeted_' .. foundry_gaza_HqIn", text)
+        self.assertIn("local sKey = 'foundry_hq_greeted_' .. foundry_newmap_HqIn", text)
         self.assertIn("if Utility_ReadNumberFromScribbleMemory(sKey) == 1 or table.getn(h.greeting) == 0 then", text)
         # retail's visit (docs/HQS.md): music stopped, then on leaving the room's
         # ambience and HUD put back; a greeting by mood every visit; the
         # dateline; nags; the HQ respawn point on accepting; the guard's moods
         self.assertIn("Audio_StopMusic()", text)
-        self.assertIn("function foundry_gaza_HqMoodGreeting()", text)
+        self.assertIn("function foundry_newmap_HqMoodGreeting()", text)
         self.assertNotIn("Ui_DisplayDateline", text)                  # retail's is the briefing scene's: it stayed on screen
-        self.assertIn("function foundry_gaza_HqNag()", text)
-        self.assertIn("'PlayerStartLocationName', 'loc_hq-' .. foundry_gaza_HqIn .. '-respawn'", text)
+        self.assertIn("function foundry_newmap_HqNag()", text)
+        self.assertIn("'PlayerStartLocationName', 'loc_hq-' .. foundry_newmap_HqIn .. '-respawn'", text)
         self.assertIn("Actor_PlayHumanAnimationByHandle(Utility_GetActor(h.guard), anim)", text)
         self.assertIn("moods = TRUE", text)                   # a bouncer template: moods on by default
         # util_objectives needs util_misc (util_SetDefault), which a new map doesn't load
@@ -1377,29 +1377,29 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("Objective_SetTargetVector('foundry_hq_china', 'foundry_hq_china', "
                       "Utility_GetStringById('standardMission.bouncer.china.tgtCaption'), 'TARGET_TYPE_HQ_CHINA', "
                       "'hqchina', 4.00, 5.00, 6.00, TRUE, TRUE, FALSE)", text)    # blip, then x, y, z (sw_sk2's order)
-        self.assertIn("Event_RelativeTimer('foundry_gaza_HqFlagsLater', 'b', 2.0)", text)     # once more, later
+        self.assertIn("Event_RelativeTimer('foundry_newmap_HqFlagsLater', 'b', 2.0)", text)     # once more, later
         self.assertIn("text = 'Chief: Sit down.', seconds = 3", text)
         # a faction whose contracts inside are all done: no flag, no ring or "Enter HQ"
         self.assertIn("function foundry_HqFinished(f)", text)
         self.assertIn("if foundry_HqFinished('china') then\nObjective_Remove('foundry_hq_china')", text)
-        self.assertIn("if Utility_DoesActorExist(h.guard) and foundry_gaza_HqIn ~= f and bQuiet then", text)
+        self.assertIn("if Utility_DoesActorExist(h.guard) and foundry_newmap_HqIn ~= f and bQuiet then", text)
         self.assertIn("local bQuiet = foundry_HqFinished(f)", text)
-        self.assertIn("Objective_Remove(h.guard)\nfoundry_gaza_HqUnuse(h.guard)", text)
+        self.assertIn("Objective_Remove(h.guard)\nfoundry_newmap_HqUnuse(h.guard)", text)
         # one greeting per visit, then the briefing; a new set of lines stops the one playing
-        self.assertIn("foundry_gaza_HqSay(h.greeting, foundry_gaza_HqOffer)", text)
-        self.assertIn("if foundry_gaza_HqNextTimer then Event_CancelEvent(foundry_gaza_HqNextTimer)", text)
-        self.assertIn("foundry_gaza_HqNextTimer = Event_RelativeTimer('foundry_gaza_HqNext', 'b', l.seconds)", text)
+        self.assertIn("foundry_newmap_HqSay(h.greeting, foundry_newmap_HqOffer)", text)
+        self.assertIn("if foundry_newmap_HqNextTimer then Event_CancelEvent(foundry_newmap_HqNextTimer)", text)
+        self.assertIn("foundry_newmap_HqNextTimer = Event_RelativeTimer('foundry_newmap_HqNext', 'b', l.seconds)", text)
 
     def test_interior_contract_in_free_roam(self):
         from mercfoundry import luacheck, missions
         inside = self._interiors()
-        text = modbuild.map_script("gaza", {}, [], contacts=True, inside=inside)
-        free = text[text.index("function foundry_gaza_FreeRoam()"):]
-        self.assertIn("if foundry_SetupContracts then foundry_SetupContracts() end\nfoundry_gaza_HqArm()\nend", free)
-        doc = {"title": "Tunnel job", "map": "gaza",
+        text = modbuild.map_script("newmap", {}, [], contacts=True, inside=inside)
+        free = text[text.index("function foundry_newmap_FreeRoam()"):]
+        self.assertIn("if foundry_SetupContracts then foundry_SetupContracts() end\nfoundry_newmap_HqArm()\nend", free)
+        doc = {"title": "Tunnel job", "map": "newmap",
                "contact": {"interior": "allies", "briefing": [{"speaker": "Chief", "text": "Find the tunnel."}]}}
         c, _ = missions.contract("sw_allies12", doc, "t.key", "d.key")
-        self.assertEqual((c["map"], c["interior"]), ("gaza", "allies"))
+        self.assertEqual((c["map"], c["interior"]), ("newmap", "allies"))
         lua = missions.contracts_script([c])
         self.assertIn("interior = 'allies', title = 't.key', descr = 'd.key'", lua)
         self.assertIn("tFoundryStart = { ['sw_allies12'] = foundry_Start_sw_allies12 }", lua)
@@ -1409,28 +1409,28 @@ class MapScriptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             missions.contract("sw_allies12", {"contact": {"interior": "allies"}}, "t", "d")   # no "map"
         with self.assertRaises(ValueError):
-            missions.interiors("maps/gaza.json", "gaza", {"interiors": {"allies": {"guard": {"position": [1, 2, 3]}}}})
+            missions.interiors("maps/newmap.json", "newmap", {"interiors": {"allies": {"guard": {"position": [1, 2, 3]}}}})
 
     def test_interiors_play_as_retail_hqs(self):
         from mercfoundry import luacheck, missions
         inside = self._interiors()
-        self.assertEqual(inside["allies"]["starter"], "idf_second")       # the second leader takes the contract
+        self.assertEqual(inside["allies"]["starter"], "allied_second")       # the second leader takes the contract
         self.assertTrue(inside["allies"]["bribe"])
-        text = modbuild.map_script("gaza", {}, [], contacts=True, inside=inside)
+        text = modbuild.map_script("newmap", {}, [], contacts=True, inside=inside)
         self.assertEqual(luacheck.check(text), [])
         # leaders stand and never fight: cinematic control, as retail's briefing boss
-        lead = text[text.index("function foundry_gaza_HqLeader(a)"):]
+        lead = text[text.index("function foundry_newmap_HqLeader(a)"):]
         self.assertIn("Actor_EnableCinematicControl(a, TRUE)", lead[:lead.index("\nend\n")])
         # retail's briefing controls inside, put back on leaving or taking the contract
-        hold = text[text.index("function foundry_gaza_HqHold()"):]
+        hold = text[text.index("function foundry_newmap_HqHold()"):]
         self.assertIn("Player_EnableControl(13)", hold)
         self.assertIn("if Foundry_HqMode then Foundry_HqMode(TRUE) end", hold)
-        for fn in ("function foundry_gaza_HqOutside()", "function foundry_gaza_HqYes()"):
+        for fn in ("function foundry_newmap_HqOutside()", "function foundry_newmap_HqYes()"):
             body = text[text.index(fn):]
-            self.assertIn("foundry_gaza_HqRelease()", body[:body.index("\nend\n")])
+            self.assertIn("foundry_newmap_HqRelease()", body[:body.index("\nend\n")])
         # the starter's ring and prompt, the door's after its delay
-        self.assertIn("Objective_SetTargetActor('foundry_gaza_obj_starter', h.starter, '', h.ttype", text)
-        self.assertIn("Objective_SetTargetActor('foundry_gaza_obj_exit', door, '', h.ttype", text)
+        self.assertIn("Objective_SetTargetActor('foundry_newmap_obj_starter', h.starter, '', h.ttype", text)
+        self.assertIn("Objective_SetTargetActor('foundry_newmap_obj_exit', door, '', h.ttype", text)
         self.assertIn("Mission_Spawn(h.door, spawned, h.dx, ry, h.dz, 0)", text)     # a spawned cube, as retail's
         self.assertIn("exitdelay = 5.0", text)
         self.assertIn("doordist = 3.0", text)
@@ -1438,26 +1438,26 @@ class MapScriptTests(unittest.TestCase):
         # our lines and rings are HUD: hidden only when an interior asks ("hide_hud")
         self.assertIn("if h and h.hidehud then Ui_EnableHud(FALSE)", text)
         self.assertIn("hidehud = FALSE", text)
-        self.assertIn("function foundry_gaza_HqLog()", text)
-        self.assertIn("starter = 'idf_second', acceptprompt = 'Accept contract'", text)
+        self.assertIn("function foundry_newmap_HqLog()", text)
+        self.assertIn("starter = 'allied_second', acceptprompt = 'Accept contract'", text)
         # a hostile faction's guard offers retail's bribe
         self.assertIn("Faction_GetAttitude(f, 'prokat') == 0", text)
-        self.assertIn("function foundry_gaza_HqBribe_allies() foundry_gaza_HqBribe('allies') end", text)
-        self.assertIn("Faction_SetRelation(foundry_gaza_HqBribing, 'prokat', util_GetPostBribeMood())", text)
+        self.assertIn("function foundry_newmap_HqBribe_allies() foundry_newmap_HqBribe('allies') end", text)
+        self.assertIn("Faction_SetRelation(foundry_newmap_HqBribing, 'prokat', util_GetPostBribeMood())", text)
         doc = {"interiors": {"allies": {"guard": {"position": [1, 2, 3]}, "room": {"position": [4, 5, 6]},
                                         "leaders": ["boss"], "bribe": {"cost": 5000}, "exit": {"delay": 0}}}}
-        one = missions.interiors("maps/gaza.json", "gaza", doc)["allies"]
+        one = missions.interiors("maps/newmap.json", "newmap", doc)["allies"]
         self.assertEqual((one["starter"], one["bribe_cost"], one["exit_delay"]), ("", 5000, 0.0))
         lua = missions.interiors_lua("p_", {"allies": one})
         self.assertIn("starter = false", lua)
         self.assertIn("bribecost = 5000", lua)
         doc["interiors"]["allies"]["bribe"] = "lots"
         with self.assertRaises(ValueError):
-            missions.interiors("maps/gaza.json", "gaza", doc)
+            missions.interiors("maps/newmap.json", "newmap", doc)
         # "parking": the player's last vehicle is put there on going in
         doc["interiors"]["allies"]["bribe"] = True
         doc["interiors"]["allies"]["parking"] = {"position": [10, 2, 30], "heading": 90}
-        one = missions.interiors("maps/gaza.json", "gaza", doc)["allies"]
+        one = missions.interiors("maps/newmap.json", "newmap", doc)["allies"]
         lua = missions.interiors_lua("p_", {"allies": one})
         self.assertIn("park = { 10.00, 2.00, 30.00, 270.0 }", lua)
         self.assertIn("Event_AiInVehicle('p_HqCarIn', 'b', 'player0', TRUE)", lua)
@@ -1465,7 +1465,7 @@ class MapScriptTests(unittest.TestCase):
         self.assertEqual(luacheck.check(lua), [])
         doc["interiors"]["allies"]["parking"] = [10, 2, 30]
         with self.assertRaises(ValueError):
-            missions.interiors("maps/gaza.json", "gaza", doc)
+            missions.interiors("maps/newmap.json", "newmap", doc)
 
     def test_interior_chair_seats_as_retail(self):
         from mercfoundry import luacheck, missions
@@ -1476,12 +1476,12 @@ class MapScriptTests(unittest.TestCase):
         doc = {"interiors": {"sk": {"guard": {"position": [1, 2, 3]}, "room": {"position": [4, 5, 6]},
                                     "leaders": ["boss"], "chair": {"object": "sk_chair", "position": [7, 8, 9],
                                                                     "heading": 90}}}}
-        inside = missions.interiors("maps/gaza.json", "gaza", doc)
+        inside = missions.interiors("maps/newmap.json", "newmap", doc)
         c = inside["sk"]["chair"]
         self.assertEqual((c["style"], c["auto"], c["durations"]), ("sk", True, [3.0, 1.667]))
         self.assertEqual(missions.chair_clips(inside), ["sk_interact_getup_chair_player", "sk_interact_sitdown_chair_player",
                                                         "sk_interact_sitting_chair_player"])
-        text = modbuild.map_script("gaza", {}, [], contacts=True, inside=inside)
+        text = modbuild.map_script("newmap", {}, [], contacts=True, inside=inside)
         self.assertEqual(luacheck.check(text), [])
         self.assertIn("chair = { obj = 'sk_chair', x = 7.00, y = 8.00, z = 9.00, yaw = ", text)
         self.assertIn("sit = 'sk_interact_sitdown_chair_player', loop = 'sk_interact_sitting_chair_player', "
@@ -1489,20 +1489,20 @@ class MapScriptTests(unittest.TestCase):
                       "sitprompt = 'actions.sitdown', standprompt = 'actions.standup' }", text)
         # retail's three stages: sit down, the seated loop with use-only control
         # and "Stand up", then up again with control mode 13
-        sitting = text[text.index("function foundry_gaza_HqSitting()"):]
+        sitting = text[text.index("function foundry_newmap_HqSitting()"):]
         self.assertIn("Player_EnableUseOnlyControl()", sitting[:sitting.index("\nend\n")])
         self.assertIn("RS_AFLG_LOOP + RS_AFLG_NOHEAD", sitting[:sitting.index("\nend\n")])
-        self.assertIn("if h.chair.auto then foundry_gaza_HqSit() else", text)
-        rel = text[text.index("function foundry_gaza_HqRelease()"):]
-        self.assertIn("foundry_gaza_HqUnseat()", rel[:rel.index("\nend\n")])     # out of it on leaving or accepting
+        self.assertIn("if h.chair.auto then foundry_newmap_HqSit() else", text)
+        rel = text[text.index("function foundry_newmap_HqRelease()"):]
+        self.assertIn("foundry_newmap_HqUnseat()", rel[:rel.index("\nend\n")])     # out of it on leaving or accepting
         # another faction's style, and the errors
         doc["interiors"]["sk"]["chair"]["style"] = "mafia"
-        self.assertEqual(missions.interiors("maps/gaza.json", "gaza", doc)["sk"]["chair"]["clips"][2],
+        self.assertEqual(missions.interiors("maps/newmap.json", "newmap", doc)["sk"]["chair"]["clips"][2],
                          "mafia_getupchair_player")
         # no "object": the build places retail's chair of the style in the
         # player's frame (yaw = heading + 180; mafia's seat 0.44 m behind)
         doc["interiors"]["sk"]["chair"] = {"position": [10, 0, 20], "heading": 0, "style": "mafia"}
-        placed = missions.interiors("maps/gaza.json", "gaza", doc)["sk"]["chair"]
+        placed = missions.interiors("maps/newmap.json", "newmap", doc)["sk"]["chair"]
         self.assertTrue(placed["place"])
         tpl, pos, yaw = missions.chair_placement(placed)
         self.assertEqual((tpl, yaw), ("template_hq-mafia-chair", 0.0))      # a prop at Y reads Actor_GetYaw 180 - Y: -heading
@@ -1510,21 +1510,21 @@ class MapScriptTests(unittest.TestCase):
         # the allies' chair where retail's measured (0.244's hq dump in its
         # briefing): at the player's spot with the player's yaw, drawn seated
         doc["interiors"]["sk"]["chair"] = {"position": [3700, 87.54, 3702.6], "heading": 180, "style": "allies"}
-        rig = missions.interiors("maps/gaza.json", "gaza", doc)
+        rig = missions.interiors("maps/newmap.json", "newmap", doc)
         tpl, pos, yaw = missions.chair_placement(rig["sk"]["chair"])
         self.assertEqual((tpl, pos, yaw), ("template_hq-allies-chair", [3700, 87.54, 3702.6], 180.0))   # reads 0, as the player (measured)
         self.assertEqual(missions.SEATED_ALLIES_CHAIR, "foundry_allieshq_chair_seated")
         self.assertNotIn("allies_interact_sitdown_chair_chair", missions.chair_clips(rig))
-        for bad in ({"object": "c"}, {"object": "c", "position": [1, 2, 3], "style": "idf"}):
+        for bad in ({"object": "c"}, {"object": "c", "position": [1, 2, 3], "style": "marines"}):
             doc["interiors"]["sk"]["chair"] = bad
             with self.assertRaises(ValueError):
-                missions.interiors("maps/gaza.json", "gaza", doc)
+                missions.interiors("maps/newmap.json", "newmap", doc)
 
     def test_welcome_mail(self):
         from mercfoundry import luacheck, missions
-        mail = missions.welcome_mail("Gaza Expansion", {"sender": "Broker", "subject": "Hi", "body": "Go."})
-        self.assertEqual(mail[0], "foundry_welcome_gazaexpansion")
-        self.assertEqual(mail[1], "MissionInfo.FoundryMail.WelcomeGazaExpansion.Sender")
+        mail = missions.welcome_mail("Newmap Expansion", {"sender": "Broker", "subject": "Hi", "body": "Go."})
+        self.assertEqual(mail[0], "foundry_welcome_newmapexpansion")
+        self.assertEqual(mail[1], "MissionInfo.FoundryMail.WelcomeNewmapExpansion.Sender")
         self.assertEqual(mail[4][mail[1]], "Broker")
         self.assertEqual(mail[5], "sw")
         game = missions.welcome_mail("x", {"sender": "mail.senders.techgal", "subject": "a", "body": "b"})
@@ -1558,10 +1558,10 @@ class MapScriptTests(unittest.TestCase):
             seen = {}
             modbuild._set_strings = lambda d, e, _o=modbuild._set_strings: seen.update(e) or (0, 0)
             try:
-                modbuild._apply_welcome_mail(data, mod, "Gaza", modbuild.Result())
+                modbuild._apply_welcome_mail(data, mod, "Newmap", modbuild.Result())
             finally:
                 modbuild._set_strings = modbuild._set_strings.__defaults__[0]
             text = data.files[mpath].decode("latin-1")
             ids = [l.split()[1] for l in text.splitlines() if l.startswith("Id")]
-            self.assertEqual(ids, ["retail_a", "retail_b", "foundry_welcome_gaza", "sw_allies20_initial"])
+            self.assertEqual(ids, ["retail_a", "retail_b", "foundry_welcome_newmap", "sw_allies20_initial"])
             self.assertEqual(data.welcome[0][6], 2)              # its place among the mails

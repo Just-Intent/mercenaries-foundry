@@ -494,7 +494,7 @@ def build(doc, size, spacing, warnings=None):
         pieces.append((float(entry["x"]), float(entry["z"]), float(entry.get("span", 26.0)), square))
         add(JUNCTION_LAYER, entry["texture"], tris)
     # 0.432: each piece's bounding box, so a triangle is clipped only by the
-    # pieces it can touch (every triangle against every piece took Gaza's 209
+    # pieces it can touch (every triangle against every piece took a big map's 209
     # junctions minutes)
     boxes = [(min(p[0] for p in sq), min(p[1] for p in sq), max(p[0] for p in sq), max(p[1] for p in sq), sq)
              for _, _, _, sq in pieces]

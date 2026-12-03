@@ -2490,7 +2490,7 @@ class Scene:
                 gm = str(giver.get("map") if "map" in giver else old.get("map") or "").strip().lower()
                 if gm:
                     if not re.fullmatch(r"[a-z0-9_]+", gm):
-                        raise ValueError("the giver's map is a map name (gaza, gaza_tunnels...)")
+                        raise ValueError("the giver's map is a map name (newmap, newmap_tunnels...)")
                     c["map"] = gm
                 for k in ("name", "prompt"):
                     if (giver.get(k) or "").strip():

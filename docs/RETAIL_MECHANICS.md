@@ -147,7 +147,7 @@ A hand-written `scripts/<id>.lua` can still call any retail function.
    - payments in mid-contract: sw_mafia4, nw_sk3;
    - selling a vehicle to complete (Event_OdfSold): sw_mafia1/3, nw_mafia1/2.
 10. **Look-at identification and being filmed by the press** (Event_ActorInFocus, Event_PlayerIsBeingFilmed):
-    sw_allies6, sw_mafia3/5, nw_mafia5, nw_allies6. This fits Gaza's press.
+    sw_allies6, sw_mafia3/5, nw_mafia5, nw_allies6. This fits a mod's press faction.
 
 0.438 covers the ten (docs/ENCOUNTERS.md, "World events, world moments and more objectives"): 1 `spawner`
 actions and `"alarm:"` moments; 2 a repeating `spawn` with `"until"`; 3 defend's `"bar"` and the `damage` action;

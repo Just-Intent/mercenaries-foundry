@@ -559,10 +559,10 @@ maps/<name>.json `"shop"` (mercfoundry/shop.py has the full format):
 "shop": {"items": [
   {"id": "hermes", "from": "template_support_p_surgicalstrike", "name": "Hermes drone missile",
    "short": "...", "long": "...", "price": 90000, "unlock": "start",
-   "aircraft": "template_gaza_allies_support_a10b", "icon": "SupportIconX1Y2", "picture": "shop_hermes"},
+   "aircraft": "template_mymod_allies_support_a10b", "icon": "SupportIconX1Y2", "picture": "shop_hermes"},
   {"id": "taxi", "from": "template_support_deliverStolenCivCar", "name": "Taxi", "price": 15000,
-   "unlock": "after sw_mafia20", "helicopter": "template_gaza_allies_chinook",
-   "load": "template_gaza_civ_80civic_empty"}
+   "unlock": "after sw_mafia20", "helicopter": "template_mymod_allies_chinook",
+   "load": "template_mymod_civ_80civic_empty"}
 ]}
 ```
 
@@ -590,7 +590,7 @@ maps/<name>.json `"shop"` (mercfoundry/shop.py has the full format):
   so a save never loses an unlock. Without Foundry Console every unlocked item shows everywhere
   (a map's own item ordered on another map would name a template that isn't loaded there).
 - The shop stays the Mafia slot's (prices by its mood, its refusal and donation). On a map whose
-  factions.json makes the Mafia slot another faction (Gaza's Settlers), that's the store's.
+  factions.json makes the Mafia slot another faction (as a total-conversion mod might), that's the store's.
 - `"shop": {"open": true, "items": [...]}` (toolkit 0.281): the store is open on the map whatever
   the game's lock (`Shop_SetShopLocked`, the byte at shop `+0x19BC`, which retail's first Mafia
   contract clears). The lock is saved with the player data and read back after the map's script

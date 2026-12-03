@@ -184,8 +184,8 @@ class EffectsTests(unittest.TestCase):
         table = {"littlebird_l": {"rotor": "vh_lbird.air_heli_engine", "num_rotor_blades": "5.0"}}
         with tempfile.TemporaryDirectory() as t:
             mod = Path(t)
-            content.save_effects(mod, {"gaza_heli_l": {"copy": "littlebird_l", "rotor": "vh_lbird.gaza_heli_engine"}}, table)
-            self.assertEqual(content.effects_doc(mod)["gaza_heli_l"]["copy"], "littlebird_l")
+            content.save_effects(mod, {"mymod_heli_l": {"copy": "littlebird_l", "rotor": "vh_lbird.mymod_heli_engine"}}, table)
+            self.assertEqual(content.effects_doc(mod)["mymod_heli_l"]["copy"], "littlebird_l")
             for bad in ({"nothing_like_it": {"rotor": "x"}}, {"littlebird_l": {"copy": "littlebird_l"}},
                         {"x": {"copy": "missing"}}, {"littlebird_l": {"name": "y"}}, {"littlebird_l": {"rotor": [1]}}):
                 with self.assertRaises(ValueError):

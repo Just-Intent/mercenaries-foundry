@@ -96,9 +96,9 @@ def _about(game: Path) -> str:
 
 
 def collect(game, out=None) -> Path:
-    """Write <out>/logs-<time>.zip (out defaults to <game>/Logs for Claude)."""
+    """Write <out>/logs-<time>.zip (out defaults to <game>/Foundry Logs)."""
     game = Path(game)
-    out = Path(out) if out else game / "Logs for Claude"
+    out = Path(out) if out else game / "Foundry Logs"
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = out / f"logs-{stamp}.zip"

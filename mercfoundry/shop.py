@@ -293,7 +293,7 @@ def lua(prefix, map_name, shop_items, open_here=False):
             f"-- Whether an item is unlocked is asked of the shop each time (Foundry\n"
             f"-- Console): the save's player data, read after this script as a level\n"
             f"-- loads, replaces the unlocked list, so a mark kept in scribble memory\n"
-            f"-- said unlocked when it wasn't (Gaza's store stayed empty, 0.277-0.285).\n"
+            f"-- said unlocked when it wasn't (a new map's store stayed empty, 0.277-0.285).\n"
             f"-- Without Foundry Console, once per save as before.\n"
             f"function {prefix}ShopUnlock(t)\n"
             f"local have = nil\n"
@@ -329,7 +329,7 @@ def lua(prefix, map_name, shop_items, open_here=False):
             f"Event_RelativeTimer('{prefix}ShopUnlocks', 'b', 2.0)\n"
             f"end\n"
             # the next look first, so nothing failing below stops them (0.302:
-            # Gaza's never unlocked anything in a minute's visit)
+            # a new map's never unlocked anything in a minute's visit)
             f"function {prefix}ShopUnlocks()\n"
             f"Event_RelativeTimer('{prefix}ShopUnlocks', 'b', 5.0)\n"
             + (f"{prefix}ShopOpenRule()\n" if opener.startswith("function") else "") +

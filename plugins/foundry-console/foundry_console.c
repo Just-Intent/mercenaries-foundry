@@ -1106,7 +1106,7 @@ static void hud_command(const char *line)
              * answers: the invincible bit Actor_IsInvincible reads (actor +0x124
              * bit 0, 0x115E50), its AI (vtable +0xBC, as Lua_ArgAi finds it) and
              * how many object slots point at the same actor (0.339's probe of
-             * Gaza's unshootable Grove soldiers showed nothing else apart) */
+             * a mod's unshootable soldiers showed nothing else apart) */
             uint32_t actor = 0;
             if (host->read_guest(host->context, list[i].object + MF_OFF_WorldObject_actor, &actor, 4) && actor &&
                 k < (int)sizeof(line) - 80) {
@@ -1129,7 +1129,7 @@ static void hud_command(const char *line)
                  * the long capsule (dead or a state), 37A2F0 unused; it follows
                  * the actor each frame only while its proxy (actor +0x280) is in
                  * the world (+0xA5) and has moved (+0x108), or +0x82C is set.
-                 * For Gaza's soldiers bullets passed through (0.339-0.340) */
+                 * For a mod's soldiers bullets passed through (0.339-0.340) */
                 uint32_t body = 0;
                 if ((strstr(line, "objectType=human") || strstr(line, "objectType=PLAYER")) &&
                     host->read_guest(host->context, actor + 0x76Cu, &body, 4) && k < (int)sizeof(line) - 300) {
@@ -1155,7 +1155,7 @@ static void hud_command(const char *line)
                      * if the broadphase returns it, so the body's world (+0x08, the
                      * world is *0x37A3F0), its broadphase handle (+0x1C, type +0x24
                      * must be 1) and its simulation island (+0x44: +0x29 active,
-                     * +0x24 index, -1 none). Gaza's unhittable heavy (0.343) had a
+                     * +0x24 index, -1 none). A mod's unhittable heavy (0.343) had a
                      * right capsule following him, yet bullets passed through */
                     uint32_t bworld = 0, gworld = 0, bph = 0, btype = 0, island = 0, iidx = 0;
                     uint8_t iact = 0;
@@ -1351,7 +1351,7 @@ static void heap_watch(double dt)
                       h[2] / 1024, h[1] / 1024, count, largest / 1024, largest, largest < 262144 ? " LOW" : "");
     /* The actor pool (0x31BDF8: placed objects' memory, ActorMemory_WriteReport's
      * totals) grows in 0x200-byte blocks (0x3A370: +1C bytes, +20 blocks) from
-     * a heap of its own at +28 (laid out as the main heap's, it seems). Gaza ran
+     * a heap of its own at +28 (laid out as the main heap's, it seems). A new map ran
      * it out on the sixth level load of a run (0.298); logged here to see
      * whether it grows from level to level. */
     uint32_t pool[3] = {0}, ah[3] = {0};
@@ -1369,7 +1369,7 @@ static void heap_watch(double dt)
  * the block's end: +0x1DC and +0x1E0 its links, +0x1E4 the block. The level
  * unload (0x174F60 -> 0x3A140) takes the first block, unlinks it and deletes
  * it until the list is empty; a block whose links were overwritten stays
- * first, and is deleted again and again (the stops after a visit to Gaza
+ * first, and is deleted again and again (the stops after a visit to a new map
  * with its drones). Walked once a second and as each level unloads: the
  * first broken link is logged with the block around it, so the log says
  * what wrote over it and when. Only reads. */
@@ -3094,7 +3094,7 @@ static void MERC_PLUGIN_CALL briefing_deinit_before(void *ud, MercHookContext *c
     brief_dump_t = -1.0;
 }
 
-/* ---- Ground probe: helicopters against the ground (Gaza's extraction
+/* ---- Ground probe: helicopters against the ground (a mod's extraction
  * Black Hawk settled about 2 m up at every landing zone) ----
  * Every 2 s in gameplay, each helicopter within 100 m (a nearby object whose
  * name or model says blackhawk, chinook, apache, heli, hind or hip): its
@@ -3131,8 +3131,8 @@ static int terrain_height_at(float x, float z, float *out)
     return 1;
 }
 
-/* Card probe (Gaza's card men drew retail's grey-jacketed card man although
- * each is a copy model, gaza_card_<suit>NN, drawing textures of its own):
+/* Card probe (a mod's card men drew retail's grey-jacketed card man although
+ * each is a copy model, mymod_card_<suit>NN, drawing textures of its own):
  * once per card man within range, the model his object asks for
  * (GeometryFile) and whether that model's _head and _body textures are in
  * the game's texture table (Texture_Find's), with the texture pointers. */
@@ -3148,10 +3148,7 @@ static void card_probe(const Nearby *list, unsigned n)
                 strstr(e->name, "_prop") || strstr(e->name, "_pickup")) continue;
             key = e->handle;
         } else {
-            /* an unnamed character drawn as a Gaza copy (the IDF's soldiers):
-             * once per model */
-            if (strncmp(e->model, "gaza_", 5) || (!strstr(e->model, "_hum_") && !strstr(e->model, "idf"))) continue;
-            key = hash_name(e->model) | 1u;
+            continue;
         }
         unsigned k;
         for (k = 0; k < 64 && card_seen[k] && card_seen[k] != key; k++) {}
@@ -3372,9 +3369,9 @@ static int u32_order(const void *a, const void *b)
  * sprite freed with it kept the swapped hash in its memory, so the check of
  * that word alone passed and the original was written into memory the new
  * level had taken. That was the actor pool's broken link (0.310: one word,
- * +0x1E0 of an SW tree's block, the original hash of a Gaza sprite that had
- * been at the block's node, 0.5 s into SW's load after Gaza): the level-load
- * stops after a Gaza visit. */
+ * +0x1E0 of an SW tree's block, the original hash of a new map's sprite that had
+ * been at the block's node, 0.5 s into SW's load after it): the level-load
+ * stops after a new map visit. */
 static void mapsprite_restore(void)
 {
     unsigned put = 0, gone = 0;
@@ -3620,7 +3617,7 @@ static int scribble_logged = 1;      /* the script values' use logged with it */
  * Utility_Write*ToScribbleMemory value (numbers as "%f" text) in one text
  * pool, {name hash, text, NUL} end to end from +0x3008 to +0x300C, the keys'
  * count at +0. Retail's pool is 16 KB and a save kept only 16 KB of it, so a
- * mod's values past that were lost on loading (Gaza, 0.294); the port's
+ * mod's values past that were lost on loading (a big mod, 0.294); the port's
  * pool is 64 KB now and packs a bigger one into the save (about 30 KB of
  * values fit). */
 static void scribble_report(char *line, size_t size)
@@ -3641,7 +3638,7 @@ static void scribble_report(char *line, size_t size)
 
 /* Foundry_KeepUpright(template, strength, lean) (0.349): every vehicle
  * spawned from that template is held at no roll, so a motorbike can stand on
- * its two wheels in line without outrigger wheels. Read from Gaza's rides
+ * its two wheels in line without outrigger wheels. Read from a mod's rides
  * (0.337 probe): the physics body is at actor+0x2C0 +0x1C, its core at
  * +0x3C, with the rotation quaternion (x, y, z, w) at core+0x30, the linear
  * velocity at +0x40 and the angular velocity at +0x50 (world axes, rad/s),
@@ -3726,11 +3723,11 @@ static void upright_scan(void)
         uint32_t vt = 0;
         if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4) || !actor ||
             !host->read_guest(host->context, actor, &vt, 4) || (vt != ACTOR_VT_WHEELED && vt != 0x2E1968u)) continue;
-        /* 0.366: Gaza's bikes and every car there are vtable 002E1968 (the
+        /* 0.366: a new map's bikes and every car there are vtable 002E1968 (the
          * wheel log), not 0x2E16D0: 0.355-0.365 held none of them */
         host->read_guest(host->context, obj + MF_OFF_WorldObject_template, &block, 4);
-        /* 0.355: a placed vehicle (a layer's own object, Gaza's
-         * gaza_moto_test2) has a property block of its own, not its
+        /* 0.355: a placed vehicle (a layer's own object, a mod's
+         * mymod_moto_test2) has a property block of its own, not its
          * template's, so 0.349-0.354 held nothing: the name also matches the
          * model the vehicle draws (its GeometryFile) */
         char model[64];
@@ -3821,7 +3818,7 @@ static void upright_update(double dt)
             host->write_guest(host->context, core + 0x50u, w, 12);
         }
         /* 0.353: twice a second for the first held vehicle, to see what the
-         * hold does on a ride (Gaza's two-wheel test turned badly) */
+         * hold does on a ride (a mod's two-wheel test turned badly) */
         static unsigned said;
         if (tick && said < 2000u) {
             said++;
@@ -4220,7 +4217,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     flyer_count = 0;                           /* the map's script sets its loops again */
     memset(card_seen, 0, sizeof(card_seen));   /* handles are reused on the next level */
     /* so are handles and object addresses together: a level loaded after
-     * another kept the first level's models for them (Gaza's pagers, never
+     * another kept the first level's models for them (a mod's pagers, never
      * found by Foundry_FindPlaced after SW, 0.297) */
     memset(model_cache, 0, sizeof(model_cache));
     if (any_captive_on || any_captive_wait >= 0) any_captive_set(0);
@@ -4343,7 +4340,7 @@ static void MERC_PLUGIN_CALL spawn_before(void *ud, MercHookContext *c)
  * setting with no menu left. Cleared before the next level loads. Returns
  * true. For a new map's "any_captive".
  * Turned on 15 s after the call (Foundry_MapCaptives(true, 0) at once), not
- * during the load: 0.254 set it in ScriptInit and Gaza crashed drawing its
+ * during the load: 0.254 set it in ScriptInit and a new map crashed drawing its
  * first frame (0x28B180), and the log line when it goes on tells whether a
  * crash follows it. */
 #define ANY_CAPTIVE_SWITCH 0x32079Cu
@@ -4417,7 +4414,7 @@ static void push_number(uint32_t L, double v)
 
 /* 0.333: the key Foundry_FindPlaced gives a script, and the commands take:
  * the game's Lua numbers are single floats (24 bits), and a handle such as
- * 496650665 came back rounded, so nothing matched it again (Gaza's pager
+ * 496650665 came back rounded, so nothing matched it again (a mod's pager
  * rounds were new on every look, ProjectilePos answered nothing). The key is
  * the object's slot (14 bits) and the low 10 bits of its handle, under 2^24:
  * exact in a float, and a slot reused by another object doesn't match. */
@@ -4524,7 +4521,7 @@ static uint32_t actor_template_hash(uint32_t actor)
 
 /* Foundry_FindRounds(ammo template, n): the n-th live round (1 unless
  * given) of that ammunition template, as key, x, y, z, or nothing (0.334).
- * Gaza's thrown pager: Foundry_FindPlaced by model found a round's world
+ * A mod's thrown pager: Foundry_FindPlaced by model found a round's world
  * object for one look only (it goes inactive in flight) and could also
  * find real frags and pickups. This walks the object table whatever the
  * active flag (not removed ones), takes objects whose actor's template is
@@ -4603,7 +4600,7 @@ static int MERC_PLUGIN_CALL cmd_projectile_pos(void *ud, uint32_t L)
         !host->read_guest(host->context, actor + 0x2B4u, a, 12) || !host->read_guest(host->context, actor + 0x268u, b, 12) ||
         !host->read_guest(host->context, actor + 0x2F8u, &flag, 1)) return 0;
     const int flying = (flag & 8) != 0;
-    /* 0.332: +268 is zero on a round's first frames (Gaza's pager, flag 00):
+    /* 0.332: +268 is zero on a round's first frames (a mod's pager, flag 00):
      * then +2B4, which is already away from the release point */
     const int b_zero = b[0] == 0.0f && b[1] == 0.0f && b[2] == 0.0f;
     const float *p = flying || b_zero ? a : b;
@@ -4629,7 +4626,7 @@ static int MERC_PLUGIN_CALL cmd_projectile_pos(void *ud, uint32_t L)
 /* Foundry_IgnoreAttacks(template, ...): AIs spawned from these templates (a
  * vehicle's pilot, a person) take no grudge against whoever shoots at them
  * until the next level loads: the port skips Ai_AddEnemy for them (0x65250;
- * the list, count + 15 name hashes, at 0x87B000). For Gaza's traffic drones,
+ * the list, count + 15 name hashes, at 0x87B000). For a mod's traffic drones,
  * which a shot pulled off their loops (0.339): name the pilot's template,
  * whose AI flies the drone. Returns how many are listed. */
 static int MERC_PLUGIN_CALL cmd_ignore_attacks(void *ud, uint32_t L)
@@ -4655,7 +4652,7 @@ static int MERC_PLUGIN_CALL cmd_ignore_attacks(void *ud, uint32_t L)
  * +0xBC (Lua_ArgAi, as the Ai_ commands find it); its +0x20 indexes its three
  * perception values (+0x4D4 ai_perceptionNormal, +0x4D8 Caution, +0x4DC
  * Danger: 0x6BA70 sets them, 0x653E0 reads by the level). Nil for something
- * with no AI. For a script that only wants calm people (Gaza's pagers). */
+ * with no AI. For a script that only wants calm people (a mod's pagers). */
 static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)
 {
     (void)ud;
@@ -4707,7 +4704,7 @@ static int MERC_PLUGIN_CALL cmd_move_object(void *ud, uint32_t L)
  * piece of scenery (a plain world object: no actor, no AI, no physics)
  * moved along a closed loop of points every frame at `speed` m/s, facing
  * where it goes (a point 40 m ahead, so it turns smoothly at the corners).
- * For Gaza's drones (0.309): as helicopters they never flew and, placed in
+ * For a mod's drones (0.309): as helicopters they never flew and, placed in
  * the air, went with the level-load stops; as scenery they're only drawn.
  * The loop starts at the point nearest the object. Again with the same name
  * replaces its loop; speed 0 stops it. Up to 16 at once, 64 points each;
@@ -4754,7 +4751,7 @@ static void fly_update(double dt)
                      * kind), not the object's own +handle field: 0.310 kept that one,
                      * the per-frame check below never matched it, and each drone
                      * was dropped, found again and put back at its nearest point
-                     * every frame (Gaza's drones hung in the air) */
+                     * every frame (a mod's drones hung in the air) */
                     MercGuestCall hc;
                     const uint32_t want = hash_name(f->name);
                     f->handle = 0;
@@ -5031,7 +5028,7 @@ static int probe_quat_at(const float *a, const float *q)
 /* Foundry_HideJoint(vehicle, joint, hide) (0.368): draws a vehicle's joint
  * (and the pieces on it) shrunk to a point, on that vehicle only, while
  * hide is true; false shows it again. joint is the joint's index in the
- * model's skeleton (0 the root; a jeep's barrel_a is 5). Found by Gaza's
+ * model's skeleton (0 the root; a jeep's barrel_a is 5). Found by a mod's
  * vector probes: each vehicle's actor +0x60 points to its own table of
  * joint matrices in the model's space, 0x40 bytes a joint (three axes, then
  * the place at +0x30; barrel_a's place at +0x170), which its pieces are
@@ -5538,8 +5535,8 @@ static void shop_cat_add(uint32_t cat, int by)
 
 /* The game's "new shop item" notices (0xC8560: up to 8 template hashes at
  * +0xE37C of the PDA display object [0x34ABC8+0x24], count at +0xE378): one
- * queued for an item hidden on this map is dropped (0.322). Gaza's first
- * Settlers contract unlocked a game item at its end (the retail slot's own
+ * queued for an item hidden on this map is dropped (0.322). A mod's first
+ * Mafia-slot contract unlocked a game item at its end (the retail slot's own
  * reward), hidden here, and its notice showed blank before the map's own. */
 static void shop_drop_hidden_notices(void)
 {
@@ -5640,7 +5637,7 @@ static void shop_unhide(int only_allowed)
  * such item. The map's store asks it each 5 s: the save's player data, read
  * after the map's script as a level loads (0x189490), replaces the list, so
  * an item unlocked in ScriptInit was gone again while the script's
- * once-per-save mark stayed (Gaza's store, empty, showed the locked page:
+ * once-per-save mark stayed (a new map's store, empty, showed the locked page:
  * 0xCE9F0 shows it when no tab has an item, as when the lock is on). */
 static unsigned shop_unlocked_logs;            /* Foundry_ShopUnlocked's lines this level */
 static int MERC_PLUGIN_CALL cmd_shop_unlocked(void *ud, uint32_t L)
@@ -5668,7 +5665,7 @@ static int MERC_PLUGIN_CALL cmd_shop_unlocked(void *ud, uint32_t L)
     for (uint32_t k = 0; k < n && !have; k++) have = list[k * 3] < ccount && hashes[list[k * 3]] == want;
     for (unsigned i = 0; i < shop_hidden_count && !have; i++) have = hidden = shop_hidden[i].hash == want;
     /* why an item isn't unlocked again, once per item a level (0.304: after
-     * a Gaza save's return none of its 7 came back, list and hidden empty) */
+     * a new map save's return none of its 7 came back, list and hidden empty) */
     if (have && shop_unlocked_logs < 24) {
         char line[160];
         shop_unlocked_logs++;
@@ -5700,12 +5697,12 @@ static int MERC_PLUGIN_CALL cmd_shop_unlocked(void *ud, uint32_t L)
  * it (0xCDC20): the entry isn't marked new (+0x119C) and no notice is queued
  * (0xC8560 skipped). For a map's store putting back what the save had
  * unlocked: each level load after the first showed the same popups again
- * (0.305, Gaza's settlers contracts). True if the item is in the list after. */
+ * (0.305, a mod's Mafia-slot contracts). True if the item is in the list after. */
 #define SHOP_UNLOCK_FN 0x000CDA60u
 /* 0.331: the items restored on this level, kept in the list and in stock
  * every half second (shop_restore_poll): a trip's load empties the game's
  * list and its read-back may come after the map's script restored them, so
- * the store showed nothing for the first seconds after a trip (Gaza's,
+ * the store showed nothing for the first seconds after a trip (a new map's,
  * looked at 5-10 s in, 0.330). Forgotten as a level loads. */
 #define SHOP_WANT_MAX 32
 static uint32_t shop_want[SHOP_WANT_MAX];
@@ -5736,7 +5733,7 @@ static int shop_restore_hash(uint32_t hash)
     /* 0.328: and in stock. The restore flag also sets the item's stock slot
      * (+4 of its list entry) to -1, out of stock, and a tab counts only items
      * in stock (0xC8AD0), so a store whose items all came back this way had
-     * no tab with items and showed nothing (page 0: Gaza's after every trip,
+     * no tab with items and showed nothing (page 0: a new map's after every trip,
      * "7 in the list, tabs 3 3 1", 0.327). The game's own 0xC8B60(index, 0)
      * puts the catalogue's DefaultPrice back in the slot. */
     if (ok) {
@@ -5756,7 +5753,7 @@ static int shop_restore_hash(uint32_t hash)
     /* as an unlock does, without its popup: a store with no page yet (+0x19AC
      * 0, as after a level load) gets its list page (0xCD6C0(1), which the
      * restore flag skips), or the PDA showed it closed with its items in
-     * (0.314: Gaza's store after a save's return, 7 items back, tabs read 0) */
+     * (0.314: a new map's store after a save's return, 7 items back, tabs read 0) */
     uint32_t page = 0, one = 1;
     if (ok && host->read_guest(host->context, SHOP + 0x19ACu, &page, 4) && page == 0)
         guest(0x000CD6C0u, SHOP, 1, &one, &c);
@@ -5849,7 +5846,7 @@ static void shop_poll(double dt)
     if (!shop_hooked) return;
     shop_open_poll();
     if (shop_level_time >= 0 && (shop_level_time += dt) >= 10.0) {
-        /* what the PDA's store has to go on, once per level (0.301: Gaza's
+        /* what the PDA's store has to go on, once per level (0.301: a new map's
          * looked closed after a save came back to it): the lock, the list and
          * the tab counts (0xCE9F0 shows the closed page when no tab has one) */
         uint8_t lock = 0;
@@ -5959,7 +5956,7 @@ static int MERC_PLUGIN_CALL cmd_map_shop_open(void *ud, uint32_t L)
     uint8_t skip = strcmp(mood, "game") != 0;
     {   /* 0.321: and not closed by the shop faction's mood (the game's Mafia
          * slot: 0xCE9F0 shows the closed page while 0x95EE0 finds it not
-         * friendly; Gaza's Settlers at 0 after a trip's mood swap), through a
+         * friendly; a mod's Mafia-slot faction at 0 after a trip's mood swap), through a
          * byte the port reads there (0x87BF01, Patch-Generated "Store open
          * whatever the mood"); cleared as each level loads */
         host->write_guest(host->context, 0x87BF01u, &skip, 1);
