@@ -2327,9 +2327,11 @@ util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
 foundry_CollectTick()
 elseif o.kind == 'destroy' then
 o.objType, o.targetType = sObjType, sTargetType
-foundry_DestroyArm(o)
+-- 0.445: the line first: targets already dead count as it arms
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
                   tCounter = {{ vCurr = 0, vLim = o.need or table.getn(o.targets) }}, sObjective = o.name }}
+foundry_DestroyArm(o)
+foundry_DestroyWatch()
 else
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
 if o.x then   -- a marker on the zone, as retail location objectives do (sw_sk2)
@@ -2628,6 +2630,7 @@ foundry_EndFail(o.name)
 local sMsg, iIdx = foundry_Kind(o)
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'CMPL', vIdx = iIdx, sObjective = o.name }}
 mission_RemoveObjective(o.name)
+foundry_RemoveParts(o)
 foundry_Reveal('done', o.name)
 foundry_Waves('done', o.name)
 foundry_FailsFrom('done', o.name)
@@ -2654,43 +2657,117 @@ end
 -- event on the actor then), while its marker follows the name, so a squad
 -- member not spawned yet (an encounter squad appears as the player comes
 -- near, as the objective's zone is reached) got its ring but never counted
--- (0.306: sw_allies20's Guards). Looked again every half second, a minute.
+-- (0.306: sw_allies20's Guards). Looked again every second.
+--
+-- 0.445 (Gaza's Hold the Fence: 23 targets, 10 marked, the rest never
+-- counted): the engine has 32 marker slots for everything marked at once
+-- (Objective_SetTargetActor, 0x160370: a slot per marked actor, 0x15FF30),
+-- shared with every other objective, the HQ door and the starter. So a
+-- destroy marks iFoundryDestroyMarks targets at most at a time; as one goes
+-- down the next is marked. Each set is retail's verb under a name of its own
+-- (o.name, then o.name .. 'p' .. k: the verb again on one name starts its
+-- count again). Deaths are counted here as well, once a second (hit points
+-- under 1, as retail's event, or gone once seen), each target once, so one
+-- whose event never comes still counts. A target dead before the objective
+-- starts counts at once: seen dead, or gone 2 s after its wave came.
+iFoundryDestroyMarks = 8
+tFoundryPart = {{}}        -- a destroy's marked set (objective name) -> the objective
+-- A destroy's other marked sets (0.445), taken down with it.
+function foundry_RemoveParts(o)
+for k = 2, (o.parts or 0) do mission_RemoveObjective(o.name .. 'p' .. k) end
+end
 function foundry_DestroyArm(o)
-if not o.armed then o.armed, o.armTries = {{}}, 0 end
+if o.done then return end
+if not o.armed then
+o.armed, o.seen, o.counted, o.partOf, o.missed, o.live, o.parts, o.armTries = {{}}, {{}}, {{}}, {{}}, {{}}, 0, 0, 0
+end
 local ready, missing = {{}}, 0
 for i, a in ipairs(o.targets) do
-if not o.armed[a] then
+if not o.counted[a] and not o.armed[a] then
 if Utility_DoesActorExist(a) then
+o.seen[a] = true
+if (Actor_GetHitPoints(a) or 1) < 1 then
+foundry_TargetDown(a, false, o.name, true)          -- dead before it was watched
+if o.done then return end
+elseif o.live < iFoundryDestroyMarks then
 table.insert(ready, a)
 o.armed[a] = true
+o.live = o.live + 1
+end
+else
+local sLayer = tFoundryWaveOf[a]
+if sLayer and tFoundryWaveUp[sLayer] then
+-- its wave came and it's gone: killed before the objective started
+o.missed[a] = (o.missed[a] or 0) + 1
+if o.missed[a] > 2 then
+foundry_TargetDown(a, false, o.name, true)
+if o.done then return end
+end
 else
 missing = missing + 1
 end
 end
 end
+end
 if table.getn(ready) > 0 then
-mission_ObjectiveDestroy{{ callbackFunc = foundry_TargetDown, objectiveName = o.name, objectiveDesc = o.text,
+o.parts = o.parts + 1
+local sPart = o.name
+if o.parts > 1 then sPart = o.name .. 'p' .. o.parts end
+tFoundryPart[sPart] = o
+for i, a in ipairs(ready) do o.partOf[a] = sPart end
+mission_ObjectiveDestroy{{ callbackFunc = foundry_TargetDown, objectiveName = sPart, objectiveDesc = o.text,
                           actorName = ready, objectiveType = o.objType, targetType = o.targetType }}
 end
 if missing > 0 then
 o.armTries = o.armTries + 1
-if o.armTries == 1 or o.armTries == 120 then
+if o.armTries == 1 or o.armTries == 60 then
 foundry_Note(o.name .. ': ' .. missing .. ' target(s) not there yet, looked for again')
 end
-if o.armTries < 120 then Event_RelativeTimer('foundry_DestroyArmAgain', 'b', 0.5) end
 elseif o.armTries > 0 then
-foundry_Note(o.name .. ': all targets watched after ' .. o.armTries .. ' look(s)')
+foundry_Note(o.name .. ': all targets there after ' .. o.armTries .. ' look(s)')
+o.armTries = 0
 end
 end
-function foundry_DestroyArmAgain()
+-- Once a second while a destroy runs: deaths counted, the next ones marked.
+function foundry_DestroyWatch()
+if bFoundryDestroyWatch then return end
+bFoundryDestroyWatch = true
+foundry_DestroyTick()
+end
+function foundry_DestroyTick()
+bFoundryDestroyWatch = nil
+if bFoundryOver then return end
+local waiting = false
 for sName, o in pairs(tFoundryActive) do
-if o.kind == 'destroy' and o.armed and not o.done then foundry_DestroyArm(o) end
+if o.kind == 'destroy' and o.armed and not o.done then
+for i, a in ipairs(o.targets) do
+if not o.counted[a] and o.seen[a] and (not Utility_DoesActorExist(a) or (Actor_GetHitPoints(a) or 1) < 1) then
+foundry_TargetDown(a, false, o.name, true)
+if o.done then break end
+end
+end
+foundry_DestroyArm(o)
+if not o.done then waiting = true end
+end
+end
+if waiting then
+bFoundryDestroyWatch = true
+Event_RelativeTimer('foundry_DestroyTick', 'b', 1.0)
 end
 end
 
-function foundry_TargetDown(sActor, bComplete, sObjName)
-local o = tFoundryActive[sObjName]
+function foundry_TargetDown(sActor, bComplete, sObjName, bOwn)
+local o = tFoundryActive[sObjName] or tFoundryPart[sObjName]
 if not o or o.done then return end
+-- 0.445: each target once (retail's event, the destroy's own look, a verify)
+o.counted = o.counted or {{}}
+if o.counted[sActor] then return end
+o.counted[sActor] = true
+if o.armed and o.armed[sActor] then
+o.live = o.live - 1
+-- counted here first: its marker off (retail's event takes it off itself)
+if bOwn and o.partOf[sActor] then mission_RemoveObjectiveTarget(o.partOf[sActor], sActor) end
+end
 if o.dzone then
 -- "deliver": a captive counts once, flown out or brought into the zone
 if o.got[sActor] then return end
@@ -3047,6 +3124,7 @@ end
 function foundry_Unmark(o)
 Objective_Remove(o.name)
 mission_RemoveObjective(o.name)
+foundry_RemoveParts(o)
 for j, a in ipairs(o.targets or {}) do
 Objective_Remove(o.name .. 'v' .. j)
 Objective_Remove(o.name .. 'd' .. j)

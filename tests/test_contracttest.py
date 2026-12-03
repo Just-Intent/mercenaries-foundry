@@ -33,6 +33,7 @@ end
 function mission_MissionFailure() Desktop_BeginLoseSequence('mission_Lost', 'mission_Lost', sReasonForFailure) end
 function mission_Lost() Utility_CloseThisScript() end
 function mission_RemoveObjective(s) end
+function mission_RemoveObjectiveTarget(s, a) end
 """,
     "mission_objectiveverb": """
 tVerb = {}
@@ -212,6 +213,46 @@ class ContractTestTests(unittest.TestCase):
         g.kill("f2")
         g.advance(4)
         self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
+
+    def test_a_big_destroy_marks_in_sets_and_counts_everyone(self):
+        # 0.445 (Gaza's Hold the Fence): 23 targets, 2 dead before it starts;
+        # the engine's marker slots are few, so at most 8 marked at once, each
+        # set under its own name; deaths count even when the verb never calls back
+        names = [f"t{i}" for i in range(1, 24)]
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "destroy", "text": "Hold", "targets": names}]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: [], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        scripts[name_hash("mission_objectiveverb")] = """
+tSets = {}
+function mission_ObjectiveDestroy(t)
+table.insert(tSets, t.objectiveName .. '=' .. table.getn(t.actorName))
+end
+"""
+        world.actors |= set(names)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        g.kill("t1")
+        g.kill("t2")
+        g.enter("player0", "lz")
+        g.advance(3)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2: 2 of 23 down", notes)
+        G = g.mission.globals
+        first = [ct._s(v) for v in ct._items(G.get("tSets"))]
+        self.assertEqual(first, ["foundry2=8"])
+        for n in names[2:]:
+            g.kill(n)
+            g.advance(2)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2: 23 of 23 down", notes)
+        self.assertIn("foundry2 done", notes)
+        made = [ct._s(v) for v in ct._items(G.get("tSets"))]
+        self.assertTrue(all(int(m.split("=")[1]) <= 8 for m in made), made)
+        self.assertEqual(sum(int(m.split("=")[1]) for m in made), 21)
+        self.assertEqual(len(set(m.split("=")[0] for m in made)), len(made))
 
     def morale_game(self, **extra):
         obj = dict({"type": "morale", "text": "Hold", "foes": "enc:Foes", "friends": ["enc:Idf"], "zone": "lz",
