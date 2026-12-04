@@ -2676,7 +2676,7 @@ def _check_animation_tables(data, result):
     for (table, m), layers in sorted(pairs.items()):
         mine = joints(m)
         theirs = {joints(x) for x in retail.get(table, ())} - {None}
-        if mine and theirs and mine not in theirs:
+        if mine and theirs and not _skeleton_fits(mine, theirs):
             wrong.append(f"{m} with {table} (made for {', '.join(sorted(retail[table])[:2])}; in "
                          f"{', '.join(sorted(layers)[:3])})")
     if wrong:
@@ -2685,6 +2685,16 @@ def _check_animation_tables(data, result):
             f"{' and more' if len(wrong) > 8 else ''}. A table drives joints by their order in its own "
             f"skeleton; on a different one it moves the wrong bones (and may write past them). Use the table "
             f"the model's own characters use (its AnimationTable in the game's objects)")
+
+
+def _skeleton_fits(mine, theirs) -> bool:
+    """A model's skeleton (joint names in order) suits a table made for the
+    skeletons `theirs`: one of them exactly, or one of them with joints only
+    added after its last (the table drives joints by index up to its own
+    count, so the extra end joints just keep their pose; a mod's bartender
+    copy with mafia_hum_bartender's k_glass after the 25 civilian joints).
+    Fewer joints, or the same ones in another order, don't fit."""
+    return any(mine[:len(t)] == t for t in theirs)
 
 
 def _check_new_scripts(data, result):

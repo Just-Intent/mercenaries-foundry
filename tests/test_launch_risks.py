@@ -119,5 +119,18 @@ class RiskTests(unittest.TestCase):
         self.assertIn("Launch anyway?", text)
 
 
+class SkeletonFitTests(unittest.TestCase):
+    def test_exact_and_end_joints_fit(self):
+        civ = ("root", "pelvis", "spine", "hp_weapons")
+        self.assertTrue(modbuild._skeleton_fits(civ, {civ}))
+        self.assertTrue(modbuild._skeleton_fits(civ + ("k_glass",), {civ}))
+
+    def test_fewer_or_reordered_joints_dont_fit(self):
+        civ = ("root", "pelvis", "spine", "hp_weapons")
+        self.assertFalse(modbuild._skeleton_fits(civ[:3], {civ}))
+        self.assertFalse(modbuild._skeleton_fits(("root", "spine", "pelvis", "hp_weapons"), {civ}))
+        self.assertFalse(modbuild._skeleton_fits(("k_glass",) + civ, {civ}))
+
+
 if __name__ == "__main__":
     unittest.main()
