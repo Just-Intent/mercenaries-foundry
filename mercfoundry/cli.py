@@ -427,6 +427,10 @@ def cmd_edit(args):
     game = picker.find_game(args.game or (folder.resolve().parent.parent if folder else None))
     data = Path(args.data) if args.data else picker.find_data(game)
     if data is None or not Path(data).is_dir():
+        if game is not None and not args.data:
+            # the package unzipped, but the launcher hasn't set up the game yet
+            sys.exit(f"The game's files aren't set up in {game} yet. Run \"Mercenaries Recompiled.exe\" once and "
+                     "pick your Mercenaries ISO (it extracts the game data), then start the editor again.")
         sys.exit("no game data found: give --data <...\\DATAxbox> or --game <the game folder>")
     if folder is None and game is None:
         sys.exit("no game folder found: give a mod folder, or --game <folder with mods\\ and game_files\\>")

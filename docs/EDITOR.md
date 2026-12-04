@@ -109,7 +109,11 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   (`mod.json`), **Make the mod** (a new source mod in the mods folder,
   built by the launcher, switched to) and **Delete** (the folder moves to
   the game's `foundry-trash` folder and off the launcher's list; move it
-  back to restore it). The mod being edited can't be deleted. The view
+  back to restore it). The mod being edited can't be deleted. **Make a
+  zip to share** packs the mod being edited as `mod pack` does (edits of
+  the game's scripts, terrain and textures become changes only) and zips it,
+  without `.git`, `.trash` or caches, into the game's `Shared Mods` folder
+  as `<folder> <date>.zip`; **Show the folder** opens it. The view
   still shows what the other enabled mods add; saving only writes to the
   one named.
 - **Changes** (beside Saving to; its count updates after each save) lists

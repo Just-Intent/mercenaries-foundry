@@ -156,8 +156,10 @@ Making mods
   The command line toolkit: foundry\\python\\python.exe foundry\\mercfoundry.pyz --help
 
 Sharing mods
-  Share a mod's source folder (mod.json and its files), never a build: a
-  build holds copies of the game's archives. Run
+  In the editor, click the mod's name (top left), then "Make a zip to
+  share": a zip in the "Shared Mods" folder, safe to send. Players unzip it
+  into mods\\ and turn it on in the launcher. Never share mods\\Foundry Mods
+  (a build: it holds copies of the game's archives). From the command line:
     foundry\\python\\python.exe foundry\\mercfoundry.pyz mod pack <mod> <out> --data game_files\\mercenaries-retail\\DATAxbox --check
   to turn edits of game files into changes only. Players drop the folder
   into mods\\ and turn it on in the launcher.

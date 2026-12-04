@@ -238,6 +238,27 @@ class Scene:
             sync.set_enabled(self.game_dir(), folder, bool(enabled))
         return self.mods()
 
+    def share_mod(self):
+        """A zip of the mod being edited that's safe to send (modpack.share_zip):
+        in the game's "Shared Mods" folder, or beside the mod outside a game."""
+        from .. import modpack
+        game = self.game_dir()
+        dest = game / "Shared Mods" if game is not None else self.mod.resolve().parent
+        out = modpack.share_zip(self.mod, self.data, dest)
+        out["zip_name"] = Path(out["zip"]).name
+        out["folder"] = str(dest.relative_to(game)) if game is not None else str(dest)
+        return out
+
+    def reveal_shared(self):
+        """Open the "Shared Mods" folder in Explorer (Windows)."""
+        import os
+        game = self.game_dir()
+        dest = game / "Shared Mods" if game is not None else self.mod.resolve().parent
+        if not dest.is_dir() or not hasattr(os, "startfile"):
+            raise ValueError(f"can't open {dest} here")
+        os.startfile(str(dest))       # noqa: S606 - our own folder, on the user's PC
+        return {"opened": str(dest)}
+
     def delete_mod(self, folder):
         """Move a mod out of the mods folder (to the game's foundry-trash,
         from where it can be moved back) and off the launcher's list. Not

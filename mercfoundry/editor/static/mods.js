@@ -41,7 +41,17 @@ export function createMods(ctx) {
       ${cur ? `<h3>This mod</h3>
         <label class="field">Name <input id="mods-name" value="${esc(cur.name)}"></label>
         <label class="field">Description <input id="mods-desc" value="${esc(cur.description)}"></label>
-        <div class="buttons"><button id="mods-save" data-folder="${esc(cur.folder)}">Save name and description</button></div>` : ''}
+        <div class="buttons"><button id="mods-save" data-folder="${esc(cur.folder)}">Save name and description</button></div>
+        <h3>Share it</h3>
+        <p class="hint">Makes a zip of this mod that's safe to send: edits of the game's own files (scripts, terrain,
+          textures) become just your changes, and the editor's trash and git history stay out. Players unzip it into their game's mods folder and turn it on
+          in the launcher; it's built from their own copy of the game.</p>
+        <div class="buttons"><button id="mods-share" title="A zip of this mod, safe to send">Make a zip to share</button>
+          ${st.shared && d.game ? '<button id="mods-reveal" title="Open the Shared Mods folder">Show the folder</button>' : ''}</div>
+        ${st.shared ? `<p class="hint">Wrote <strong>${esc(st.shared.zip_name)}</strong> (${st.shared.files} files) in
+          ${esc(st.shared.folder)}.${st.shared.converted.length ? ` Made changes-only: ${esc(st.shared.converted.join('; '))}.` : ''}
+          ${st.shared.dropped.length ? ` Left out: ${esc(st.shared.dropped.join('; '))}.` : ''}</p>
+          ${st.shared.warnings.map((w) => `<p class="hint chg-risk">${esc(w)}</p>`).join('')}` : ''}` : ''}
       ${d.game ? `<h3>New mod</h3>
         <label class="field">Name <input id="mods-new-name" placeholder="My mod"></label>
         <label class="field">Description <input id="mods-new-desc" placeholder="(optional)"></label>
@@ -53,6 +63,7 @@ export function createMods(ctx) {
     if (isDirty() && !confirm('Discard unsaved changes?')) return;
     try {
       st.data = await make();
+      st.shared = null;
       draw();
       await afterSwitch();
       const cur = st.data.mods.find((m) => m.current);
@@ -79,6 +90,19 @@ export function createMods(ctx) {
         afterSwitch(true);
         status('Saved the mod\'s name and description (mod.json)');
       } catch (err) { status(err.message, true); }
+    }
+    if (t.id === 'mods-share') {
+      if (isDirty() && !confirm('There are unsaved changes, and the zip holds only what is saved. Share anyway?')) return;
+      try {
+        t.disabled = true;
+        status('Making the zip (packing the mod)...');
+        st.shared = await post('/api/mods/share', {});
+        draw();
+        status(`Wrote ${st.shared.zip_name} in ${st.shared.folder}`);
+      } catch (err) { status(err.message, true); t.disabled = false; }
+    }
+    if (t.id === 'mods-reveal') {
+      try { await post('/api/mods/reveal', {}); } catch (err) { status(err.message, true); }
     }
     if (t.id === 'mods-create') {
       const name = $('mods-new-name').value.trim();

@@ -82,10 +82,14 @@ button {{ background: #3d6fd6; color: white; border: 0; border-radius: 6px; padd
 button.ghost {{ background: #343a43; }} button:disabled {{ opacity: .5; cursor: default; }}
 form {{ display: flex; gap: 8px; margin-top: 24px; }} input {{ flex: 1; background: #262a31; color: inherit;
         border: 1px solid #343a43; border-radius: 6px; padding: 7px 10px; font: inherit; }}
+.tip {{ background: #23324a; border: 1px solid #34507a; border-radius: 8px; padding: 10px 14px; margin: 0 0 18px; }}
+.tip a {{ color: #8ab4ff; }}
 .note {{ color: #9aa3ad; font-size: 12px; margin-top: 18px; }} .err {{ color: #ff8a80; margin-top: 10px; }}
 </style></head><body><main>
 <h1>Foundry editor</h1>
 <p class="sub">Game folder: {game}</p>
+<p class="tip">New to modding? <a href="https://github.com/Just-Intent/mercenaries-foundry/blob/main/docs/FIRST_MOD.md" target="_blank" rel="noopener">Your first mod</a>
+takes about ten minutes: make a mod below, park an Apache outside the Allied HQ, and fly it in the game.</p>
 <div id="list">{rows}</div>
 <form id="new"><input name="name" placeholder="New mod's name, e.g. My Island" required><button>Make it and open</button></form>
 <div class="err" id="err"></div>

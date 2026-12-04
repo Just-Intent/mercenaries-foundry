@@ -56,6 +56,9 @@ POST /api/mods/switch          {"folder"}: edit and save to that mod
 POST /api/mods/create          {"name", "description"?}: a new source mod (enabled), switched to
 POST /api/mods/update          {"folder", "name"?, "description"?, "enabled"?}
 POST /api/mods/delete          {"folder"}: moved to the game's foundry-trash folder, off the launcher's list
+POST /api/mods/share           {}: a zip of the mod being edited, safe to send (packed: game-derived
+                               files as changes only), in the game's "Shared Mods" folder
+POST /api/mods/reveal          {}: open that folder in Explorer
 GET  /api/marks/<map>           travel pilots and arrival points the mod's maps/*.json put on this map
 POST /api/marks/save            {"marks": [{kind, to, index, position, rotation}]}: moved marks
 POST /api/maps/travel           {"op": "add"|"remove", "to", "on", "position"?, "heading"?, "index"?}: travel pilots
@@ -520,6 +523,10 @@ def make_handler(scene: Scene, mod_name: str, live: Live = None):
                                                                    doc.get("description"), doc.get("enabled")))
                         if op == "delete":
                             return self.send(200, scene.delete_mod(doc["folder"]))
+                        if op == "share":
+                            return self.send(200, scene.share_mod())
+                        if op == "reveal":
+                            return self.send(200, scene.reveal_shared())
                         return self.fail(404, "not found")
                 if path == "/api/crown":
                     with objects_lock:

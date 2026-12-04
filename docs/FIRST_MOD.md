@@ -63,7 +63,7 @@ With the game running, open the editor again. When Foundry Console is on, the bu
 ## 7. Turn it off, or share it
 
 - **Turn it off:** untick your mod in the launcher. The next modded launch builds without it.
-- **Share it:** zip the folder `mods\My First Mod` and send it. Never share `mods\Foundry Mods`: that's a build, and it holds copies of the game's own files. Whoever gets your folder drops it into their `mods\`, turns it on and launches; their launcher builds it from their own copy of the game. For a mod that changes game files, `mod pack` makes a shareable folder ([MODDING.md](MODDING.md#sharing-mods)).
+- **Share it:** in the editor, click your mod's name (top left), then **Make a zip to share**. The zip lands in the game's `Shared Mods` folder (**Show the folder** opens it); send that. Never share `mods\Foundry Mods`: that's a build, and it holds copies of the game's own files. Whoever gets it unzips it into their `mods\`, turns it on and launches; their launcher builds it from their own copy of the game. The zip is packed as `mod pack` does: edits of the game's own scripts, terrain and textures go in as just your changes ([MODDING.md](MODDING.md#sharing-mods)).
 
 ## If something goes wrong
 

@@ -511,6 +511,45 @@ def pack(src, out, data_dir) -> dict:
     return report
 
 
+# never in a shared zip: version control, the editor's trash, caches
+SHARE_SKIP = {".git", ".trash", "__pycache__", ".DS_Store", "Thumbs.db"}
+
+
+def share_zip(src, data_dir, dest_dir) -> dict:
+    """A zip of the mod at src that's safe to send: packed (game-derived
+    files as changes only, as `mod pack`), without .git, the editor's .trash
+    or caches, one top folder named like the mod's. Written to dest_dir as
+    "<folder> <date>.zip" (-2, -3... when that's taken). Returns pack's
+    report plus "zip" (its path) and "files" (how many it holds)."""
+    import datetime
+    import tempfile
+    import zipfile
+    from pathlib import Path
+    src, dest_dir = Path(src), Path(dest_dir)
+    if not (src / "mod.json").is_file():
+        raise ValueError(f"{src.name} has no mod.json, so it isn't a source mod")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{src.name} {datetime.date.today():%Y-%m-%d}"
+    path, n = dest_dir / f"{stem}.zip", 1
+    while path.exists():
+        n += 1
+        path = dest_dir / f"{stem}-{n}.zip"
+    with tempfile.TemporaryDirectory() as tmp:
+        import shutil
+        clean = Path(tmp) / "src"
+        shutil.copytree(src, clean, ignore=shutil.ignore_patterns(*SHARE_SKIP))
+        packed = Path(tmp) / "packed"
+        report = pack(clean, packed, data_dir)
+        files = 0
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(packed.rglob("*")):
+                if f.is_file():
+                    z.write(f, f"{src.name}/{f.relative_to(packed).as_posix()}")
+                    files += 1
+    report.update({"zip": str(path), "files": files})
+    return report
+
+
 def check(original, packed, data_dir) -> list:
     """Build both mods and list any differences in what they produce."""
     import tempfile
