@@ -938,6 +938,8 @@ def cmd_hash(args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mercfoundry", description="Mercenaries modding tools")
+    from . import __version__
+    p.add_argument("--version", action="version", version=f"Mercenaries Foundry {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, help_):

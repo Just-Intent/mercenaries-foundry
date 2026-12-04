@@ -1,5 +1,7 @@
 # Mercenaries Foundry
 
+[![tests](https://github.com/Just-Intent/mercenaries-foundry/actions/workflows/tests.yml/badge.svg)](https://github.com/Just-Intent/mercenaries-foundry/actions/workflows/tests.yml)
+
 **Modding tools for *Mercenaries: Playground of Destruction* (2005), on top of the [Mercenaries Recompiled](https://github.com/KraftMacAndChee/Mercenaries-Recompiled) PC port.**
 
 Foundry opens the game up for modding. It reads and writes the game's archives, scripts, world layers, text, models, textures, animations, sounds and terrain. It has a visual editor in your browser, makes new contracts and new maps, and adds a plugin interface and in-game developer console to the port. Mods are shared as small source folders and built on each player's PC from their own copy of the game, so no game data ever changes hands.
@@ -72,11 +74,14 @@ Or put the source folder in the game's `mods/`, turn it on in the launcher and c
 | [formats/dsk.md](docs/formats/dsk.md) | The `.dsk` archive and record formats |
 | [FEASIBILITY.md](docs/FEASIBILITY.md) | What can and can't be changed, and why |
 | [DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | Crashes, freezes and logs |
+| [TESTING.md](docs/TESTING.md) | How Foundry is checked, the game's limits, and how to help test |
 | [STATUS.md](docs/STATUS.md) | Changelog: every feature, how it was tested, what's not yet seen in game |
 
 ## Status
 
-Foundry is young and moves fast. Most features are tested by unit tests and a stand-in for the game that plays every contract through. Many have also been tried in game, but not all of them; [STATUS.md](docs/STATUS.md) says which.
+Foundry is young and moves fast. Most features are tested by unit tests and a stand-in for the game that plays every contract through. Many have also been tried in game, but not all of them; [STATUS.md](docs/STATUS.md) says which, and [TESTING.md](docs/TESTING.md) explains the checks.
+
+Foundry is developed with heavy AI assistance. Every change comes with tests, every claim about the game cites its evidence (retail data, retail code addresses or a live test), and the clean-room rules below apply to all of it.
 
 Expect rough edges, and please report them. When the enabled mods contain something that has crashed or frozen the game before (a model or texture too big for its memory, too many paths), a modded launch asks before starting. Include the zip that `Collect-Logs.cmd` makes; if the game froze, use `Freeze-Snapshot.cmd` while it's still open.
 
@@ -105,7 +110,7 @@ Layout:
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [docs/PROVENANCE.md](docs/PROVENANCE.md) first. In short:
+Issues and pull requests are welcome, and so is playing a feature marked "not tested in game" and saying what happened. See [CONTRIBUTING.md](CONTRIBUTING.md), and read [docs/PROVENANCE.md](docs/PROVENANCE.md) first. In short:
 
 - never commit game data or extracted assets;
 - never use the leaked source code;
