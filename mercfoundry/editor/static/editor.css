@@ -32,6 +32,7 @@ header .spacer { flex: 1; }
 .chg-row { display: flex; gap: 6px; align-items: baseline; font-size: 12px; margin: 2px 0; word-break: break-all; }
 .chg-row .chg-kind { color: #8fa1b3; flex: none; width: 52px; }
 .chg-row.chg-gen .chg-path { color: #e0a85a; }
+.chg-risk { color: #ff7a6b; font-weight: 600; }
 #changes textarea { width: 100%; min-height: 54px; box-sizing: border-box; }
 #changes pre { max-height: 220px; overflow: auto; font-size: 11px; background: #1b1e22; padding: 4px; white-space: pre-wrap; }
 #search { width: 260px; }

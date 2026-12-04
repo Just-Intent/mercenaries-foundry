@@ -109,6 +109,16 @@ class Result:
     records: dict = field(default_factory=dict)      # archive -> {(key, kind)} changed or added
     changes: list = field(default_factory=list)      # human-readable lines
     warnings: list = field(default_factory=list)
+    # the warnings about what has crashed or frozen the game before (heap
+    # gaps, tables, the path table): also in warnings; a modded launch asks
+    # before starting the game with them (mod sync --ask)
+    risks: list = field(default_factory=list)
+
+
+def _risk(result, text):
+    """A warning about something that has crashed or frozen the game."""
+    result.warnings.append(text)
+    result.risks.append(text)
 
 
 class _Data:
@@ -2451,7 +2461,7 @@ def _check_map_paths(data, result):
         if total:
             result.changes.append(f"map {name}: loads {total} paths of the game's {PATH_TABLE - 1} ({parts})")
         if total > PATH_TABLE - 1 - MAP_PATH_ROOM:
-            result.warnings.append(f"map {name}: {total} paths leave under {MAP_PATH_ROOM} for missions' layers "
+            _risk(result, f"map {name}: {total} paths leave under {MAP_PATH_ROOM} for missions' layers "
                                    f"(the game hangs at {PATH_TABLE})")
         routes = map_route_count(data, name)
         rtotal = sum(routes.values())
@@ -2494,7 +2504,7 @@ def _check_model_sizes(data, result):
         return
     big.sort(reverse=True)
     listed = ", ".join(f"{n} {s // 1024} KB" for s, n in big[:12]) + (f" and {len(big) - 12} more" if len(big) > 12 else "")
-    result.warnings.append(
+    _risk(result, 
         f"{len(big)} model(s) unpack to more than {BIG_GEOMETRY // 1024} KB of geometry: {listed}. The game "
         "unpacks each model's geometry into one block of its main heap as it streams in; retail keeps buildings "
         "under that, and on a busy map a bigger block may find no gap, freezing the game waiting for memory. "
@@ -2612,7 +2622,7 @@ def _check_animation_tables(data, result):
     if missing:
         listed = "; ".join(f"{t} for {', '.join(sorted(set(o))[:3])} in {lay}"
                            for (t, lay), o in sorted(missing.items())[:10])
-        result.warnings.append(
+        _risk(result, 
             f"{len(missing)} animation table(s) that their objects' layers and maps don't load: {listed}"
             f"{' and more' if len(missing) > 10 else ''}. An object animated with a table its level hasn't "
             f"loaded writes over memory when it wakes and crashes the game later. Copy the object from one "
@@ -2670,7 +2680,7 @@ def _check_animation_tables(data, result):
             wrong.append(f"{m} with {table} (made for {', '.join(sorted(retail[table])[:2])}; in "
                          f"{', '.join(sorted(layers)[:3])})")
     if wrong:
-        result.warnings.append(
+        _risk(result, 
             f"{len(wrong)} model(s) animated with a table made for another skeleton: {'; '.join(wrong[:8])}"
             f"{' and more' if len(wrong) > 8 else ''}. A table drives joints by their order in its own "
             f"skeleton; on a different one it moves the wrong bones (and may write past them). Use the table "
@@ -3184,7 +3194,7 @@ def _warn_big_texture(result, where, size):
     full heap a gap that big may not be free, and the game then waits for memory
     forever (seen on a new map with a 1024x1024 texture)."""
     if size > BIG_TEXTURE:
-        result.warnings.append(
+        _risk(result, 
             f"{where}: {size // 1024} KB built, more than any retail texture but one "
             f"({BIG_TEXTURE // 1024} KB); the game loads each texture through its main heap "
             "in one piece, and on a busy map that can freeze it waiting for memory. "
@@ -5533,7 +5543,7 @@ def _map_texture_total(data, folder, result):
         total = sum(sizes.get(name_hash(t), 0) for t in names)
         result.changes.append(f"map {name}: its list loads {len(names)} textures, {total / 1e6:.1f} MB")
         if total > MAP_TEXTURE_BUDGET:
-            result.warnings.append(
+            _risk(result, 
                 f"maps/{name}.json: its list loads {total / 1e6:.1f} MB of textures. A big new map froze "
                 f"waiting for memory at 18 MB and more and ran at 13 MB; keep a dense map under "
                 f"{MAP_TEXTURE_BUDGET / 1e6:.0f} MB (smaller skins on vehicles seen only from afar)")

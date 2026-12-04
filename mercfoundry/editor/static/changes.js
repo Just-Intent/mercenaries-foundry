@@ -31,7 +31,9 @@ export function createChanges(ctx) {
     clearTimeout(st.timer);
     if (st.build.running) st.timer = setTimeout(refreshBuild, 1500);
     else if (st.build.ok !== undefined && st.build.ok !== null && st.wasRunning) {
-      status(st.build.ok ? `Build done${st.build.zip ? `: ${st.build.zip}` : ''}` : 'The build failed: see Changes', !st.build.ok);
+      const risks = (st.build.lines || []).filter((l) => l.trimStart().startsWith('RISK')).length;
+      if (st.build.ok && risks) status(`Built, with ${risks} risk(s) that have crashed or frozen the game: see Changes`, true);
+      else status(st.build.ok ? `Build done${st.build.zip ? `: ${st.build.zip}` : ''}` : 'The build failed: see Changes', !st.build.ok);
     }
     st.wasRunning = st.build.running;
   }
@@ -82,7 +84,11 @@ export function createChanges(ctx) {
         ${d.playtest ? `<button id="chg-playtest"${b.running ? ' disabled' : ''}>Build + playtest zip</button>` : ''}</div>`;
       if (b.lines && b.lines.length) {
         html += `<p class="hint">${b.running ? `Running: ${esc(b.step)}...` : b.ok ? 'Done.' : 'Failed.'}${b.zip ? ` Zip: ${esc(b.zip)}` : ''}</p>
-          <pre id="chg-log">${esc(b.lines.slice(-80).join('\n'))}</pre>`;
+          <pre id="chg-log">${b.lines.slice(-80).map((l) => l.trimStart().startsWith('RISK')
+            ? `<span class="chg-risk">${esc(l)}</span>` : esc(l)).join('\n')}</pre>`;
+        const risks = b.lines.filter((l) => l.trimStart().startsWith('RISK'));
+        if (risks.length && !b.running) html += `<p class="hint chg-risk">${risks.length} risk(s): things in the
+          mods that have crashed or frozen the game before. A modded launch asks before starting with them.</p>`;
       }
     }
     $('changes-body').innerHTML = html;

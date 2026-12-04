@@ -23,6 +23,8 @@ Get the latest **`Mercenaries-Foundry-<version>-win64.zip`** from [Releases](htt
 3. Choose **Launch Modded**. **F7** opens Foundry Console's window and **F8** its in-game panel: an object inspector, spawning any of the game's templates by name, and a Lua line.
 4. Run **`Foundry Editor.cmd`** to make mods. The editor is a page in your browser, served from your own PC.
 
+**New to modding? [Your first mod](docs/FIRST_MOD.md)** takes about ten minutes: park an Apache outside the Allied HQ, then fly it in the game.
+
 If Windows refuses to start the game, Smart App Control or antivirus blocked the unsigned exe. This is the same for the upstream port.
 
 ## What you can do
@@ -43,7 +45,7 @@ If Windows refuses to start the game, Smart App Control or antivirus blocked the
 
 ## Making a mod
 
-The quickest start is the editor. From the command line it looks like this (`python -m mercfoundry` with a source checkout, or `foundry\python\python.exe foundry\mercfoundry.pyz` in the release package):
+The quickest start is the editor, and [Your first mod](docs/FIRST_MOD.md) walks through it. From the command line it looks like this (`python -m mercfoundry` with a source checkout, or `foundry\python\python.exe foundry\mercfoundry.pyz` in the release package):
 
 ```bash
 python -m mercfoundry mod new my_mod
@@ -59,6 +61,7 @@ Or put the source folder in the game's `mods/`, turn it on in the launcher and c
 
 | Guide | What's in it |
 |---|---|
+| [FIRST_MOD.md](docs/FIRST_MOD.md) | Your first mod, step by step |
 | [MODDING.md](docs/MODDING.md) | Mod folders, building, sharing, the archive tool, models |
 | [EDITOR.md](docs/EDITOR.md) | The visual editor |
 | [ENCOUNTERS.md](docs/ENCOUNTERS.md) | World layers, squads, paths, zones and contract missions |
@@ -75,7 +78,7 @@ Or put the source folder in the game's `mods/`, turn it on in the launcher and c
 
 Foundry is young and moves fast. Most features are tested by unit tests and a stand-in for the game that plays every contract through. Many have also been tried in game, but not all of them; [STATUS.md](docs/STATUS.md) says which.
 
-Expect rough edges, and please report them. Include the zip that `Collect-Logs.cmd` makes; if the game froze, use `Freeze-Snapshot.cmd` while it's still open.
+Expect rough edges, and please report them. When the enabled mods contain something that has crashed or frozen the game before (a model or texture too big for its memory, too many paths), a modded launch asks before starting. Include the zip that `Collect-Logs.cmd` makes; if the game froze, use `Freeze-Snapshot.cmd` while it's still open.
 
 ## Building from source
 

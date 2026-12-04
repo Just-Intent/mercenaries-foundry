@@ -45,6 +45,8 @@ class SyncResult:
     removed: bool = False
     build: object = None                            # modbuild.Result
     notes: list = field(default_factory=list)
+    risks: list = field(default_factory=list)       # the build's crash risks (kept while up to date)
+    risks_accepted: bool = False                    # launched with these risks before (mod sync --ask)
 
 
 def read_loader(game: Path) -> list:
@@ -145,10 +147,57 @@ def install_hook(game: Path) -> Path:
     text = ("@echo off\r\n"
             "rem Written by mercfoundry: builds enabled source mods before a modded launch.\r\n"
             + setup +
-            f"{command} mod sync \"%~dp0.\" --enable > \"%~dp0foundry-sync.log\" 2>&1\r\n")
+            f"{command} mod sync \"%~dp0.\" --enable --ask > \"%~dp0foundry-sync.log\" 2>&1\r\n")
     path = game / HOOK
     path.write_text(text, encoding="ascii", newline="")
     return path
+
+
+def hook_is_old(game: Path) -> bool:
+    """foundry-sync.cmd written by an older toolkit (before --ask)."""
+    path = Path(game) / HOOK
+    try:
+        text = path.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    return "Written by mercfoundry" in text and " mod sync " in text and "--ask" not in text
+
+
+def accept_risks(game: Path):
+    """Remember that this build was launched with its risks (asked once a build)."""
+    meta = Path(game) / "mods" / OUTPUT / "foundry-mod.json"
+    doc = json.loads(meta.read_text(encoding="utf-8"))
+    doc["risks_accepted"] = True
+    meta.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+
+
+RISK_TITLE = "Mercenaries Foundry: your mods may crash the game"
+
+
+def risk_message(risks, log_name="foundry-sync.log") -> str:
+    """The launch prompt's text: the risks, each shortened, and the question."""
+    shown = []
+    for r in risks[:5]:
+        shown.append("- " + (r if len(r) <= 260 else r[:257].rstrip() + "..."))
+    more = f"\n...and {len(risks) - 5} more." if len(risks) > 5 else ""
+    return (f"The enabled mods built, but {len(risks)} thing(s) in them have crashed or frozen the game "
+            f"before:\n\n" + "\n\n".join(shown) + more +
+            f"\n\nThe full list is in {log_name} beside the launcher.\n\n"
+            "Launch anyway? (Yes: launch, and don't ask again until the mods change. "
+            "No: cancel the launch.)")
+
+
+def ask_to_launch(risks) -> bool:
+    """A Windows Yes/No box (the launcher runs the hook without a console).
+    True to launch. Off Windows, or if the box can't show, launch."""
+    try:
+        import ctypes
+        MB_YESNO, MB_ICONWARNING, MB_TOPMOST, MB_SETFOREGROUND, IDYES = 0x4, 0x30, 0x40000, 0x10000, 6
+        answer = ctypes.windll.user32.MessageBoxW(None, risk_message(risks), RISK_TITLE,
+                                                  MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND)
+    except (AttributeError, OSError):
+        return True
+    return answer == IDYES or answer == 0
 
 
 def is_source(folder: Path) -> bool:
@@ -314,6 +363,8 @@ def sync(game, data_dir=None, force=False, enable=False) -> SyncResult:
         doc = json.loads(meta.read_text(encoding="utf-8"))
         if doc.get("synced") and doc.get("fingerprint") == fp:
             result.up_to_date = True
+            result.risks = list(doc.get("risks", []))
+            result.risks_accepted = bool(doc.get("risks_accepted"))
             _enable(game, loader, result, enable)
             return result
     # the slow steps' results (textures, compression) kept beside the toolkit
@@ -332,7 +383,9 @@ def sync(game, data_dir=None, force=False, enable=False) -> SyncResult:
     # port build 0.172+; older ports ignore the line).
     (out / COMPAT).write_text(COMPAT_TEXT, encoding="utf-8")
     doc["files"] = sorted(set(doc.get("files", [])) | {COMPAT})
-    doc.update({"synced": True, "fingerprint": fp})
+    result.risks = list(getattr(result.build, "risks", []))
+    doc.update({"synced": True, "fingerprint": fp, "risks": result.risks})
+    doc.pop("risks_accepted", None)
     meta.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
     result.built = True
     _enable(game, loader, result, enable)

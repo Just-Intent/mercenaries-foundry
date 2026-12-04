@@ -321,7 +321,10 @@ def cmd_mod_build(args):
     for line in result.changes:
         print(f"  {line}")
     for w in result.warnings:
-        print(f"  warning: {w}")
+        if w not in result.risks:
+            print(f"  warning: {w}")
+    for w in result.risks:
+        print(f"  RISK (has crashed or frozen the game): {w}")
     if not result.written and not result.files:
         print("nothing to build: no edits change the game")
         return
@@ -359,9 +362,15 @@ def cmd_mod_pack(args):
 
 def cmd_mod_sync(args):
     from . import sync, verify as verifier
+    ask = args.ask
     try:
         if args.install_hook:
             print(f"wrote {sync.install_hook(Path(args.game))}")
+        elif sys.argv and sys.argv[0].lower().endswith(".pyz") and sync.hook_is_old(Path(args.game)):
+            # an older toolkit's hook (this run is most likely it): bring it up
+            # to date, and ask as the new one will
+            print(f"updated {sync.install_hook(Path(args.game))}")
+            ask = ask or args.enable
         res = sync.sync(args.game, args.data, args.force, args.enable or args.install_hook)
     except (ValueError, KeyError, FileNotFoundError, PermissionError) as err:
         sys.exit(f"sync failed: {err}")
@@ -377,7 +386,10 @@ def cmd_mod_sync(args):
         for line in res.build.changes:
             print(f"  {line}")
         for w in res.build.warnings:
-            print(f"  warning: {w}")
+            if w not in res.build.risks:
+                print(f"  warning: {w}")
+        for w in res.build.risks:
+            print(f"  RISK (has crashed or frozen the game): {w}")
         out = Path(args.game) / "mods" / sync.OUTPUT
         bad = 0
         for name in res.build.written:
@@ -390,6 +402,15 @@ def cmd_mod_sync(args):
             sys.exit(1)
     for n in res.notes:
         print(f"note: {n}")
+    if res.up_to_date and res.risks:
+        for w in res.risks:
+            print(f"  RISK (has crashed or frozen the game): {w}")
+    if ask and res.risks and not res.risks_accepted:
+        if not sync.ask_to_launch(res.risks):
+            print("launch cancelled: the mods' risks above were shown and the launch was declined")
+            sys.exit(2)
+        sync.accept_risks(Path(args.game))
+        print("launching with the risks above (asked; not asked again until the mods change)")
 
 
 def cmd_edit(args):
@@ -1013,6 +1034,9 @@ def main(argv=None):
     m.add_argument("--enable", action="store_true", help=f"turn on the built mod in the launcher's mod list")
     m.add_argument("--install-hook", action="store_true",
                    help="write foundry-sync.cmd so the launcher syncs before every modded launch")
+    m.add_argument("--ask", action="store_true",
+                   help="if the build has crash risks, ask in a Windows box before the game launches "
+                        "(the launcher's hook passes it; exit code 2 cancels the launch)")
     s = add("edit", cmd_edit, "open the editor (a local web app) for a mod project")
     s.add_argument("folder", nargs="?", help="mod project folder (none: choose from the game's mods)")
     s.add_argument("--data", help="the game's DATAxbox folder (found from the game folder if left out)")

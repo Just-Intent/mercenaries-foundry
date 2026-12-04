@@ -135,6 +135,18 @@ Getting started
      its in-game panel (inspector, spawning by name, a Lua line). Its name
      lists are written from your game data on that first modded launch.
 
+Your first mod (10 minutes; the full guide is docs/FIRST_MOD.md at
+{repo})
+  1. Play the game's opening mission once, so your save is in free roam.
+  2. Run "Foundry Editor.cmd". Type a name (My First Mod) and click
+     "Make it and open".
+  3. Set Map to sw. Type loc_hq-allies-respawn in Find and press Enter: the
+     view goes to the Allied HQ's door.
+  4. Type template_allies_apache in the box under WORLD, click Place, then
+     click the open ground in front of the HQ. Click Save.
+  5. Close the editor, run "Mercenaries Recompiled.exe" and choose Launch
+     Modded. Load your save: an Apache waits outside the Allied HQ.
+
 Making mods
   Run "Foundry Editor.cmd": the editor opens in your browser (a local page;
   nothing leaves your PC). Pick a mod or make a new one, edit, and save; the
@@ -149,6 +161,12 @@ Sharing mods
     foundry\\python\\python.exe foundry\\mercfoundry.pyz mod pack <mod> <out> --data game_files\\mercenaries-retail\\DATAxbox --check
   to turn edits of game files into changes only. Players drop the folder
   into mods\\ and turn it on in the launcher.
+
+If a launch asks "your mods may crash the game"
+  The build found something in the enabled mods that has crashed or frozen
+  the game before (a model or texture too big for the game's memory, too
+  many paths, an animation table that doesn't fit). Yes launches anyway; No
+  cancels. The details are in foundry-sync.log beside the launcher.
 
 Reporting a problem
   - Run Collect-Logs.cmd and attach the newest zip in "Foundry Logs".
@@ -342,6 +360,13 @@ def main():
                 continue
             if f in pinned:
                 z.writestr(f"{top}/{f}", pinned[f])
+            elif f == "foundry-sync.cmd" and (release / f).is_file():
+                # an older toolkit's hook gains --ask (a build with crash risks
+                # asks before the game starts)
+                hook = (release / f).read_text(encoding="ascii", errors="replace")
+                if "--ask" not in hook:
+                    hook = hook.replace(" --enable ", " --enable --ask ", 1)
+                z.writestr(f"{top}/{f}", hook)
             elif (release / f).is_file():
                 z.write(release / f, f"{top}/{f}")
         for p in sorted(release.glob("*.dll")):
