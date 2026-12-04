@@ -1,0 +1,429 @@
+"""Text: strings, a new map's texts, the Deck of 52's cards, shops and the map's lists.
+
+Part of the mod build (see __init__.py)."""
+
+
+import copy
+import json
+import math
+import re
+import struct
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .. import dsk, model, model_import, png, registry, script, texture, ucfb, world
+from ..hashing import name_hash
+
+
+def _apply_text(data, folder, result):
+    files = sorted((folder / "text").glob("*.json"))
+    if not files:
+        return
+    edits = {}
+    for f in files:
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            raise ValueError(f"{f.name}: expected an object of key -> text")
+        if "map" in doc:
+            # {"map": <a mod's new map>, "strings": {key: text}}: text there only
+            strings = doc.get("strings")
+            if not isinstance(strings, dict):
+                raise ValueError(f"text/{f.name}: with \"map\", the texts go in \"strings\": {{key: text}}")
+            n = _map_strings(data, str(doc["map"]), {str(k): str(v) for k, v in strings.items()},
+                             f"text/{f.name}")
+            result.changes.append(f"text/{f.name}: {n} strings of {doc['map']}'s own (the game's stay elsewhere)")
+            continue
+        edits.update({str(k): str(v) for k, v in doc.items()})
+    if edits:
+        changed, added = _set_strings(data, edits)
+        result.changes.append(f"text: {changed} strings changed, {added} entries added")
+
+MAP_TEXT_PREFIX = "foundry_map_"
+
+def _map_strings(data, map_name, edits, where, keep_set=False):
+    """Texts a mod's new map shows instead of the game's (text/*.json or
+    factions.json with "map"): each game key's text goes in beside it under
+    <key>.foundry_map_<map> (the same string table), and the map's master
+    script asks Foundry Console to show it for the key while the map is
+    loaded (Foundry_MapText; put back on the next level load). A key the
+    game hasn't is simply added. keep_set: leave keys the map already has
+    text for (factions.json's renames of the game's texts run after the
+    deck: they put retail's bios back, renamed, over the deck's own).
+    Returns the count."""
+    m = map_name.lower()
+    if keep_set:
+        done = {k for k, _ in (getattr(data, "map_text", {}).get(m) or {}).items()}
+        edits = {k: v for k, v in edits.items() if k.lower() not in done}
+    if m not in getattr(data, "new_maps", set()):
+        raise ValueError(f"{where}: \"map\": {map_name!r} isn't a mod's new map (maps/<name>.json); "
+                         f"text only for a game map isn't possible yet")
+    have = game_strings(data)
+    lower = {k.lower(): k for k in have}
+    plain, alt = {}, {}
+    pairs = data.map_text = getattr(data, "map_text", {})
+    for key, text in edits.items():
+        game_key = lower.get(key.lower())
+        if game_key is None:
+            plain[key] = text
+            continue
+        other = f"{game_key}.{MAP_TEXT_PREFIX}{m}"
+        alt[other] = text
+        pairs.setdefault(m, {})[game_key.lower()] = (game_key, other)
+    if plain or alt:
+        _set_strings(data, {**plain, **alt})
+    return len(plain) + len(alt)
+
+def _apply_deck(data, folder, result):
+    """deck/<suit>.json: a mod's own Deck of 52 on its new map (deck.py): the
+    cards' texts and portraits shown there instead of the game's (map text,
+    HUD art), and foundry_deck, which swaps the PDA's card states while free
+    roam is there and arms its number cards."""
+    from .. import deck as deckmod
+    files = sorted((folder / "deck").glob("*.json"))
+    if not files:
+        return
+    mod_maps = {f.stem.lower() for f in (folder / "maps").glob("*.json")} if (folder / "maps").is_dir() else set()
+    data.decks = getattr(data, "decks", [])
+    mine = []
+    for f in files:                     # several suits on a map: one file each
+        where = f"deck/{f.name}"
+        d = deckmod.parse(where, json.loads(f.read_text(encoding="utf-8")), mod_maps, folder)
+        if any(o["map"] == d["map"] and o["suit"] == d["suit"] for o in data.decks + [m for _, m in mine]):
+            raise ValueError(f"{where}: {d['map']} already has a {d['suit']} deck")
+        mine.append((where, d))
+    for where, d in mine:
+        _map_strings(data, d["map"], deckmod.strings(d), where)
+        faces = 0
+        for c in d["cards"]:
+            if not c["face"]:
+                continue
+            path = folder / c["face"]
+            if not path.is_file():
+                raise ValueError(f"{where}: no {c['face']} (the {deckmod.RANK_NAMES[c['rank']].lower()}'s portrait)")
+            w, h, rgba = png.decode(path.read_bytes())
+            if (w, h) != (128, 128):
+                result.warnings.append(f"{where}: {c['face']} is {w}x{h}; the game's card portraits are 128x128 "
+                                       "(the PDA draws them at that shape)")
+            tname = deckmod.face_texture(d["map"], d["suit"], c["rank"])
+            built = texture.encode(texture.new(tname, w, h, rgba))
+            data.new("streamed.dsk", name_hash(tname), texture.TEXTURE, built)
+            data.map_hud = getattr(data, "map_hud", {})
+            data.map_hud.setdefault(d["map"], {})[f"{d['suit']}{c['rank']}_face"] = tname
+            faces += 1
+        data.decks.append(d)
+        number = [c for c in d["cards"] if c["rank"] <= 10]
+        placed = [c for c in number if c["actor"]]
+        result.changes.append(
+            f"{where}: {d['suit']} on {d['map']}: {len(d['cards'])} cards' texts, {faces} portraits, "
+            f"{len(placed)} of {len(number)} number cards placed (verify objectives in free roam there)")
+        for c in number:
+            if not c["actor"]:
+                result.warnings.append(f"{where}: the {deckmod.RANK_NAMES[c['rank']].lower()} has no \"actor\" "
+                                       "(its placed character): it can't be found or verified yet")
+    # "others" (one deck file per map gives it): the suits no deck on the map uses
+    for where, d in mine:
+        o = d.get("others")
+        if not o:
+            continue
+        used = {x["suit"] for x in data.decks if x["map"] == d["map"]}
+        _map_strings(data, d["map"], deckmod.others_strings(o, used), where)
+        if o["face"]:
+            path = folder / o["face"]
+            if not path.is_file():
+                raise ValueError(f"{where}: no {o['face']} (\"others\" \"face\")")
+            w, h, rgba = png.decode(path.read_bytes())
+            tname = deckmod.other_face_texture(d["map"])
+            if data.find_added(name_hash(tname), texture.TEXTURE) is None:
+                data.new("streamed.dsk", name_hash(tname), texture.TEXTURE,
+                         texture.encode(texture.new(tname, w, h, rgba)))
+            data.map_hud = getattr(data, "map_hud", {})
+            for suit in deckmod.SUITS:
+                if suit not in used:
+                    for rank in range(2, 15):
+                        data.map_hud.setdefault(d["map"], {})[f"{suit}{rank}_face"] = tname
+        result.changes.append(f"{where}: \"others\" for {', '.join(x for x in deckmod.SUITS if x not in used)} "
+                              f"on {d['map']}")
+    key = name_hash(deckmod.SCRIPT)
+    src = deckmod.script(data.decks)
+    if data.find_added(key, SCRIPT) is not None:
+        data.replace_added(key, SCRIPT, script.encode(script.new(deckmod.SCRIPT, src)))
+    else:
+        data.new("assets.dsk", key, SCRIPT, script.encode(script.new(deckmod.SCRIPT, src)))
+
+def _write_map_text(data, result):
+    """After every step: each new map with texts of its own (_map_strings)
+    gets a script, foundry_maptext_<map>, listing them, that its master
+    script runs first thing (with Foundry Console; without it the game's
+    texts show)."""
+    from .. import missions
+    have = {r.key for _, r in data.records(texture.TEXTURE)} | \
+        {k for k, kind, _ in data.added() if kind == texture.TEXTURE}
+    # 0.395: a "like" map shows the other's texts too (its deck's cards: an
+    # ace verified there shows the map's own name and bio), its own winning
+    texts = getattr(data, "map_text", {})
+    for child, parent in getattr(data, "map_likes", {}).items():
+        if parent in texts:
+            texts[child] = {**texts[parent], **texts.get(child, {})}
+    for m, pairs in sorted(getattr(data, "map_text", {}).items()):
+        name = f"foundry_maptext_{m}"
+        hud = getattr(data, "map_hud", {}).get(m, {})
+        for old, new in hud.items():
+            for t in (old, new):
+                if name_hash(t) not in have:
+                    raise ValueError(f"maps/{m}.json: \"hud_textures\": no texture named {t!r}"
+                                     + (f" (add textures/{t}.png)" if t == new else ""))
+        rows = "".join(f"{missions._lua(k)}, {missions._lua(o)},\n" for k, o in sorted(pairs.values()))
+        hud_rows = "".join(f"{missions._lua(k)}, {missions._lua(o)},\n" for k, o in sorted(hud.items()))
+        src = (f"-- Generated by Mercenaries Foundry: {m}'s own texts (Foundry Console puts the game's back\n"
+               f"-- when another level loads)\n"
+               f"tFoundryMapText = {{\n{rows}}}\n"
+               f"function foundry_MapText()\n"
+               f"if not Foundry_MapText then return 0 end\n"
+               f"local n = 0\n"
+               f"for i = 1, table.getn(tFoundryMapText), 2 do\n"
+               f"if Foundry_MapText(tFoundryMapText[i], tFoundryMapText[i + 1]) then n = n + 1 end\n"
+               f"end\n"
+               f"return n\n"
+               f"end\n"
+               f"-- the HUD and PDA draw these textures as the second ones (their sprites' texture\n"
+               f"-- hashes, put back on the next level load)\n"
+               f"tFoundryMapHud = {{\n{hud_rows}}}\n"
+               f"function foundry_MapHud()\n"
+               f"if not Foundry_MapTexture then return 0 end\n"
+               f"local n = 0\n"
+               f"for i = 1, table.getn(tFoundryMapHud), 2 do\n"
+               f"if Foundry_MapTexture(tFoundryMapHud[i], tFoundryMapHud[i + 1]) then n = n + 1 end\n"
+               f"end\n"
+               f"return n\n"
+               f"end\n")
+        data.new("assets.dsk", name_hash(name), SCRIPT, script.encode(script.new(name, src)))
+        from ..missions import add_to_list
+        LIST = name_hash("list")
+        body = data.find_added(name_hash(m), LIST)
+        if body is None:
+            raise ValueError(f"maps/{m}.json: no load list for the map's texts")
+        ltext = add_to_list(body.decode("latin-1"), "script", name)
+        for new in hud.values():                  # loaded with the map, or nothing draws
+            ltext = add_to_list(ltext, "texture", new)
+        data.replace_added(name_hash(m), LIST, ltext.encode("latin-1"))
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for the map's texts")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for the map's texts")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        call = (f"Utility_LoadUtilityScript('{name}'){nl}"
+                f"foundry_MapText(){nl}"
+                f"foundry_MapHud(){nl}")
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: {len(pairs)} texts" + (f" and {len(hud)} HUD textures" if hud else "")
+                              + f" of its own, shown there with Foundry Console ({name})")
+
+SHOP_URL_MAX = 23      # the game's "http://www.menace.ru/%s" and its terminator: 24 bytes
+
+def _write_like_lists(data, result):
+    """After every step: a "like" map's load list loads what the other map's
+    loads (models, textures, scripts, animations...), all but its terrain and
+    layers, so its templates' and HUD art's assets are in (0.395)."""
+    from .. import encounters, missions
+    skip = {k.lower() for k in encounters.LAYER_KINDS} | {"terrain"}
+    for child, parent in sorted(getattr(data, "map_likes", {}).items()):
+        pbody, cbody = data.find_added(name_hash(parent), name_hash("list")), data.find_added(name_hash(child), name_hash("list"))
+        if pbody is None or cbody is None:
+            continue
+        text = cbody.decode("latin-1")
+        n = 0
+        for kind, names in encounters.parse_list(pbody.decode("latin-1")).items():
+            if kind.lower() in skip:
+                continue
+            for nm in names:
+                new = missions.add_to_list(text, kind, nm)
+                n += new != text
+                text = new
+        data.replace_added(name_hash(child), name_hash("list"), text.encode("latin-1"))
+        result.changes.append(f"maps/{child}.json: like {parent}: {n} of {parent}'s loads added to its load list")
+
+def _write_map_templates(data, result):
+    """After every step: a new map with "template_overrides" has its master
+    script's ScriptInit tell Foundry Console which templates spawn with which
+    one's properties while it's loaded (Foundry_MapTemplate; forgotten on the next level load;
+    without Foundry Console the game's spawn)."""
+    from .. import missions
+    for m, swaps in sorted(getattr(data, "map_template_swaps", {}).items()):
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for its \"template_overrides\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"template_overrides\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        call = (f"if Foundry_MapTemplate then{nl}"
+                + "".join(f"Foundry_MapTemplate({missions._lua(t)}, {missions._lua(to)}){nl}" for t, to in swaps)
+                + f"end{nl}")
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: {len(swaps)} game templates spawn with the map's own properties there "
+                              f"({', '.join(f'{t} as {to}' for t, to in swaps)}), in place with Foundry Console")
+    for attr, key, command, what in (
+            ("map_no_fines", "collateral_fines", "Foundry_MapFines", "no fine for deaths the player causes there"),
+            # 0.443: "allied_fines": false, no fine for killing the Allies
+            ("map_no_allied_fines", "allied_fines", "Foundry_MapAlliedFines", "no fine for killing the Allies there")):
+        for m in sorted(getattr(data, attr, ())):
+            master = data.find_added(name_hash(m), SCRIPT)
+            if master is None:
+                raise ValueError(f"maps/{m}.json: no master script for its \"{key}\"")
+            old = script.decode(master)
+            text = old.source
+            at = text.find("function ScriptInit()")
+            if at < 0:
+                raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"{key}\"")
+            at = text.index("\n", at) + 1
+            nl = "\r\n" if "\r\n" in text else "\n"
+            call = f"if {command} then{nl}{command}(FALSE){nl}end{nl}"
+            data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+            result.changes.append(f"maps/{m}.json: {what}, with Foundry Console")
+    for m, url in sorted(getattr(data, "map_shop_url", {}).items()):
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for its \"shop_url\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"shop_url\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        call = f"if Foundry_ShopUrl then{nl}Foundry_ShopUrl({missions._lua(url)}){nl}end{nl}"
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: the PDA shop's address bar reads {url} there, with Foundry Console")
+    wheels = sorted(getattr(data, "centre_wheels", ()))
+    for m in sorted(getattr(data, "new_maps", ())) if wheels else ():
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            continue
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            continue
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        names = ", ".join(missions._lua(w) for w in wheels)
+        call = f"if Foundry_CentreWheels then{nl}Foundry_CentreWheels({names}){nl}end{nl}"
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: vehicles with wheel model {', '.join(wheels)} draw their wheels on the "
+                              f"centre line, with Foundry Console")
+    for m in sorted(getattr(data, "map_any_captive", ())):
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for its \"any_captive\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"any_captive\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        call = f"if Foundry_MapCaptives then{nl}Foundry_MapCaptives(TRUE){nl}end{nl}"
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: any subdued human counts as a captive there, with Foundry Console")
+
+def _write_shops(data, result):
+    """After every step: new maps' stores ("shop", shop.py) in the PDA
+    shop's catalogue (DATAxbox/DATAPOD/itemshop.ini, loose: the game's items
+    then the maps'), their texts, their pictures in the datapod load list and
+    their icons in the hud list."""
+    from .. import shop
+    LIST = name_hash("list")
+    icons = sorted(getattr(data, "map_hud_icons", ()) or ())
+    if icons:
+        # new maps' copies' own HUD icons (HudTextureName), the mod's textures
+        # among them, load with the HUD as the game's (the hud load list)
+        mod_tex = {k for k, kind, _ in data.added() if kind == texture.TEXTURE}
+        mine = [n for n in icons if name_hash(n) in mod_tex]
+        for a, r in data.records(LIST):
+            if r.key == name_hash("hud") and mine:
+                new = shop.add_textures_to_list(data.current(a, r).decode("latin-1"), mine)
+                if new is not None:
+                    data.set(a, r, new.encode("latin-1"))
+                    result.changes.append(f"HUD icons of the maps' own templates load with the HUD: {', '.join(mine)}")
+                break
+        game_tex = {r.key for _, r in data.records(texture.TEXTURE)}
+        for n in icons:
+            if name_hash(n) not in mod_tex and name_hash(n) not in game_tex:
+                result.warnings.append(f"maps' \"templates\": HudTextureName {n!r} is no texture (add textures/{n}.png)")
+    shops = getattr(data, "map_shops", None)
+    if not shops:
+        return
+    every = [it for m in sorted(shops) for it in shops[m]]
+    game = (data.dir / "DATAPOD" / "itemshop.ini").read_bytes().decode("latin-1")
+    data.files[shop.CATALOGUE] = shop.catalogue_text(game, every).encode("latin-1")
+    _set_strings(data, shop.strings(every))
+    have = {r.key for _, r in data.records(texture.TEXTURE)} |         {k for k, kind, _ in data.added() if kind == texture.TEXTURE}
+    for list_name, field in (("datapod", "picture"), ("hud", "icon")):
+        names = [it[field] for it in every if it.get(field)]
+        for n in names:
+            if name_hash(n) not in have:
+                result.warnings.append(f"\"shop\": no texture named {n!r} (the {field} of an item; add "
+                                       f"textures/{n}.png): it draws nothing")
+        key = name_hash(list_name)
+        for a, r in data.records(LIST):
+            if r.key == key:
+                new = shop.add_textures_to_list(data.current(a, r).decode("latin-1"), names)
+                if new is not None:
+                    data.set(a, r, new.encode("latin-1"))
+                break
+        else:
+            result.warnings.append(f"\"shop\": the game's {list_name} load list wasn't found")
+    for m in sorted(shops):
+        result.changes.append(f"maps/{m}.json: its store sells {len(shops[m])} items there (the game's shop "
+                              f"items hidden there, with Foundry Console): "
+                              + ", ".join(f"{it['id']} ${it['price']:,}" for it in shops[m]))
+
+def _set_strings(data, edits):
+    """Set text strings (key -> text) in english.dsk; new keys go into the
+    registry record holding the key with the longest shared prefix.
+    Returns (changed, added)."""
+    regs = [(name, rec, registry.Registry(data.current(name, rec)))
+            for name, rec in data.records(REGISTRY, ("english.dsk",))]
+    if not regs:
+        raise ValueError("no text archive (english.dsk) found")
+    owner = {}
+    for i, (_, _, reg) in enumerate(regs):
+        for key in reg.strings():
+            owner.setdefault(key, i)
+    plans = {i: {} for i in range(len(regs))}
+    for key, text in edits.items():
+        if key in owner:
+            plans[owner[key]][key] = text
+            continue
+        # New key: put it with the existing key sharing the longest prefix.
+        best, best_len = 0, -1
+        parts = key.split(".")
+        for existing, i in owner.items():
+            n = 0
+            for a, b in zip(parts, existing.split(".")):
+                if a.lower() != b.lower():
+                    break
+                n += 1
+            if n > best_len:
+                best, best_len = i, n
+        plans[best][key] = text
+    changed = added = 0
+    for i, (name, rec, reg) in enumerate(regs):
+        if plans[i]:
+            c, a = reg.apply(plans[i])
+            changed, added = changed + c, added + a
+            data.set(name, rec, reg.to_bytes())
+    return changed, added
+
+
+# names from the build's other parts (imported last: the parts use each other)
+from ._base import (REGISTRY, SCRIPT)  # noqa: E402
+from .game import (game_strings)  # noqa: E402

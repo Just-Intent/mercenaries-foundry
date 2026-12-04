@@ -49,7 +49,8 @@ python -m unittest discover -s tests -t .
 
 - **Python 3.10 or newer**, standard library only. The toolkit ships as a single `.pyz` with an embedded Python, so no packages.
 - **Layout:**
-  - `mercfoundry/`: the toolkit. `modbuild.py` builds mods; one module per format (`dsk.py`, `model.py`, `texture.py`, `terrain*.py`, ...).
+  - `mercfoundry/`: the toolkit, one module per format (`dsk.py`, `model.py`, `texture.py`, `terrain*.py`, ...).
+  - `mercfoundry/modbuild/`: the mod build, by area: `text`, `scripts`, `objects`, `layers` (encounters), `contracts`, `maps`, `ground` (terrain), `models`, `textures`, `animations`, `effects`, `game` (configs, factions), `limits` (the game's limits and crash risks), with `_run.py` running every step in order. `modbuild.X` works for any of their names.
   - `mercfoundry/editor/`: the browser editor. A small HTTP server (`server.py`, `scene.py`) and plain JavaScript with three.js (`static/`).
   - `plugins/`: Foundry Console (C, built with `plugins\build.cmd`) and the plugin API tests.
   - `port/`: Foundry's patches to the port, a submodule at `external/Mercenaries-Recompiled`.

@@ -254,12 +254,12 @@ class ModBuildTests(unittest.TestCase):
         self.assertTrue(any("loads with the new map island" in c for c in result.changes))
         # its paths at load are counted: the game's path table hangs when full
         self.assertIn("map island: loads 1 paths of the game's 2047 (isle_camp 1)", result.changes)
-        with unittest.mock.patch.object(modbuild, "PATH_TABLE", 1):
+        with unittest.mock.patch.object(modbuild.limits, "PATH_TABLE", 1):
             with self.assertRaisesRegex(ValueError, "it loads 1 paths"):
                 modbuild.build(self.project, self.data, self.out)
         # and its traffic routes (t_/p_ paths) against the game's 1,024
         self.assertIn("map island: 1 traffic routes of the game's 1024 (isle_camp 1)", result.changes)
-        with unittest.mock.patch.object(modbuild, "ROUTE_CAP", 0):
+        with unittest.mock.patch.object(modbuild.limits, "ROUTE_CAP", 0):
             result = modbuild.build(self.project, self.data, self.out)
         self.assertTrue(any("never join their zones" in w for w in result.warnings))
         # "scripts": a mod script run after the master script's own set-up
@@ -363,7 +363,7 @@ class ModBuildTests(unittest.TestCase):
         total = [c for c in result.changes if "its list loads" in c]
         self.assertEqual(len(total), 1, result.changes)
         self.assertNotIn("MB of textures", " ".join(result.warnings))
-        with unittest.mock.patch.object(modbuild, "MAP_TEXTURE_BUDGET", -1):
+        with unittest.mock.patch.object(modbuild.limits, "MAP_TEXTURE_BUDGET", -1):
             result = modbuild.build(self.project, self.data, self.out)
         self.assertTrue(any("MB of textures" in w for w in result.warnings), result.warnings)
         self.assertTrue(any("doesn't load the skies skyother" in c for c in result.changes))
@@ -1556,11 +1556,11 @@ class MapScriptTests(unittest.TestCase):
             mod.mkdir()
             (mod / "mod.json").write_text('{"welcome_mail": {"subject": "Hi", "body": "Go."}}')
             seen = {}
-            modbuild._set_strings = lambda d, e, _o=modbuild._set_strings: seen.update(e) or (0, 0)
+            modbuild.contracts._set_strings = lambda d, e, _o=modbuild.contracts._set_strings: seen.update(e) or (0, 0)
             try:
                 modbuild._apply_welcome_mail(data, mod, "Newmap", modbuild.Result())
             finally:
-                modbuild._set_strings = modbuild._set_strings.__defaults__[0]
+                modbuild.contracts._set_strings = modbuild.contracts._set_strings.__defaults__[0]
             text = data.files[mpath].decode("latin-1")
             ids = [l.split()[1] for l in text.splitlines() if l.startswith("Id")]
             self.assertEqual(ids, ["retail_a", "retail_b", "foundry_welcome_newmap", "sw_allies20_initial"])
