@@ -1593,6 +1593,29 @@ iFoundryStep = iFoundryTestFrom - 1
 foundry_Note('testing: starts at main objective ' .. iFoundryTestFrom)
 end
 foundry_NextObjective()
+foundry_RollCall()
+end
+
+-- 0.452: every destroy target seen in the world, from the start, every 2 s
+-- (a placed technical killed in objective 2 left the world and a later
+-- destroy waited for it as "not there yet" for good: sw_mafia20 on Gaza).
+-- One seen and gone since counts as down (foundry_DestroyArm).
+tFoundryEverSeen = {{}}
+function foundry_RollCall()
+if bFoundryOver then return end
+local left = false
+for k, tl in ipairs({{ tFoundryObjectives, tFoundryBonus }}) do
+for i, o in ipairs(tl) do
+if o.kind == 'destroy' and not o.done then
+for j, a in ipairs(o.targets) do
+if not tFoundryEverSeen[a] then
+if Utility_DoesActorExist(a) then tFoundryEverSeen[a] = true else left = true end
+end
+end
+end
+end
+end
+if left then Event_RelativeTimer('foundry_RollCall', 'b', 2.0) end
 end
 
 -- Bonus objectives shown later: when another objective starts or is done
@@ -2686,6 +2709,7 @@ for i, a in ipairs(o.targets) do
 if not o.counted[a] and not o.armed[a] then
 if Utility_DoesActorExist(a) then
 o.seen[a] = true
+tFoundryEverSeen[a] = true
 if (Actor_GetHitPoints(a) or 1) < 1 then
 foundry_TargetDown(a, false, o.name, true)          -- dead before it was watched
 if o.done then return end
@@ -2696,8 +2720,9 @@ o.live = o.live + 1
 end
 else
 local sLayer = tFoundryWaveOf[a]
-if sLayer and tFoundryWaveUp[sLayer] then
--- its wave came and it's gone: killed before the objective started
+if (sLayer and tFoundryWaveUp[sLayer]) or tFoundryEverSeen[a] then
+-- its wave came, or it was seen earlier (0.452), and it's gone: killed
+-- before the objective started
 o.missed[a] = (o.missed[a] or 0) + 1
 if o.missed[a] > 2 then
 foundry_TargetDown(a, false, o.name, true)
@@ -3983,9 +4008,11 @@ Utility_WriteStringToScribbleMemory('foundry_hq_park_' .. f, '')
 end
 -- Each level load (free roam or a contract): a vehicle kept by {P}HqPark
 -- comes back at its HQ's parking spot (0.380) once the player is within
--- 250 m of it, and 10 s in at the soonest: spawned far off during a load, a
--- helicopter sat up on its collision boxes for good (the console spawn, made
--- near the player, landed). The template's _empty variant is used where the
+-- 250 m of it, 1 s into the load at the soonest, so it's there as the player
+-- walks out (0.452). Spawned that early, a helicopter sat up on its collision
+-- boxes for good (0.373; spawned 10 s in, it landed), so 9 s after the spawn
+-- {P}HqParkDrop sets one still hanging over the spot down again, the way
+-- {P}HqPark moves a vehicle in a settled world. The template's _empty variant is used where the
 -- game has one, and it is spawned with no one aboard. {P}HqParkWant[faction] is the
 -- template still to spawn, or the vehicle standing for the memory; the
 -- memory goes once the player drives off in that vehicle or it is gone.
@@ -3996,7 +4023,28 @@ local t = h.park and Utility_ReadStringFromScribbleMemory('foundry_hq_park_' .. 
 if t and t ~= '' then {P}HqParkWant[f] = t end
 end
 {P}HqParkPoll = 1
-Event_RelativeTimer('{P}HqParked', 'b', 10.0)
+Event_RelativeTimer('{P}HqParked', 'b', 1.0)
+end
+-- a vehicle spawned early and left hanging over its spot (over 1.5 m above
+-- it, not moved, no one in it): set down at the spot again, once
+function {P}HqParkDrop()
+local v = Utility_GetActorsVehicle('player0')
+for f, w in {P}HqParkWant do
+if type(w) ~= 'string' and w.drop then
+w.drop = nil
+local h = {P}Hq[f]
+if Utility_DoesActorExist(w.a) and v ~= w.a then
+local nx, ny, nz = Actor_GetPosition(w.a)
+local dx, dz = 0, 0
+if nx then dx, dz = nx - h.park[1], nz - h.park[3] end
+if nx and dx * dx + dz * dz < 1 and ny > h.park[2] + 1.5 then
+Actor_SetPosition(w.a, h.park[1], h.park[2] + 0.5, h.park[3])
+Actor_SetYaw(w.a, h.park[4])
+{P}HqTrace('set the parked vehicle down (it hung over its spot)')
+end
+end
+end
+end
 end
 function {P}HqParkPollOn()
 if not {P}HqParkPoll then
@@ -4038,7 +4086,10 @@ local dx, dz = 0, 0
 if px then dx, dz = px - h.park[1], pz - h.park[3] end
 if px and dx * dx + dz * dz < 62500 then
 local name = {P}HqParkSpawn(f, w)
-if name then {P}HqParkWant[f] = {{ a = name }} end
+if name then
+{P}HqParkWant[f] = {{ a = name, drop = 1 }}
+Event_RelativeTimer('{P}HqParkDrop', 'b', 9.0)
+end
 end
 more = 1
 elseif not Utility_DoesActorExist(w.a) then

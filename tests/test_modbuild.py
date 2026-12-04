@@ -1462,6 +1462,10 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("park = { 10.00, 2.00, 30.00, 270.0 }", lua)
         self.assertIn("Event_AiInVehicle('p_HqCarIn', 'b', 'player0', TRUE)", lua)
         self.assertIn("p_HqPark(h)\np_HqHold()", lua)
+        # 0.452: back 1 s into a load, then set down if it hangs over its spot
+        self.assertIn("Event_RelativeTimer('p_HqParked', 'b', 1.0)", lua)
+        self.assertIn("Event_RelativeTimer('p_HqParkDrop', 'b', 9.0)", lua)
+        self.assertIn("function p_HqParkDrop()", lua)
         self.assertEqual(luacheck.check(lua), [])
         doc["interiors"]["allies"]["parking"] = [10, 2, 30]
         with self.assertRaises(ValueError):

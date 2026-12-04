@@ -254,6 +254,28 @@ end
         self.assertEqual(sum(int(m.split("=")[1]) for m in made), 21)
         self.assertEqual(len(set(m.split("=")[0] for m in made)), len(made))
 
+    def test_a_target_gone_before_its_destroy_counts(self):
+        # 0.452 (Gaza's sw_mafia20): a placed technical killed during an earlier
+        # objective leaves the world; a later destroy counted it "not there yet" for good
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "destroy", "text": "Hold", "targets": ["f1", "tech"]}]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: [], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"f1", "tech"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(4)                       # the roll call sees it
+        g.removed.add("tech")              # destroyed: the vehicle leaves the world
+        g.advance(3)
+        g.enter("player0", "lz")
+        g.advance(5)
+        g.kill("f1")
+        g.advance(3)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2: 2 of 2 down", notes)
+        self.assertIn("foundry2 done", notes)
+
     def morale_game(self, **extra):
         obj = dict({"type": "morale", "text": "Hold", "foes": "enc:Foes", "friends": ["enc:Friends"], "zone": "lz",
                     "seconds": 60, "meter": "Village morale"}, **extra)
