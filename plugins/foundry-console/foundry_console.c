@@ -5157,10 +5157,34 @@ static int vehicle_has_rider(uint32_t actor, int kind)
  * 0.6 m above its place). While still in a gunner seat, again every 10 s.
  * The riders are compared with find_player's actor; the line names them, so a
  * rider list that holds something else shows as "riders" without "player". */
-typedef struct { uint32_t vehicle; int seat, kind; int over; } SeatState;
+typedef struct { uint32_t vehicle; int seat, kind; int over; uint32_t state, mode, wait, clip; } SeatState;
 static SeatState seat_now, seat_logged;
 static double seat_repeat;
-static char seat_line[400];
+static char seat_line[600];
+
+/* 0.455: the rider's own state, for the pillion freeze (the 0.453 log: in the
+ * gunner seat, at the seat joint, standing, no way off). The rider manager's
+ * per-rider object (the rider's +0x768, whose +0x114 is the seat's kind) runs
+ * the get-in and get-out as a state machine (0x1683D0): +0x118 the state (1
+ * open the door, 2 get in, 3 close the door, 4-5 settling, 6 seated, 7-9,
+ * 0xA get out, 0xB close the door, 0xC off; 0 none), +0x11C and +0x120 which
+ * way (a hijack, carrying), +0x128 the seat's entrance (-1 none); it moves on
+ * only while +0xC4 is clear, and +0x78 holds the handle it last asked for. */
+static const char *seat_handle_name(uint32_t h)
+{
+    static const char *names[] = {
+        "fb_getin_opendoor", "fb_getin", "fb_getin_closedoor", "fb_getin_normalhijack", "fb_getin_camera",
+        "fb_getin_carry_carrier", "fb_getin_carry_passenger", "fb_getin_carry_carrier_opendoor",
+        "fb_getin_carry_carrier_closedoor", "fb_getin_carry_passenger_opendoor",
+        "fb_getin_carry_passenger_closedoor", "fb_getout_opendoor", "fb_getout", "fb_getout_closedoor",
+        "fb_getout_normalhijack", "fb_getout_carry_carrier", "fb_getout_carry_passenger",
+        "fb_getout_carry_carrier_opendoor", "fb_getout_carry_carrier_closedoor",
+        "fb_getout_carry_passenger_opendoor", "fb_getout_carry_passenger_closedoor", "fb_idle",
+        "fb_idle_prisoner", "fb_die", "lb_shuffle", "ub_fire_straight", "ub_fidget"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (hash_name(names[i]) == h) return names[i];
+    return NULL;
+}
 
 static void seat_look(uint32_t actor, const char *model, uint32_t player, const float *pm)
 {
@@ -5176,6 +5200,7 @@ static void seat_look(uint32_t actor, const char *model, uint32_t player, const 
     char riders[160] = "";
     size_t used = 0;
     int mine = -1, kind = 0, driver = 0;
+    uint32_t mine_info = 0;
     for (uint32_t i = 0; i < seats && i < 16u; i++) {
         MercGuestCall c;
         uint32_t rider = 0, info = 0, k = 0;
@@ -5185,7 +5210,7 @@ static void seat_look(uint32_t actor, const char *model, uint32_t player, const 
         if (host->read_guest(host->context, rider + 0x768u, &info, 4) && info >= 0x10000u && info < 0x04000000u)
             host->read_guest(host->context, info + 0x114u, &k, 4);
         if (k == 1u) driver = 1;
-        if (rider == player) { mine = (int)i; kind = (int)k; }
+        if (rider == player) { mine = (int)i; kind = (int)k; mine_info = info; }
         if (used < sizeof(riders) - 40)
             used += (size_t)snprintf(riders + used, sizeof(riders) - used, " %u:%08X/%u%s", i, rider, k,
                                      rider == player ? "(player)" : "");
@@ -5193,12 +5218,28 @@ static void seat_look(uint32_t actor, const char *model, uint32_t player, const 
     const int over = mine < 0 && dx * dx + dz * dz <= 6.25f && dy > 0.6f;
     if (mine < 0 && !over) return;
     if (seat_now.vehicle && seat_now.seat >= 0) return;         /* a seat found already wins */
-    seat_now = (SeatState){actor, mine, kind, over};
+    /* the player's rider state (0.455), from the seat's rider or else the player's own */
+    uint32_t info = mine_info, st[5] = {0, 0, 0, 0, 0}, wait = 0, clip = 0;
+    int entrance = -1;
+    if (!info) host->read_guest(host->context, player + 0x768u, &info, 4);
+    if (info >= 0x10000u && info < 0x04000000u) {
+        host->read_guest(host->context, info + 0x114u, st, sizeof(st));     /* +0x114 kind .. +0x124 */
+        host->read_guest(host->context, info + 0x128u, &entrance, 4);
+        host->read_guest(host->context, info + 0xC4u, &wait, 4);
+        host->read_guest(host->context, info + 0x78u, &clip, 4);
+    } else info = 0;
+    seat_now = (SeatState){actor, mine, kind, over, st[1], st[2] | (st[3] << 8), wait ? 1u : 0u, clip};
+    const char *cn = seat_handle_name(clip);
+    char cbuf[16];
+    if (!cn) { snprintf(cbuf, sizeof(cbuf), "%08X", clip); cn = cbuf; }
     snprintf(seat_line, sizeof(seat_line), "seat: player %s %s %08X (%u seats, %s; riders%s) at %.2f, %.2f, %.2f "
-             "up y %.2f, player at %.2f, %.2f, %.2f",
+             "up y %.2f, player at %.2f, %.2f, %.2f; rider state %u (way %u/%u, kind %u, entrance %d, %s, "
+             "last asked %s)",
              mine >= 0 ? (kind == 2 ? "in the gunner seat of" : kind == 1 ? "driving" : "riding") : "standing over",
              model, actor, seats, driver ? "a driver" : "no driver", used ? riders : " none",
-             vm[12], vm[13], vm[14], vm[5], pm[12], pm[13], pm[14]);
+             vm[12], vm[13], vm[14], vm[5], pm[12], pm[13], pm[14],
+             st[1], st[2], st[3], st[0], entrance, !info ? "no rider object" : wait ? "waiting on a clip" : "free",
+             cn);
 }
 
 /* end of a poll: a change logged (off a bike too), a gunner seat every 10 s */
