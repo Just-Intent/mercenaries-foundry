@@ -5149,8 +5149,78 @@ static int vehicle_has_rider(uint32_t actor, int kind)
     return 0;
 }
 
+/* The seat log (0.453): the player on the bikes these rules name, for the big
+ * mod's "stuck on the back of the motorcycle" (no line said what the seat
+ * was). Each change is logged: in a seat (its index and kind, the driver,
+ * the bike's place and its up axis's y, under 0.5 when on its side), off it,
+ * or standing over a bike without a seat (feet within 2.5 m across and over
+ * 0.6 m above its place). While still in a gunner seat, again every 10 s.
+ * The riders are compared with find_player's actor; the line names them, so a
+ * rider list that holds something else shows as "riders" without "player". */
+typedef struct { uint32_t vehicle; int seat, kind; int over; } SeatState;
+static SeatState seat_now, seat_logged;
+static double seat_repeat;
+static char seat_line[400];
+
+static void seat_look(uint32_t actor, const char *model, uint32_t player, const float *pm)
+{
+    int ok = 0;
+    float vm[16];
+    if (!host->read_guest(host->context, actor + MF_OFF_Actor_transform, vm, sizeof(vm))) return;
+    const float dx = pm[12] - vm[12], dz = pm[14] - vm[14], dy = pm[13] - vm[13];
+    if (!(dx * dx + dz * dz <= 36.0f)) return;               /* only bikes within 6 m */
+    const uint32_t set = vcall(actor, 0x208, 0, NULL, &ok);
+    if (!ok || set < 0x10000u || set >= 0x04000000u) return;
+    uint8_t seats = 0;
+    host->read_guest(host->context, set + 0x8C9u, &seats, 1);
+    char riders[160] = "";
+    size_t used = 0;
+    int mine = -1, kind = 0, driver = 0;
+    for (uint32_t i = 0; i < seats && i < 16u; i++) {
+        MercGuestCall c;
+        uint32_t rider = 0, info = 0, k = 0;
+        if (!guest(0x00163590u, set, 1, &i, &c)) continue;
+        rider = c.eax;
+        if (rider < 0x10000u || rider >= 0x04000000u) continue;
+        if (host->read_guest(host->context, rider + 0x768u, &info, 4) && info >= 0x10000u && info < 0x04000000u)
+            host->read_guest(host->context, info + 0x114u, &k, 4);
+        if (k == 1u) driver = 1;
+        if (rider == player) { mine = (int)i; kind = (int)k; }
+        if (used < sizeof(riders) - 40)
+            used += (size_t)snprintf(riders + used, sizeof(riders) - used, " %u:%08X/%u%s", i, rider, k,
+                                     rider == player ? "(player)" : "");
+    }
+    const int over = mine < 0 && dx * dx + dz * dz <= 6.25f && dy > 0.6f;
+    if (mine < 0 && !over) return;
+    if (seat_now.vehicle && seat_now.seat >= 0) return;         /* a seat found already wins */
+    seat_now = (SeatState){actor, mine, kind, over};
+    snprintf(seat_line, sizeof(seat_line), "seat: player %s %s %08X (%u seats, %s; riders%s) at %.2f, %.2f, %.2f "
+             "up y %.2f, player at %.2f, %.2f, %.2f",
+             mine >= 0 ? (kind == 2 ? "in the gunner seat of" : kind == 1 ? "driving" : "riding") : "standing over",
+             model, actor, seats, driver ? "a driver" : "no driver", used ? riders : " none",
+             vm[12], vm[13], vm[14], vm[5], pm[12], pm[13], pm[14]);
+}
+
+/* end of a poll: a change logged (off a bike too), a gunner seat every 10 s */
+static void seat_report(const float *pm)
+{
+    if (!memcmp(&seat_now, &seat_logged, sizeof(seat_now)) &&
+        !(seat_now.vehicle && seat_now.kind == 2 && seat_now.seat >= 0 && seat_repeat >= 10.0)) return;
+    if (seat_now.vehicle) {
+        host->log(host->context, seat_line);
+    } else {
+        char line[160];
+        snprintf(line, sizeof(line), "seat: player off %08X, at %.2f, %.2f, %.2f", seat_logged.vehicle,
+                 pm[12], pm[13], pm[14]);
+        host->log(host->context, line);
+    }
+    seat_logged = seat_now;
+    seat_repeat = 0;
+}
+
 static void unseated_poll(double dt)
 {
+    seat_repeat += dt;
     if (!unseated_count || (unseated_timer += dt) < 0.25) return;
     unseated_timer = 0;
     uint32_t player = find_player();
@@ -5158,6 +5228,7 @@ static void unseated_poll(double dt)
     static uint32_t objs[OBJECT_SLOTS];
     if (!player || !host->read_guest(host->context, player + MF_OFF_Actor_transform, m, sizeof(m)) ||
         !host->read_guest(host->context, OBJECTS, objs, sizeof(objs))) return;
+    memset(&seat_now, 0, sizeof(seat_now));
     for (unsigned i = 0; i < OBJECT_SLOTS; i++) {
         const uint32_t obj = objs[i];
         unsigned char head[0x34];
@@ -5177,8 +5248,10 @@ static void unseated_poll(double dt)
         object_model(obj, handle, model, sizeof(model));
         if (!model[0]) continue;
         const uint32_t mh = hash_name(model);
+        int looked = 0;
         for (unsigned r = 0; r < unseated_count; r++) {
             if (unseated[r].model != mh) continue;
+            if (!looked++) seat_look(actor, model, player, m);
             const int hide = unseated[r].kind == 4 || !vehicle_has_rider(actor, unseated[r].kind);   /* 4: always (0.378) */
             unsigned j;
             for (j = 0; j < hidden_count && !(hidden_joints[j].obj == obj && hidden_joints[j].index == unseated[r].index); j++) {}
@@ -5188,6 +5261,7 @@ static void unseated_poll(double dt)
                 hidden_joints[j] = hidden_joints[--hidden_count];
         }
     }
+    seat_report(m);
 }
 
 static int MERC_PLUGIN_CALL cmd_hide_joint_unseated(void *ud, uint32_t L)
