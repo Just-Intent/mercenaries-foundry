@@ -331,10 +331,18 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
              # the script value PlayerMoney (0x189490; Utility_SavePlayerData
              # and every save write it); a new map never did, so on a new map the
              # player kept a new actor's $0 after a load or a trip. Only the
-             # money: the rest of the player data holds the faction relations,
-             # which the map's own moods swap
+             # money and the moods (below), not the call: it also loads the
+             # shop's state, which a map's store sets itself
              "local nFoundryMoney = Utility_ReadNumberFromScribbleMemory('PlayerMoney')",
              "if nFoundryMoney then Player_SetMoney(nFoundryMoney) end   -- the player's money, as retail's maps restore it",
+             # 0.454: and the moods. A level load sets them to the level's own
+             # (0x96030), and only Utility_LoadPlayerData put the game's copy
+             # back (FactionRelation<f>_1): a new map kept the level's (the IDF
+             # friendly in a Gaza contract's first seconds, then the last
+             # save's moods once its mission_GenericInit loaded the copy)
+             "for i, t in { { 'allies', 6 }, { 'china', 5 }, { 'mafia', 4 }, { 'sk', 3 } } do "
+             "local v = Utility_ReadNumberFromScribbleMemory('FactionRelation' .. t[2] .. '_1') "
+             "if v then Faction_SetRelation(t[1], 'prokat', v * 100) end end   -- and the moods, as LoadPlayerData",
              "Debug_EnableCallStack(false)",
              "bDebugOutput = false",
              "bHudOutput = false",

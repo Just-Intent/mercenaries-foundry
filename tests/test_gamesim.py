@@ -74,6 +74,7 @@ class GameSimTests(unittest.TestCase):
         self.g = Game(scripts())
         for f, v in SW_MOODS.items():
             self.g.relations[(f, "prokat")] = v
+        self.g.save_player_data()       # the game's copy (global's first run saves it)
         s = self.g.scribble
         s["clubs5status"], s["hearts3status"] = "killed", "captured"
         s["iCurrentIntelclubs"], s["iCurrentIntelhearts"] = "%f" % 5, "%f" % 3
@@ -123,10 +124,41 @@ class GameSimTests(unittest.TestCase):
         self.where("sw", SW_MOODS, sw_intel)
         self.assertEqual(g.card("clubs", 5), "killed")
 
+    def test_a_mood_changed_since_the_save_stays_through_a_contract(self):
+        # 0.454 (Gaza, 0.453): a bribe left the IDF unfriendly; accepting a
+        # contract there loaded the map again, and the contract's
+        # mission_GenericInit put back the last save's moods: hostile again.
+        # Retail's Briefing_Exit saves the player data first; and the map's
+        # own load put the level's moods (the IDF at 40) in the slots
+        g = self.g
+        c, _ = missions.contract("sw_allies24", {"title": "t", "map": "isle",
+                                                 "contact": {"position": [1, 2, 3]}}, "t", "d")
+        g.scripts[name_hash("foundry_contracts")] = missions.contracts_script([c])
+        # retail's arc table, as util_misc has it, for the map's mission start
+        g.scripts[name_hash("util_misc")] = (
+            "function util_GetMissionArcTable() return { allies = { sw = { 24 } } } end\n"
+            "function util_MissionAssetNumToMissionSeqNum(q, f, n) return 1 end\n"
+            "function util_MissionSeqNumToMissionAssetNum(q, f, n) return 24 end\n")
+        g.load_level("sw"); g.travel("isle"); g.advance(5)
+        g.relations[("allies", "prokat")] = -100.0
+        saved = g.save()                              # a save made while they're hostile
+        g.load_save(saved); g.advance(10)
+        self.assertEqual(g.level, "isle")
+        self.assertEqual(g.moods()["allies"], -100.0)
+        g.relations[("allies", "prokat")] = -40.0      # the bribe
+        g.run_script("foundry_contracts")
+        g.accept("foundry_Start_sw_allies24")
+        self.assertEqual(g.errors, [])
+        self.assertEqual(g.level, "isle")
+        self.assertEqual(round(g.moods()["allies"], 2), -40.0)
+        self.assertEqual({k: round(v, 2) for k, v in g.moods().items() if k != "allies"},
+                         {"china": 0.0, "mafia": 0.0, "sk": 0.0})
+
     def test_without_own_moods_the_maps_share_the_games(self):
         g = Game(scripts(own_moods=False))
         for f, v in SW_MOODS.items():
             g.relations[(f, "prokat")] = v
+        g.save_player_data()
         g.load_level("sw")
         g.travel("isle"); g.advance(5)
         self.assertEqual({k: round(v, 2) for k, v in g.moods().items()}, SW_MOODS)

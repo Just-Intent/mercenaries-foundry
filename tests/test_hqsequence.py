@@ -174,6 +174,8 @@ class PatchTests(unittest.TestCase):
                      "Utility_WriteNumberToScribbleMemory('SkipTo_MissionNumber', pos)"):
             self.assertIn(line, yes)
         self.assertLess(yes.index("foundry_Kept(f)"), yes.index("Utility_ResetToBaseLayerOnly()"))
+        # 0.454: the player data saved first, as Briefing_Exit (the mission loads it)
+        self.assertLess(yes.index("Utility_SavePlayerData()"), yes.index("Utility_ResetToBaseLayerOnly()"))
         self.assertIn("b.usedHandle = Event_ActorUsed('BouncerUsed', 'b', b.actorName)", lua)   # no: bouncer again
         # completion: the arc position moved on, or JustCompletedStandardMission
         ret = lua[lua.index("function foundry_ReturnFromContract()"):lua.index("function foundry_SetupContracts()")]

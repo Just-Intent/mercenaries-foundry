@@ -4829,7 +4829,18 @@ MOODS_LUA = """-- A new map's own faction moods (maps json "own_moods"): its fac
 -- kept aside (foundry_mood_keep_<f>). Which map's moods the slots hold is in
 -- foundry_mood_on, saved with them: a save made there and loaded anywhere
 -- puts each map's back where it belongs (as the Deck's foundry_deck_on).
+-- 0.454: a level load sets the moods to the level's own (0x96030), and
+-- Utility_LoadPlayerData (global's free roam, every contract's
+-- mission_GenericInit) puts back the game's copy, FactionRelation<f>_1
+-- (Utility_SavePlayerData and saves write it): a swap writes that copy too,
+-- or the next load put the other map's moods back in the slots.
 tFoundryMoodFactions = { 'allies', 'china', 'mafia', 'sk' }
+tFoundryMoodIndex = { allies = 6, china = 5, mafia = 4, sk = 3 }
+function foundry_MoodsCopy()
+for i, f in tFoundryMoodFactions do
+Utility_WriteNumberToScribbleMemory('FactionRelation' .. tFoundryMoodIndex[f] .. '_1', Faction_GetRelation(f, 'prokat') / 100)
+end
+end
 function foundry_MoodsNow()
 local t = ''
 for i, f in tFoundryMoodFactions do t = t .. ' ' .. f .. ' ' .. tostring(Faction_GetRelation(f, 'prokat')) end
@@ -4850,6 +4861,7 @@ if not v and tStart then v = tStart[f] end
 if v then Faction_SetRelation(f, 'prokat', v) end
 end
 Utility_WriteStringToScribbleMemory('foundry_mood_on', m)
+foundry_MoodsCopy()
 foundry_MoodsTrace(m .. "'s in")
 end
 function foundry_MoodsLeave()
@@ -4863,6 +4875,7 @@ if k then Faction_SetRelation(f, 'prokat', k) end
 Utility_EraseValueFromScribbleMemory('foundry_mood_keep_' .. f)
 end
 Utility_EraseValueFromScribbleMemory('foundry_mood_on')
+foundry_MoodsCopy()
 foundry_MoodsTrace("the game's back")
 end
 """
@@ -6078,7 +6091,12 @@ def contracts_script(contracts, insertions=()):
             "if v then Utility_WriteNumberToScribbleMemory('foundry_kept_' .. key, v) end",
             "end",
             f"Utility_WriteStringToScribbleMemory('foundry_active_contract', {_lua(c['id'])})",
-            "Utility_WriteStringToScribbleMemory('foundry_active_faction', f)"]
+            "Utility_WriteStringToScribbleMemory('foundry_active_faction', f)",
+            # 0.454: as retail's Briefing_Exit, the player data saved before the
+            # contract's level loads: its mission_GenericInit calls
+            # Utility_LoadPlayerData, which put back the moods of the last save
+            # (a bribe since then was lost: the IDF hostile again in the contract)
+            "Utility_SavePlayerData()"]
         if not c.get("interior"):
             out.append(f"Objective_Remove(foundry_ContactName(tFoundryContracts[{contracts.index(c) + 1}]))")
         if c.get("play"):

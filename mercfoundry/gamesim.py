@@ -5,11 +5,12 @@ values. Uses luarun's Lua 5.0 interpreter on the built archives' scripts.
 
 What it models (from the retail code and the game's own logs; see each):
 - script values (scribble memory): text, numbers written as "%f";
-- faction relations: kept in memory across level loads (the 0.302 logs: SW's
-  moods were still there when a new map's ScriptInit ran);
+- faction relations: a level load sets the player's moods to the level's
+  own (0x96030 from the level's defaults; the 0.453 logs: the IDF at 40 in a
+  Gaza contract's ScriptInit, whatever they were before);
 - player data: Utility_SavePlayerData copies the relations to the player
-  into script values, Utility_LoadPlayerData and a save's load from the menu
-  (0x189490 from the front end) read them back;
+  into script values (FactionRelation<faction>_1, -1..1), Utility_LoadPlayerData
+  and a save's load from the menu (0x189490 from the front end) read them back;
 - a level load: a fresh Lua state and no timers; SkipTo_Map becomes the
   level's name; a game map (sw, nw) runs what global's ScriptInit does that
   matters here (an intel meter for every suit, Utility_LoadPlayerData, then
@@ -32,6 +33,8 @@ from .hashing import name_hash
 GAME_MAPS = ("sw", "nw")
 SUITS = ("clubs", "diamonds", "hearts", "spades")
 MOOD_FACTIONS = ("allies", "china", "mafia", "sk")
+MOOD_INDEX = {"allies": 6, "china": 5, "mafia": 4, "sk": 3}     # the game's faction numbers
+LEVEL_MOODS = {"allies": 40.0, "china": 0.0, "mafia": 0.0, "sk": 0.0}  # a level's own (SW's ini)
 
 
 def built_scripts(*folders):
@@ -175,7 +178,7 @@ class Game:
         # the money as the game keeps it: script value PlayerMoney (0x189490 reads it)
         self.scribble["PlayerMoney"] = "%f" % self.money
         for f in MOOD_FACTIONS:
-            self.scribble[f"__playerdata_{f}"] = "%f" % self.relations.get((f, "prokat"), 0.0)
+            self.scribble[f"FactionRelation{MOOD_INDEX[f]}_1"] = "%f" % (self.relations.get((f, "prokat"), 0.0) / 100)
 
     def load_player_data(self):
         money = self.scribble.get("PlayerMoney")
@@ -185,9 +188,9 @@ class Game:
         if shop is not None:
             self.shop = set(shop.split())
         for f in MOOD_FACTIONS:
-            v = self.scribble.get(f"__playerdata_{f}")
+            v = self.scribble.get(f"FactionRelation{MOOD_INDEX[f]}_1")
             if v is not None:
-                self.relations[(f, "prokat")] = float(v)
+                self.relations[(f, "prokat")] = float(v) * 100
 
     # ------------------------------------------------------------ scripts and levels
     def run_script(self, name):
@@ -223,6 +226,8 @@ class Game:
         self.money = 0.0            # a new player: its money comes back only from PlayerMoney
         self.shop = set()           # a level load empties the list (the save's restore, or the
                                     # level's own unlocks, fill it again)
+        for f, v in LEVEL_MOODS.items():         # the level's own moods (0x96030)
+            self.relations[(f, "prokat")] = v
         self.lua = Interpreter()
         self._install(self.lua)
         self.scribble["SkipTo_Map"] = m
@@ -282,6 +287,16 @@ class Game:
         if self.pending:
             m, self.pending = self.pending, None
             self.load_level(m)
+
+    def accept(self, fn):
+        """Say yes to a contract (its foundry_Start_<id>, `fn`): the level it
+        asks for loads, then its mission's mission_GenericInit reads the
+        player data (Utility_LoadPlayerData), as every retail contract does."""
+        self._call(fn)
+        if self.pending:
+            m, self.pending = self.pending, None
+            self.load_level(m)
+        self.load_player_data()
 
     def save(self):
         """The pause menu's save: the player data, then the script values."""
@@ -385,6 +400,7 @@ def round_trip(scripts, new_map, sw_moods=None):
     sw_moods = dict(sw_moods or {"allies": 0.36, "china": 0.26, "mafia": -0.05, "sk": 0.51})
     for f, v in sw_moods.items():
         g.relations[(f, "prokat")] = v
+    g.save_player_data()            # the game's copy, as every save has (global's first run writes it)
     g.scribble.update({"clubs5status": "killed", "hearts3status": "captured",
                        "iCurrentIntelclubs": "%f" % 5, "iCurrentIntelhearts": "%f" % 3})
     sw_intel = {"clubs": 5.0, "diamonds": 0.0, "hearts": 3.0, "spades": 0.0}

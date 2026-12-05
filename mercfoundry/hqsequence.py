@@ -189,6 +189,7 @@ def lua_block(insertions):
         "Utility_WriteStringToScribbleMemory('PlayerStartLocationName', 'loc_hq-' .. f .. '-respawn')",
         "Utility_WriteStringToScribbleMemory('SkipTo_Faction', f)",
         "Utility_WriteNumberToScribbleMemory('SkipTo_MissionNumber', pos)",
+        "Utility_SavePlayerData()   -- as Briefing_Exit: the contract's mission_GenericInit loads it",
         "for k, b in pairs(bouncers) do",
         "Objective_Remove(b.actorName)",
         "Actor_EnableScriptedUse(b.actorName, FALSE)",
