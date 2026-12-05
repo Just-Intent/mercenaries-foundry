@@ -247,6 +247,84 @@ def _write_like_lists(data, result):
         data.replace_added(name_hash(child), name_hash("list"), text.encode("latin-1"))
         result.changes.append(f"maps/{child}.json: like {parent}: {n} of {parent}'s loads added to its load list")
 
+CUES_PER_CALL = 200               # pairs per Foundry_MapCues call (one Lua string each)
+
+
+def map_voice_pairs(where, voices, lib, new_cues):
+    """[(from cue, to cue)] a map's "voices" asks for. new_cues {bank lower:
+    {cue lower: name}} are the mod's new cues (sounds/<bank>/new/)."""
+    pairs = []
+    for key, value in voices.items():
+        if "." in key:
+            if "." not in value:
+                raise ValueError(f"{where}: \"voices\": {key}: give the cue to play instead as <bank>.<cue>")
+            for full in (key, value):
+                bank, _, cue = full.partition(".")
+                mine = new_cues.get(bank.lower(), {})
+                try:
+                    known = cue.lower() in mine or lib.sound_bank(bank).cue(cue) is not None
+                except KeyError:
+                    raise ValueError(f"{where}: \"voices\": the game has no sound bank {bank!r}") from None
+                if not known:
+                    raise ValueError(f"{where}: \"voices\": no cue {full!r} (the game's, or the mod's "
+                                     f"sounds/{bank}/new/)")
+            pairs.append((key, value))
+            continue
+        bank, prefix = key, value
+        try:
+            sb = lib.sound_bank(bank)
+        except KeyError:
+            raise ValueError(f"{where}: \"voices\": the game has no sound bank {bank!r}") from None
+        mine = new_cues.get(bank.lower(), {})
+        found = 0
+        for cue in sb.cues:
+            name = mine.get((prefix + cue.name).lower())
+            if name:
+                pairs.append((f"{bank}.{cue.name}", f"{bank}.{name}"))
+                found += 1
+        if not found:
+            raise ValueError(f"{where}: \"voices\": {bank}: the mod has no new cue named {prefix}<a cue of {bank}> "
+                             f"(sounds/{bank}/new/{prefix}<cue>.wav or .json)")
+    return pairs
+
+
+def _write_map_cues(data, result):
+    """After every step: a new map with "voices" has its master script's
+    ScriptInit give Foundry Console the cues to play in place of the game's
+    while it's loaded (Foundry_MapCues; forgotten on the next level load;
+    without Foundry Console the game's own)."""
+    from .. import missions
+    maps = getattr(data, "map_voices", {})
+    if not maps:
+        return
+    lib = getattr(data, "sound_library", None)
+    if lib is None:
+        from .. import sounds
+        lib = sounds._library(data)
+    new_cues = {b: {k: v[0] for k, v in cues.items()} for b, cues in getattr(data, "sound_new", {}).items()}
+    for m, (where, voices) in sorted(maps.items()):
+        pairs = map_voice_pairs(where, voices, lib, new_cues)
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"{where}: no master script for its \"voices\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"{where}: its master script has no ScriptInit for \"voices\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        calls = []
+        for i in range(0, len(pairs), CUES_PER_CALL):
+            chunk = " ".join(f"{name_hash(a):08x}:{name_hash(b):08x}" for a, b in pairs[i:i + CUES_PER_CALL])
+            calls.append(f"Foundry_MapCues({missions._lua(chunk)}){nl}")
+        call = f"if Foundry_MapCues then{nl}" + "".join(calls) + f"end{nl}"
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        banks = sorted({a.partition(".")[0].lower() for a, _ in pairs})
+        result.changes.append(f"{where}: {len(pairs)} of the game's cues play the map's own there "
+                              f"({', '.join(banks)}), with Foundry Console")
+
+
 def _write_map_templates(data, result):
     """After every step: a new map with "template_overrides" has its master
     script's ScriptInit tell Foundry Console which templates spawn with which

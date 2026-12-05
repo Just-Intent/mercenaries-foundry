@@ -186,6 +186,23 @@ class SoundBankTest(unittest.TestCase):
         self.assertEqual(sb.cue_waves(sb.cue("quiet")), [])
         self.assertEqual(sb.problems, [])
 
+    def test_a_copy_of_a_random_pick(self):
+        # 0.456: the voice banks' lines pick one of several waves at random;
+        # a copy gets its own table, the same weights, its own waves where given
+        data = make_xsb(["vo"], [("pick", 0), ("one", 1)], [
+            ("variation", [(5, 0), (6, 0), (7, 0)]), ("simple", 9, 0)])
+        out = xsb.add_cues(data, [("gzpick", {(5, 0): 20, (7, 0): 21}, 0, 0)])
+        sb = xsb.parse(out)
+        self.assertEqual(sb.problems, [])
+        self.assertEqual(sb.cue_waves(sb.cue("gzpick")), [("vo", 20), ("vo", 6), ("vo", 21)])
+        self.assertEqual(sb.cue_waves(sb.cue("pick")), [("vo", 5), ("vo", 6), ("vo", 7)])
+        self.assertEqual(sb.cue_waves(sb.cue("one")), [("vo", 9)])
+        old = xsb.parse(data)
+        weights = lambda b, s: [struct.unpack_from("<4H", b, struct.unpack_from("<I", b, 0x38 + 20 * len(xsb.parse(b).cues) + 20 * s)[0] + 4 + 8 * i)[2:]
+                                for i in range(3)]
+        self.assertEqual(weights(out, 2), weights(data, 0))
+        self.assertEqual(len(old.cues), 2)
+
     def test_registry(self):
         waves, sounds_ = xsb.read_registry("[ResidentWaveBanks]\nbank fx\tdataxbox/sound/sfx/fx.xwb\n"
                                            "[SoundBanks]\nbank fx\tdataxbox/sound/sfx/fx.xsb\n")
@@ -420,6 +437,50 @@ class SoundModTest(unittest.TestCase):
         (self.mod / "sounds" / "fx" / "nope.wav").write_bytes(xwb.wav(tone(100), 1, 22050))
         with self.assertRaises(ValueError):
             modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out")
+
+
+class _Cue:
+    def __init__(self, name):
+        self.name = name
+
+
+class _Bank:
+    def __init__(self, names):
+        self.cues = [_Cue(n) for n in names]
+
+    def cue(self, name):
+        return next((c for c in self.cues if c.name.lower() == name.lower()), None)
+
+
+class _Lib:
+    banks = {"aso": _Bank(["541403aso", "541396aso", "ASOSTAG1"]), "civ": _Bank(["541287civ"])}
+
+    def sound_bank(self, name):
+        return self.banks[name.lower()]
+
+
+class MapVoicesTest(unittest.TestCase):
+    """0.456: a map's "voices" (the map's own recordings in place of the
+    game's speech while it's loaded, Foundry_MapCues)."""
+    NEW = {"aso": {"gz541403aso": "gz541403aso", "gzasostag1": "GZASOSTAG1", "other": "other"}}
+
+    def test_a_bank_prefix_takes_the_mods_cues_named_after_the_games(self):
+        pairs = modbuild.map_voice_pairs("maps/gaza.json", {"aso": "gz"}, _Lib(), self.NEW)
+        self.assertEqual(pairs, [("aso.541403aso", "aso.gz541403aso"), ("aso.ASOSTAG1", "aso.GZASOSTAG1")])
+
+    def test_one_cue_for_another(self):
+        pairs = modbuild.map_voice_pairs("m", {"civ.541287civ": "aso.other"}, _Lib(), self.NEW)
+        self.assertEqual(pairs, [("civ.541287civ", "aso.other")])
+
+    def test_mistakes_say_what_is_wrong(self):
+        with self.assertRaisesRegex(ValueError, "the mod has no new cue named gz<a cue of civ>"):
+            modbuild.map_voice_pairs("m", {"civ": "gz"}, _Lib(), self.NEW)
+        with self.assertRaisesRegex(ValueError, "no sound bank 'zzz'"):
+            modbuild.map_voice_pairs("m", {"zzz": "gz"}, _Lib(), self.NEW)
+        with self.assertRaisesRegex(ValueError, "no cue 'aso.nothing'"):
+            modbuild.map_voice_pairs("m", {"aso.541403aso": "aso.nothing"}, _Lib(), self.NEW)
+        with self.assertRaisesRegex(ValueError, "as <bank>.<cue>"):
+            modbuild.map_voice_pairs("m", {"aso.541403aso": "gz"}, _Lib(), self.NEW)
 
 
 if __name__ == "__main__":

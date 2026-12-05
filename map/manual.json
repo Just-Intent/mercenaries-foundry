@@ -1112,6 +1112,34 @@
    "name": "Physics_AddStaticBox",
    "signature": "void * __cdecl Physics_AddStaticBox(const float *halfExtents, const float *centre)",
    "evidence": "retail code: copies the centre into a transform, then 0x12F280(0, halfExtents, &transform, 0x100, 7, 5) and returns its result; World_CreateBorderWalls calls it with (half extents, centre) vectors and keeps the results"
+  },
+  {
+   "address": "0x001FF690",
+   "name": "Audio_FindCue",
+   "signature": "void * __cdecl Audio_FindCue(uint32 cueHash)",
+   "evidence": "retail code: HashTable_Find (0x1F2A20) of its argument in the cue table g_CueTable (0x690B3C: +0 capacity, +4 count, +8 entry pointers, +0xC hashes); returns the entry, or the not-found entry at 0x690B4C. The table is filled by the sound registry loader (0x1FF450) with each xcl_ (0x28 bytes, array at 0x690AC4) and xch_ (0x30 bytes, at 0x690AC8) cue entry under its +4 name hash, HashName(\"<bank>.<cue>\"). The only reader of the table besides the loader and its clear (0x1FF5E0)",
+   "notes": "Callers: 0x1187E0, 0x1FF6E0, 0x1FF7B0, 0x1FF8F0, 0x202D80, 0x2266B0, 0x2269F0 (the engine's sound plays). Foundry Console's Foundry_MapCue swaps the hash at entry."
+  },
+  {
+   "address": "0x000C5900",
+   "name": "DataPod_DrawTexture",
+   "signature": "void __thiscall DataPod_DrawTexture(void *sprite, uint32_t texture_hash, int a, int b, int c, int d)",
+   "evidence": "retail code: looks the texture hash up in the PDA alias table (0x842E20 + 0x10, HashTable_Find), then the texture manager at 0x7934C0 (0xC2740), and draws it (0x20A0D0); the Deck screen (RsDataPodDisplay 0xC7340) draws card portraits %s%i_face through it",
+   "notes": "Foundry Console hooks it to draw a new map's own card portraits from the first frame."
+  },
+  {
+   "address": "0x000C9700",
+   "name": "DataPod_BuildCards",
+   "signature": "void __thiscall DataPod_BuildCards(void *datapod_vm)",
+   "evidence": "retail code: for 4 suits x ranks 2-14 fills 0x28-byte entries at this+0xDB40 (suit, rank, then at the rank +0xC the status text hash, +0x10 cards.%s.%i.Name, +0x14 cards.%s.%i.charName, +0x18 cards.%s.%i.bio as HashName hashes; format strings 0x2E84FC and 0x2E84EC)",
+   "notes": "The PDA Deck screen draws these by hash. Foundry Console points them at a new map's own keys (<key>.foundry_map_<map>) so cached wrapped text doesn't keep the game's."
+  },
+  {
+   "address": "0x000D7060",
+   "name": "FrontEnd_BuildPauseMenu",
+   "signature": "void __thiscall FrontEnd_BuildPauseMenu(void *screen, void *front_end)",
+   "evidence": "retail code: vtable 0x2F4EE8 slot +0x38 (the pause screen at front end +0x3B14, run by the front end's set-up 0xD4AE0); adds CONTINUE (interface.pause.continue) and CONTROLS, then CANCEL CONTRACT when g_ScribbleMemory has mission_accepted (0x4C713AB3), else SAVE GAME (interface.shell.savesavedgame) and LOAD GAME when also 0x403384 is 0; MEDIVAC, OPTIONS; RsFrontEnd.cpp [3552]-[3580]",
+   "notes": "Where retail takes saving away during a contract. Foundry Console logs the contract flags when it runs."
   }
  ],
  "globals": [
@@ -1286,6 +1314,11 @@
    "name": "g_WorldBorderBodies",
    "type": "void *[5]",
    "evidence": "retail code: World_CreateBorderWalls stores Physics_AddStaticBox's five results here: [0] the ceiling, [1] the x +2,080 wall, [2] x -2,080, [3] z -2,072, [4] z +2,088"
+  },
+  {
+   "address": "0x00690B3C",
+   "name": "g_CueTable",
+   "evidence": "retail code: the hash table Audio_FindCue (0x1FF690) looks cues up in; +0 capacity (a power of two), +4 count, +8 entry pointers, +0xC name hashes, linear probing (HashTable_Find 0x1F2A20)"
   }
  ],
  "structures": [

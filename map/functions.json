@@ -5,14 +5,14 @@
  },
  "counts": {
   "functions_in_analysis": 13982,
-  "named": 710,
+  "named": 717,
   "with_file": 1500,
   "file_direct": 224,
   "lua_commands": 360,
-  "manual": 178,
-  "globals": 34,
+  "manual": 184,
+  "globals": 35,
   "structures": 10,
-  "derived": 134
+  "derived": 135
  },
  "functions": [
   {
@@ -1007,8 +1007,16 @@
   },
   {
    "address": "0x000C2740",
+   "names": [
+    "Texture_Find"
+   ],
+   "evidence": [
+    "retail code: the HUD sprite drawer 0x20B900 and the renderer 0x20DB40 call it with a sprite's texture hash every frame; 0xC52EF calls it with bigflags' hash (0x75621230) to see whether it's loaded (research pass over the recompiled code, 2026-11-19)"
+   ],
    "file": "RsDataPodDisplay.cpp",
-   "file_evidence": "between"
+   "file_evidence": "between",
+   "notes": "A loaded texture by name hash, or 0: HashTable_Find on the table at 0x793510 (keys MEM32(0x79351C), values MEM32(0x793518), default 0x793520); 0 unless the object's +0x2C (u16) is set and +0x20 is 0 or 7 (or +0x21 is 1). Width +0x28, height +0x2A (u16).",
+   "signature": "void * __thiscall Texture_Find(void *unused, uint32 textureHash)"
   },
   {
    "address": "0x000C27A0",
@@ -1119,16 +1127,16 @@
   },
   {
    "address": "0x000C5900",
-   "file": "RsDataPodDisplay.cpp",
-   "file_evidence": "between",
    "names": [
     "DataPod_DrawTexture"
    ],
    "evidence": [
     "retail code: looks the texture hash up in the PDA alias table (0x842E20 + 0x10, HashTable_Find), then the texture manager at 0x7934C0 (0xC2740), and draws it (0x20A0D0); the Deck screen (RsDataPodDisplay 0xC7340) draws card portraits %s%i_face through it"
    ],
-   "signature": "void __thiscall DataPod_DrawTexture(void *sprite, uint32_t texture_hash, int a, int b, int c, int d)",
-   "notes": "Foundry Console hooks it to draw a new map's own card portraits from the first frame."
+   "file": "RsDataPodDisplay.cpp",
+   "file_evidence": "between",
+   "notes": "Foundry Console hooks it to draw a new map's own card portraits from the first frame.",
+   "signature": "void __thiscall DataPod_DrawTexture(void *sprite, uint32_t texture_hash, int a, int b, int c, int d)"
   },
   {
    "address": "0x000C5980",
@@ -1284,29 +1292,16 @@
   },
   {
    "address": "0x000C9700",
-   "file": "RsDataPodVM.cpp",
-   "file_evidence": "between",
    "names": [
     "DataPod_BuildCards"
    ],
    "evidence": [
     "retail code: for 4 suits x ranks 2-14 fills 0x28-byte entries at this+0xDB40 (suit, rank, then at the rank +0xC the status text hash, +0x10 cards.%s.%i.Name, +0x14 cards.%s.%i.charName, +0x18 cards.%s.%i.bio as HashName hashes; format strings 0x2E84FC and 0x2E84EC)"
    ],
-   "signature": "void __thiscall DataPod_BuildCards(void *datapod_vm)",
-   "notes": "The PDA Deck screen draws these by hash. Foundry Console points them at a new map's own keys (<key>.foundry_map_<map>) so cached wrapped text doesn't keep the game's."
-  },
-  {
-   "address": "0x000D7060",
-   "file": "RsFrontEnd.cpp",
-   "file_evidence": "string",
-   "names": [
-    "FrontEnd_BuildPauseMenu"
-   ],
-   "evidence": [
-    "retail code: vtable 0x2F4EE8 slot +0x38 (the pause screen at front end +0x3B14, run by the front end's set-up 0xD4AE0); adds CONTINUE (interface.pause.continue) and CONTROLS, then CANCEL CONTRACT when g_ScribbleMemory has mission_accepted (0x4C713AB3), else SAVE GAME (interface.shell.savesavedgame) and LOAD GAME when also 0x403384 is 0; MEDIVAC, OPTIONS; RsFrontEnd.cpp [3552]-[3580]"
-   ],
-   "signature": "void __thiscall FrontEnd_BuildPauseMenu(void *screen, void *front_end)",
-   "notes": "Where retail takes saving away during a contract. Foundry Console logs the contract flags when it runs."
+   "file": "RsDataPodVM.cpp",
+   "file_evidence": "between",
+   "notes": "The PDA Deck screen draws these by hash. Foundry Console points them at a new map's own keys (<key>.foundry_map_<map>) so cached wrapped text doesn't keep the game's.",
+   "signature": "void __thiscall DataPod_BuildCards(void *datapod_vm)"
   },
   {
    "address": "0x000C98A0",
@@ -2138,6 +2133,12 @@
   },
   {
    "address": "0x000D7060",
+   "names": [
+    "FrontEnd_BuildPauseMenu"
+   ],
+   "evidence": [
+    "retail code: vtable 0x2F4EE8 slot +0x38 (the pause screen at front end +0x3B14, run by the front end's set-up 0xD4AE0); adds CONTINUE (interface.pause.continue) and CONTROLS, then CANCEL CONTRACT when g_ScribbleMemory has mission_accepted (0x4C713AB3), else SAVE GAME (interface.shell.savesavedgame) and LOAD GAME when also 0x403384 is 0; MEDIVAC, OPTIONS; RsFrontEnd.cpp [3552]-[3580]"
+   ],
    "file": "RsFrontEnd.cpp",
    "file_evidence": "direct",
    "lines": [
@@ -2149,7 +2150,9 @@
     3571,
     3580,
     3589
-   ]
+   ],
+   "notes": "Where retail takes saving away during a contract. Foundry Console logs the contract flags when it runs.",
+   "signature": "void __thiscall FrontEnd_BuildPauseMenu(void *screen, void *front_end)"
   },
   {
    "address": "0x000D72D0",
@@ -15048,6 +15051,17 @@
    ]
   },
   {
+   "address": "0x001FF690",
+   "names": [
+    "Audio_FindCue"
+   ],
+   "evidence": [
+    "retail code: HashTable_Find (0x1F2A20) of its argument in the cue table g_CueTable (0x690B3C: +0 capacity, +4 count, +8 entry pointers, +0xC hashes); returns the entry, or the not-found entry at 0x690B4C. The table is filled by the sound registry loader (0x1FF450) with each xcl_ (0x28 bytes, array at 0x690AC4) and xch_ (0x30 bytes, at 0x690AC8) cue entry under its +4 name hash, HashName(\"<bank>.<cue>\"). The only reader of the table besides the loader and its clear (0x1FF5E0)"
+   ],
+   "notes": "Callers: 0x1187E0, 0x1FF6E0, 0x1FF7B0, 0x1FF8F0, 0x202D80, 0x2266B0, 0x2269F0 (the engine's sound plays). Foundry Console's Foundry_MapCue swaps the hash at entry.",
+   "signature": "void * __cdecl Audio_FindCue(uint32 cueHash)"
+  },
+  {
    "address": "0x001FF9B0",
    "file": "RedXactCue.cpp",
    "file_evidence": "direct",
@@ -15065,6 +15079,15 @@
     "inferred: forwards its two arguments to 0x1FF6E0 with nine zeroed floats (no position); the engine call of Audio_PlaySound, Audio_PlayVoiceover and Audio_PlayVoiceoverCB; Player_SetMoney calls it with (0, 0x19C0F913)"
    ],
    "signature": "void __cdecl Sound_Play2D(int a, uint32 soundHash)"
+  },
+  {
+   "address": "0x001FFAC0",
+   "names": [
+    "Audio_PlaySound"
+   ],
+   "evidence": [
+    "inferred: the only engine call of script command Audio_PlaySound (binding 0x001187E0), and called from at most three places"
+   ]
   },
   {
    "address": "0x002003F0",
@@ -15642,6 +15665,17 @@
    ]
   },
   {
+   "address": "0x00216E60",
+   "names": [
+    "Sprite_Construct"
+   ],
+   "evidence": [
+    "retail code: static constructors near 0x24EE67 call it with ecx = 0x364E88, 0x364EA8... and bigflags' hash; it ends ret 0x24 (research pass over the recompiled code, 2026-11-19)"
+   ],
+   "notes": "A HUD/PDA sprite, 0x20 bytes: +0 its name hash, +4 its texture's hash, +8..+0x1C six floats (UVs over the texture's size). The static ones (0x3643C8-0x365C88) go into the sprite map at MEM32(0x842E20) + 0x10 (0x108520); drawing finds them there and resolves +4 with Texture_Find each frame, so a new hash at +4 draws another texture (Foundry_MapTexture).",
+   "signature": "Sprite * __thiscall Sprite_Construct(Sprite *this, uint32 spriteHash, float x, float y, float w, float h, uint32 textureHash, float textureW, float textureH, int flags)"
+  },
+  {
    "address": "0x002172C0",
    "file": "RedFont.cpp",
    "file_evidence": "direct",
@@ -16062,7 +16096,8 @@
   {
    "address": "0x00413FC0",
    "name": "g_StringTables",
-   "evidence": "inferred: Lua_Player_AdjustMoney passes it to 0x121650 with a hashed table name before StringTable_GetAscii"
+   "notes": "Holds the name hash of the game's string table: Registry_Find(*g_StringTables) is the StringTable (count +4, UTF-16 text pointers +0xC, key hashes +0x10, default +0x14). Foundry Console's Foundry_MapText repoints a key's text pointer there.",
+   "evidence": "retail code: MissionData_SetText (0x15F5F0) pushes MEM32(0x413FC0) to Registry_Find and calls StringTable_GetAscii on the result; Lua_Player_AdjustMoney does the same"
   },
   {
    "address": "0x003717A0",
@@ -16189,6 +16224,11 @@
    "name": "g_WorldBorderBodies",
    "type": "void *[5]",
    "evidence": "retail code: World_CreateBorderWalls stores Physics_AddStaticBox's five results here: [0] the ceiling, [1] the x +2,080 wall, [2] x -2,080, [3] z -2,072, [4] z +2,088"
+  },
+  {
+   "address": "0x00690B3C",
+   "name": "g_CueTable",
+   "evidence": "retail code: the hash table Audio_FindCue (0x1FF690) looks cues up in; +0 capacity (a power of two), +4 count, +8 entry pointers, +0xC name hashes, linear probing (HashTable_Find 0x1F2A20)"
   }
  ],
  "structures": [

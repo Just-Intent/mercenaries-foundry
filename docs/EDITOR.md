@@ -962,6 +962,19 @@ changing the game's anywhere else (these are files, not editor tools yet):
   own name, which the game's support code goes by (spawned under the copy's
   name, the extraction Black Hawk hovered instead of landing). The next
   level load puts the game's back. Without Foundry Console the game's spawn.
+- **Voices of its own** (0.456): `maps/<name>.json` `"voices": {"aso": "gz", "civ": "gz"}`
+  plays the mod's own recordings in place of the game's speech while the
+  map is loaded: for each cue of the bank (`aso.541403aso`) that the mod has
+  a new cue named with the prefix (`sounds/aso/new/gz541403aso.json`
+  `{"like": "541403aso"}` with `gz541403aso.1.wav` and so on, or
+  `gz541403aso.wav`), Foundry Console (`Foundry_MapCues`) plays that one
+  instead. One cue for another: `"aso.541403aso": "aso.myline"`. It works on
+  every way the game plays a cue (the AI's chatter, the support pilots,
+  scripts), since they all find the cue by name in one table (Audio_FindCue);
+  other maps keep the game's voices. Which cue plays for what: `sound events`
+  (SOUND.md). A mod can add about 2,700 new cues in all: the game's cue table
+  holds 8,192 and has 5,252. Needs the port built with the cue hook
+  (`port-hooks`, 0.456). Without Foundry Console the game's voices.
 - **Any captive:** `maps/<name>.json` `"any_captive": true`: on that map
   every subdued human can be picked up, carried and seated as a captive,
   as only verifiable targets (the Deck's cards) can elsewhere. Foundry

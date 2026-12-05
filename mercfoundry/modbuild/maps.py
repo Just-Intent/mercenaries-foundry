@@ -647,6 +647,19 @@ def _apply_maps(data, folder, result):
         if not allied:
             data.map_no_allied_fines = getattr(data, "map_no_allied_fines", set())
             data.map_no_allied_fines.add(name.lower())
+        # 0.456: "voices": the map's own recordings in place of the game's
+        # speech while it's loaded (Foundry_MapCues, after every step:
+        # _write_map_cues): {<bank>: <prefix>} plays the mod's new cue
+        # <bank>.<prefix><cue> (sounds/<bank>/new/) for each game cue
+        # <bank>.<cue> it has one for; {<bank>.<cue>: <bank>.<cue>} one cue
+        voices = mdoc.get("voices")
+        if voices is not None:
+            if not isinstance(voices, dict) or not voices or not all(
+                    isinstance(k, str) and isinstance(v, str) and k and v for k, v in voices.items()):
+                raise ValueError(f"{where}: \"voices\" is {{<sound bank>: <the prefix of the mod's new cues there>}} "
+                                 f"or {{<bank>.<cue>: <bank>.<cue> to play instead}}")
+            data.map_voices = getattr(data, "map_voices", {})
+            data.map_voices[name.lower()] = (where, dict(voices))
         # "shop_url": the PDA shop's address bar there ("http://www.menace.ru/%s";
         # the page, topmenu.php and so on, goes in for %s): Foundry_ShopUrl
         url = mdoc.get("shop_url")

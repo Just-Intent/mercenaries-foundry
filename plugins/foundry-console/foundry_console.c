@@ -4192,6 +4192,7 @@ static void maptemplate_restore(void);
 static int any_captive_on;
 static void any_captive_set(int on);
 static void shop_url_restore(void);
+static void mapcue_forget(void);
 static double any_captive_wait;
 static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
 {
@@ -4203,6 +4204,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
         host->log(host->context, line);
     }
     maptemplate_restore();
+    mapcue_forget();
     {   /* 0.377: no hidden joints across a level load (the port's list at
          * 0x87B400 names actors that are about to go) */
         uint32_t zero = 0;
@@ -4330,6 +4332,111 @@ static void MERC_PLUGIN_CALL spawn_before(void *ud, MercHookContext *c)
             maptemplate_used++;
             return;
         }
+}
+
+/* Foundry_MapCues(pairs) (0.456): until the next level loads, the game
+ * playing a cue plays another in its place. pairs is text, "<from>:<to>"
+ * name hashes in hex (HashName("aso.541403aso")), separated by spaces; the
+ * build splits a map's list over several calls. For a new map's "voices":
+ * its own recordings of the game's speech (the AI's chatter, the support
+ * pilots) on that map only. Every sound the engine plays looks its cue up by
+ * that hash in the cue table (Audio_FindCue, 0x1FF690, on g_CueTable at
+ * 0x690B3C, filled once at start from the sound registry): the hook swaps
+ * the hash it's asked for, so the table itself is never written. Returns the
+ * number of pairs taken, or nil past the room (MAPCUE_MAX). */
+static void push_number(uint32_t L, double v);
+#define MAPCUE_MAX 4000
+#define MAPCUE_SLOTS 8192                       /* a power of two, over 2 x MAPCUE_MAX */
+static uint32_t mapcue_from[MAPCUE_SLOTS], mapcue_to[MAPCUE_SLOTS];
+static unsigned mapcue_count, mapcue_used, mapcue_logged;
+
+static uint32_t *mapcue_slot(uint32_t from)
+{
+    for (uint32_t i = (from * 2654435761u) >> 19, n = 0; n < MAPCUE_SLOTS; n++, i = (i + 1) & (MAPCUE_SLOTS - 1))
+        if (!mapcue_from[i] || mapcue_from[i] == from) return &mapcue_from[i];
+    return NULL;
+}
+
+/* whether the game's cue table has hash (HashTable_Find on g_CueTable) */
+static int cue_known(uint32_t hash)
+{
+    uint32_t cap = 0, keys = 0, k = 0;
+    if (!host->read_guest(host->context, MF_VAR_g_CueTable, &cap, 4) ||
+        !host->read_guest(host->context, MF_VAR_g_CueTable + 0xC, &keys, 4) || !cap || (cap & (cap - 1)) || !keys)
+        return 0;
+    for (uint32_t n = 0, i = hash & (cap - 1); n < cap; n++, i = (i + 1) & (cap - 1)) {
+        if (!host->read_guest(host->context, keys + 4 * i, &k, 4) || !k) return 0;
+        if (k == hash) return 1;
+    }
+    return 0;
+}
+
+static void MERC_PLUGIN_CALL findcue_before(void *ud, MercHookContext *c)
+{
+    (void)ud;
+    uint32_t hash = 0;
+    if (!mapcue_count || !host->read_guest(host->context, c->esp + 4, &hash, 4) || !hash) return;
+    uint32_t *at = mapcue_slot(hash);
+    if (!at || !*at) return;
+    uint32_t to = mapcue_to[at - mapcue_from];
+    host->write_guest(host->context, c->esp + 4, &to, 4);
+    if (mapcue_used++ < 5 || !mapcue_logged) {
+        char line[96];
+        snprintf(line, sizeof(line), "map cues: %08x played as %08x", hash, to);
+        host->log(host->context, line);
+        mapcue_logged = 1;
+    }
+}
+
+static void mapcue_forget(void)
+{
+    if (mapcue_count) {
+        char line[96];
+        snprintf(line, sizeof(line), "map cues: %u swaps forgotten (%u plays used one)", mapcue_count, mapcue_used);
+        host->log(host->context, line);
+    }
+    memset(mapcue_from, 0, sizeof(mapcue_from));
+    mapcue_count = mapcue_used = mapcue_logged = 0;
+}
+
+static int MERC_PLUGIN_CALL cmd_map_cues(void *ud, uint32_t L)
+{
+    (void)ud;
+    static char text[16384];
+    if (!lua_arg_text(L, 1, text, sizeof(text))) return 0;
+    unsigned taken = 0, unknown = 0, bad = 0;
+    uint32_t first_unknown = 0;
+    for (char *p = text; *p;) {
+        while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
+        if (!*p) break;
+        char *end;
+        unsigned long f = strtoul(p, &end, 16);
+        if (*end != ':') { bad++; while (*p && *p != ' ') p++; continue; }
+        unsigned long t = strtoul(end + 1, &end, 16);
+        p = end;
+        if (!f || !t) { bad++; continue; }
+        uint32_t *at = mapcue_slot((uint32_t)f);
+        if (!at) return 0;
+        if (!*at) {
+            if (mapcue_count >= MAPCUE_MAX) return 0;
+            mapcue_count++;
+        }
+        *at = (uint32_t)f;
+        mapcue_to[at - mapcue_from] = (uint32_t)t;
+        taken++;
+        if (!cue_known((uint32_t)t) && !unknown++) first_unknown = (uint32_t)t;
+    }
+    char line[200];
+    snprintf(line, sizeof(line), "map cues: %u cues play the map's own until the next level loads (%u in all)%s",
+             taken, mapcue_count, bad ? "; some pairs unreadable" : "");
+    host->log(host->context, line);
+    if (unknown) {
+        snprintf(line, sizeof(line), "map cues: %u of them play cues the game's cue table hasn't got (e.g. %08x): "
+                 "those play nothing", unknown, first_unknown);
+        host->log(host->context, line);
+    }
+    push_number(L, (double)taken);
+    return 1;
 }
 
 /* Foundry_MapCaptives(on): until the next level loads, every subdued human
@@ -6255,6 +6362,8 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
     load_names();
     if (!h->hook_guest(h->context, MF_FN_Spawner_SpawnTemplate, spawn_before, NULL, NULL))
         h->log(h->context, "spawn swap hook unavailable (run port-hooks); a map's template_overrides don't apply");
+    if (!h->hook_guest(h->context, MF_FN_Audio_FindCue, findcue_before, NULL, NULL))
+        h->log(h->context, "cue hook unavailable (run port-hooks); a map's \"voices\" don't apply");
     if (!h->hook_guest(h->context, MF_FN_Spawner_SpawnTemplate, NULL, spawn_after, NULL))
         h->log(h->context, "spawn hook unavailable (run port-hooks); recent spawns won't show");
     if (!h->hook_guest(h->context, MF_FN_LuaScript_RegisterCommands, NULL, script_loaded, NULL))
@@ -6272,6 +6381,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_MapTexture", cmd_map_texture, NULL) ||
         !h->add_lua_command(h->context, "Foundry_HqMode", cmd_hq_mode, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapTemplate", cmd_map_template, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapCues", cmd_map_cues, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCaptives", cmd_map_captives, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopUrl", cmd_shop_url, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapFines", cmd_map_fines, NULL) ||

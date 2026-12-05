@@ -801,6 +801,24 @@ def cmd_sound(args):
     lib = xsb.Library(args.data)
     if not lib.sound_paths:
         sys.exit(f"no sound banks under {args.data} (it should be the DATAxbox folder)")
+    if args.sound_cmd == "events":
+        import csv
+        events, voices = sounds.chatter_events(args.data)
+        rows = sounds.chatter_rows(lib, events)
+        if args.out:
+            with open(args.out, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerows(rows)
+            print(f"wrote {args.out}: {len(events)} events, {len(rows)} event cues")
+        else:
+            for r in rows:
+                print(f"{r['event']:18} {r['voice']:4} {r['cue']:22} {r['waves']!s:>2} waves  "
+                      f"{r['category']} (cooldown {r['cooldown']:g} s)")
+        print("voices (a template's audioSet picks its column):")
+        for code, names in voices.items():
+            print(f"  {code}: {len(names)} templates, e.g. {', '.join(names[:4])}")
+        return
     if args.sound_cmd == "list":
         if not args.bank:
             for name in sorted(lib.sound_paths):
@@ -1152,6 +1170,8 @@ def main(argv=None):
     ssub = s.add_subparsers(dest="sound_cmd", required=True)
     t = ssub.add_parser("list", help="sound banks, or one bank's cues and the waves they play")
     t.add_argument("data", help="DATAxbox folder"); t.add_argument("bank", nargs="?", help="sound bank, e.g. fio")
+    t = ssub.add_parser("events", help="the speech events (chat_*): each voice's cue, and the templates with each voice")
+    t.add_argument("data", help="DATAxbox folder"); t.add_argument("-o", "--out", help="write a .csv instead")
     t = ssub.add_parser("export", help="write a sound bank's cues as .wav, named for a mod's sounds/ folder")
     t.add_argument("data", help="DATAxbox folder"); t.add_argument("bank", help="sound bank, e.g. fio")
     t.add_argument("cues", nargs="*", help="only these cues (default: all)")

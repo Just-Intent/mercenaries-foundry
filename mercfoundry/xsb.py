@@ -222,8 +222,19 @@ def add_cues(data: bytes, cues) -> bytes:
         rec = bytearray(data[cue_end + 20 * template:cue_end + 20 * template + 20])
         remap = wave if isinstance(wave, dict) else None
         if remap is not None and rec[11] & VARIATION:
-            raise ValueError("can't copy a sound that plays a random wave")
-        if remap is not None and rec[11] & SIMPLE:
+            # 0.456: a sound that picks a wave at random (the voice banks'
+            # lines): its own copy of the variation table, the same weights,
+            # playing the new waves where it played those
+            what, = struct.unpack_from("<I", rec, 0)
+            count = struct.unpack_from("<H", data, what)[0] & 0xFFF
+            table = bytearray(data[what:what + 4 + 8 * count])
+            for i in range(count):
+                w, b = struct.unpack_from("<HH", table, 4 + 8 * i)
+                struct.pack_into("<HH", table, 4 + 8 * i, remap.get((w, b), w), b)
+            struct.pack_into("<I", rec, 0, end + len(names) + len(tracks_blob))
+            tracks_blob += table
+            tracks_blob += b"\0" * (-len(tracks_blob) % 4)
+        elif remap is not None and rec[11] & SIMPLE:
             what, = struct.unpack_from("<I", rec, 0)
             w, b = what & 0xFFFF, what >> 16
             struct.pack_into("<I", rec, 0, remap.get((w, b), w) | b << 16)
@@ -238,6 +249,7 @@ def add_cues(data: bytes, cues) -> bytes:
             table_at = end + len(names) + len(tracks_blob)
             events = bytearray()
             table = bytearray()
+            picks = []                   # (offset in events of a play event's table offset, its table)
             for t in range(ntracks):
                 entry, = struct.unpack_from("<I", data, what + 4 * t)
                 p, count = entry >> 8, entry & 0xFF
@@ -248,8 +260,18 @@ def add_cues(data: bytes, cues) -> bytes:
                     ev = bytearray(data[p:p + size])
                     if kind in PLAY_EVENTS:
                         if struct.unpack_from("<I", ev, 4)[0] & EVENT_VARIATION:
-                            raise ValueError("can't base a new cue on a sound that plays a random wave")
-                        if remap is not None:
+                            # 0.456: a play event that picks at random (the
+                            # voice banks' lines): its own copy of the table
+                            if remap is None:
+                                raise ValueError("can't base a new cue on a sound that plays a random wave")
+                            at, = struct.unpack_from("<I", ev, 8)
+                            n = struct.unpack_from("<H", data, at)[0] & 0xFFF
+                            pick = bytearray(data[at:at + 4 + 8 * n])
+                            for i in range(n):
+                                w, b = struct.unpack_from("<HH", pick, 4 + 8 * i)
+                                struct.pack_into("<HH", pick, 4 + 8 * i, remap.get((w, b), w), b)
+                            picks.append((len(events) + 8, pick))
+                        elif remap is not None:
                             w, b = struct.unpack_from("<HH", ev, 8)
                             struct.pack_into("<HH", ev, 8, remap.get((w, b), w), b)
                         else:
@@ -257,7 +279,13 @@ def add_cues(data: bytes, cues) -> bytes:
                     events += ev
                     p += size
                 table += struct.pack("<I", count | (table_at + 4 * ntracks + start) << 8)
-            tracks_blob += table + events
+            events += b"\0" * (-(len(table) + len(events)) % 4)
+            tail = bytearray()
+            for where, pick in picks:
+                struct.pack_into("<I", events, where, table_at + len(table) + len(events) + len(tail))
+                tail += pick
+                tail += b"\0" * (-len(tail) % 4)
+            tracks_blob += table + events + tail
             tracks_blob += b"\0" * (-len(tracks_blob) % 4)
             struct.pack_into("<I", rec, 0, table_at)
         new_sounds += rec

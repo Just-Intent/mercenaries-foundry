@@ -31,6 +31,14 @@ from . import ucfb, xsb, xwb
 
 REGISTRY = 0xFA83847D       # assets.dsk records listing every cue (xcl_/xch_) and sound (xsl_/xsh_)
 
+# The game's cue table holds 8,192 cues: 0x1FF9B0 makes the xcl_ array (0x2000
+# entries of 0x28 bytes) and the hash table at 0x690B38 (0x2000 slots) once,
+# and the registry loader (0x1FF450) adds every cue with no check; a full hash
+# table never finds a free slot. Retail registers 5,250 xcl_ and 2 xch_ cues.
+CUE_TABLE = 8192
+GAME_CUES = 5252
+CUE_ROOM = 192                  # kept free, so lookups always reach an empty slot
+
 
 def targets(lib: xsb.Library, bank: str, stem: str):
     """(cue, [(wave bank, wave index)]) a mod file name points at."""
@@ -199,8 +207,8 @@ def _queue_like(data, lib, bank, name, cue, label, result):
     sb = lib.sound_bank(bank)
     if sb.cue(name):
         raise ValueError(f"{label}: {bank} already has a cue {sb.cue(name).name}")
-    if cue.sound >= len(sb.sounds) or sb.sounds[cue.sound].kind == "variation":
-        raise ValueError(f"{label}: {bank}.{cue.name} picks a wave at random; such a cue can't be copied yet")
+    if cue.sound >= len(sb.sounds):
+        raise ValueError(f"{label}: {bank}.{cue.name} plays no sound to copy")
     queued = data.sound_new.setdefault(bank.lower(), {})
     prev = queued.get(name.lower())
     if prev and prev[2] != data.project:
@@ -359,6 +367,11 @@ def finish(data, result):
     if getattr(data, "sound_library", None) is None:
         return
     lib = data.sound_library
+    total = sum(len(c) for c in data.sound_new.values())
+    if GAME_CUES + total > CUE_TABLE - CUE_ROOM:
+        raise ValueError(f"the mod adds {total} new sound cues; the game's cue table holds {CUE_TABLE}, "
+                         f"{GAME_CUES} of them the game's: keep a mod's new cues under "
+                         f"{CUE_TABLE - CUE_ROOM - GAME_CUES}")
     added = {}                  # wave bank -> [(format, data, name)]
     for bank, cues in sorted(data.sound_new.items()):
         sb = lib.sound_bank(bank)
@@ -432,3 +445,62 @@ def finish(data, result):
         parts = [f"{len(replace)} wave{'s' if len(replace) != 1 else ''} replaced"] if replace else []
         parts += [f"{len(new)} wave{'s' if len(new) != 1 else ''} added"] if new else []
         result.changes.append(f"wave bank {bank}: " + ", ".join(parts))
+
+
+def chatter_events(data_dir):
+    """The game's speech events: what the AI, support pilots, the press and
+    the hero say when something happens. assets.dsk's effects table holds an
+    entry per event (chat_<code>: category, priority, cooldown) with one cue
+    per voice: a key for each voice code (ASO, NKS, CV1...), the cue it plays
+    (aso.541403aso). A character's voice code is its template's audioSet
+    (the engine keeps its name hash: 0x25B1B, 0x3F6E8). Returns (events,
+    voices): events [{"event", "category", "priority", "cooldown", "cues":
+    {code: cue}}] in table order; voices {code: [templates with that audioSet]}."""
+    from pathlib import Path as _P
+    from . import modbuild
+    from .hashing import name_hash
+    data = modbuild._Data(_P(data_dir))
+    hit = [(a, r) for a, r in data.records(name_hash("effects"), ("assets.dsk",)) if r.key == name_hash("effects")]
+    if not hit:
+        raise ValueError("the game data has no effects table")
+    events = []
+    for c in ucfb.parse(data.current(*hit[0]))[0].children:
+        kids = {k.tag: modbuild._fx_pairs(k.data) for k in c.children if k.tag in (b"INFO", b"STRG", b"FLOT")}
+        info, strg, flot = dict(kids.get(b"INFO", [])), kids.get(b"STRG", []), dict(kids.get(b"FLOT", []))
+        name = info.get("name", "")
+        category = dict(strg).get("category", "")
+        if not category.startswith("chatter_event"):
+            continue
+        events.append({"event": name, "category": category,
+                       "priority": float(flot.get("priority", 0)), "cooldown": float(flot.get("cooldown", 0)),
+                       "cues": {k: v for k, v in strg if k != "category"}})
+    by_name, _ = modbuild._world_index(data, [data.archive(n) for n in modbuild.ARCHIVES if (data.dir / n).exists()])
+    voices = {}
+    for name, objs in by_name.items():
+        if not name.startswith("template_"):
+            continue
+        for k, v in objs[0]["properties"]:
+            if str(k).lower() == "audioset" and v:
+                voices.setdefault(str(v).upper(), []).append(objs[0]["name"])
+    return events, {k: sorted(v) for k, v in sorted(voices.items())}
+
+
+def chatter_rows(lib, events):
+    """events as rows for a sheet: event, category, priority, cooldown,
+    voice, cue, how many waves it picks from, their seconds."""
+    rows = []
+    for e in events:
+        for code, cue in e["cues"].items():
+            bank, _, name = cue.partition(".")
+            waves, secs = [], []
+            try:
+                sb = lib.sound_bank(bank)
+                c = sb.cue(name)
+                waves = sb.cue_waves(c) if c else []
+                secs = [lib.wave_bank(b).entries[i].seconds for b, i in waves]
+            except KeyError:
+                c = None
+            rows.append({"event": e["event"], "category": e["category"], "priority": e["priority"],
+                         "cooldown": e["cooldown"], "voice": code, "cue": cue,
+                         "waves": len(waves) if c else "", "seconds": " ".join(f"{x:.1f}" for x in secs)})
+    return rows

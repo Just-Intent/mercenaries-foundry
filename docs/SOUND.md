@@ -39,6 +39,35 @@ Hz) into `<out>/<bank>/`. A cue with one wave is written as `<cue>.wav`. A cue
 with several waves is written as `<cue>.1.wav`, `<cue>.2.wav` and so on. Leave
 out the cue names to export the whole bank.
 
+### What the characters say (speech events)
+
+```bash
+python -m mercfoundry sound events game_files/DATAxbox            # every event's cue for each voice
+python -m mercfoundry sound events game_files/DATAxbox -o events.csv
+```
+
+The AI, the support pilots, the press and the hero speak through the game's
+speech events: the `chat_*` entries of the effects table (assets.dsk
+`effects`; 186 of them). Each has a category (`chatter_event_npc` for the
+AI's barks, `chatter_event_support` for the pilots, `chatter_event_press`,
+`chatter_event_hero` and others), a priority and a cooldown in seconds, and
+one cue per voice: a key for each voice code with the cue it plays, such as
+`ASO aso.541403aso` and `CV2 civ.541287civf` in `chat_hjck`. A character's
+voice code is its template's `audioSet` (ASO the Allies, NKS North Korea,
+CSO China, MSO the Mafia, SKS and SKE South Korea, NCS, CV1 and CV2
+civilians, the heroes CHR, JEN and MAT, and others); the support pilots'
+codes (AP1-3, CP1-2, MP1, SP1-3) belong to no template. The engine keeps
+the code as a name hash (0x25B1B, 0x3F6E8), so a new code works the way the
+game's do, once each event has a cue for it (`effects.json`).
+`sound events` lists every event's cues with how many waves each picks from
+and how long they are, and the templates that have each voice. Mood and
+rank aren't conditions in the table: an event's name carries them (the
+greetings `chat_fgrt`, `ngrt`, `ugrt`, `hgrt` read as friendly, neutral,
+unfriendly, hostile).
+
+A map can have voices of its own: `"voices"` in its map file plays the mod's
+recordings in place of the game's cues there (EDITOR.md).
+
 ## Replacing and adding sounds in a mod
 
 | Put this in your mod folder | To |
@@ -46,7 +75,7 @@ out the cue names to export the whole bank.
 | `sounds/<bank>/<cue>.wav` | Replace every wave the cue can play |
 | `sounds/<bank>/<cue>.<n>.wav` | Replace only the cue's n-th wave (as `sound export` names them) |
 | `sounds/<bank>/new/<cue>.wav` | Add a new cue to the bank, played like any other: `Audio_PlayVoiceover('fio.MyLine01')` |
-| `sounds/<bank>/new/<cue>.json` `{"like": "<cue>"}` | Add a copy of one of the bank's cues, every track and setting as it is (a helicopter engine's rotor-speed layers), under a new name; `sounds/<bank>/new/<cue>.<n>.wav` gives the copy its own n-th wave (numbered as `sound export` numbers the copied cue's), `<cue>.wav` all of them, and the rest stay the original's (shared) |
+| `sounds/<bank>/new/<cue>.json` `{"like": "<cue>"}` | Add a copy of one of the bank's cues, every track and setting as it is (a helicopter engine's rotor-speed layers), under a new name; `sounds/<bank>/new/<cue>.<n>.wav` gives the copy its own n-th wave (numbered as `sound export` numbers the copied cue's), `<cue>.wav` all of them, and the rest stay the original's (shared). A copy of a cue that picks one of its waves at random (the voice banks' lines) gets its own pick table with the same weights (0.456): give every wave (`<cue>.1.wav` to `<cue>.<n>.wav`, the copied cue's count; one file may serve twice), or the original's lines stay in the pick |
 
 The `.wav` must be PCM, 16-bit, at any rate, mono or stereo. The build converts
 it to the replaced wave's own format: Xbox ADPCM, with that wave's channel
@@ -70,8 +99,8 @@ Some limits:
 - A wave that looped over its whole length still loops. Other loop points are
   dropped.
 - New cues play one wave, with the settings of the bank's first simple cue
-  (its volume, category and 3D settings). Cues that pick at random or play
-  several waves can't be added yet.
+  (its volume, category and 3D settings). For a cue that picks at random or
+  plays several waves, copy one that does (`{"like"}`, above).
 - Whether a new cue fades with distance comes from that cue. Each cue's sound
   has one registry entry: `xsl_` plays the same everywhere (`positional 0`),
   `xsh_` is 3D (`positional 1`): full volume out to `minimum_distance` metres,
