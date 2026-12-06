@@ -1644,3 +1644,22 @@ class TextParentTests(unittest.TestCase):
                                               {"id": "sw_allies22", "map": "gaza", "play": "gaza"},
                                               {"id": "sw_china9", "map": "sw", "play": "isle"}])
         self.assertEqual(text._text_parents(data), {"isle2": "isle", "gaza_tunnels": "gaza"})
+
+
+class ScriptGroupTests(unittest.TestCase):
+    def test_lists_with_more_scripts_than_a_group_holds(self):
+        # 0.464: Gaza's map list loaded 181 scripts into a group made for 128
+        from types import SimpleNamespace
+        from mercfoundry.modbuild import limits
+        lst = name_hash("list")
+        body = lambda n: ("[script]\n" + "".join(f"load s{i}\n" for i in range(n))).encode("latin-1")
+        data = SimpleNamespace(add={"assets.dsk": [(name_hash("gaza"), lst, body(181)), (name_hash("isle"), lst, body(90))]},
+                               replace={}, label=lambda key, kind: "list gaza" if key == name_hash("gaza") else "list isle")
+        result = modbuild.Result()
+        limits._check_script_lists(data, result)
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("gaza 181", result.warnings[0])
+        self.assertNotIn("isle", result.warnings[0])
+        data.add["assets.dsk"][1] = (name_hash("isle"), lst, body(1100))
+        with self.assertRaisesRegex(ValueError, "holds 1024"):
+            limits._check_script_lists(data, modbuild.Result())

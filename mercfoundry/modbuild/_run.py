@@ -153,6 +153,7 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
     _check_new_scripts(data, result)
     _check_map_paths(data, result)
     _check_model_sizes(data, result)
+    _check_script_lists(data, result)
     _check_models_exist(data, result)
     _check_animation_tables(data, result)
     from .. import sounds
@@ -215,5 +216,6 @@ from .scripts import (_check_lua, _check_new_scripts)  # noqa: E402
 from .objects import (_map_doc, _write_locked)  # noqa: E402
 from .contracts import (_apply_contracts, _apply_deck_mails, _apply_hq_sequence, _apply_map_layers,
     _apply_welcome_mail, _mission_order, _usable_chairs)  # noqa: E402
-from .limits import (_check_animation_tables, _check_map_paths, _check_model_sizes, _check_models_exist)  # noqa: E402
+from .limits import (_check_animation_tables, _check_map_paths, _check_model_sizes, _check_models_exist,  # noqa: E402
+                     _check_script_lists)
 from .models import (_load_copied_model_textures)  # noqa: E402

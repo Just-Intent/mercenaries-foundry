@@ -116,6 +116,43 @@ def _geometry_size(segments_record):
         return None
     return struct.unpack_from("<I", cseg)[0] if len(cseg) >= 4 else None
 
+# 0.464: a level or mission load keeps its scripts in a script group made for
+# 128 (0x112240, from 0x184B5x and 0x187E7x), and 0x112440 appended past it
+# with no check: Gaza's map list of 181 wrote 53 pointers into the heap and the
+# game crashed later in a free (0x1F6820). The port from 0.464 makes it 1024.
+SCRIPT_GROUP_RETAIL = 128
+SCRIPT_GROUP_PORT = 1024
+
+
+def _check_script_lists(data, result):
+    """Load lists with more [script] entries than a script group holds."""
+    from .. import encounters
+    lst = name_hash("list")
+    bodies = [(key, body) for recs in data.add.values() for key, kind, body in recs if kind == lst]
+    for name, pending in data.replace.items():
+        by_ident = {r.ident: r for r in data.archive(name).records if r.kind == lst}
+        bodies += [(by_ident[i].key, body) for i, body in pending.items() if i in by_ident]
+    over = []
+    for key, body in bodies:
+        try:
+            n = len(encounters.parse_list(body.decode("latin-1")).get("script", []))
+        except ValueError:
+            continue
+        if n > SCRIPT_GROUP_RETAIL:
+            over.append((n, data.label(key, lst).split(" ", 1)[-1]))
+    if not over:
+        return
+    over.sort(reverse=True)
+    listed = ", ".join(f"{w} {n}" for n, w in over)
+    if over[0][0] > SCRIPT_GROUP_PORT:
+        raise ValueError(f"load lists with more than {SCRIPT_GROUP_PORT} scripts ({listed}): the port's script group "
+                         f"holds {SCRIPT_GROUP_PORT}")
+    _risk(result,
+        f"load lists with more than {SCRIPT_GROUP_RETAIL} scripts: {listed}. The game keeps a load's scripts in a "
+        f"list made for {SCRIPT_GROUP_RETAIL} (retail's largest has 107) and wrote past it into the heap, crashing "
+        f"later; the port from foundry 0.464 holds {SCRIPT_GROUP_PORT}. Play these with that exe or newer")
+
+
 def _check_model_sizes(data, result):
     bodies = [(key, body) for recs in data.add.values() for key, kind, body in recs if kind == model.SEGMENTS]
     for name, pending in data.replace.items():
