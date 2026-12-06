@@ -164,6 +164,57 @@ def _boundary_node(name, spec):
         {"tag": "PNTS", "points": points}]}
 
 
+def _lrg_parts(node):
+    """(properties, points) of a lrg_ node."""
+    props, pts = {}, []
+    for c in node.get("children", []):
+        if c.get("tag") == "PROP":
+            props = {str(k).lower(): v for k, v in (c.get("pairs") or [])}
+        elif c.get("tag") == "PNTS":
+            pts = c.get("points") or []
+    return props, pts
+
+
+def _inside(p, poly):
+    """Is p ([x, y, z]) inside poly, on the ground plane (x, z)?"""
+    x, z, c = p[0], p[2], False
+    for i in range(len(poly)):
+        a, b = poly[i], poly[i - 1]
+        if (a[2] > z) != (b[2] > z) and x < (b[0] - a[0]) * (z - a[2]) / (b[2] - a[2]) + a[0]:
+            c = not c
+    return c
+
+
+def ambience_order(children):
+    """Put each ambience zone inside another one before it (in place, among
+    the ambience zones' own slots); returns the names moved.
+
+    The game keeps one ambience zone a player is in, the first in load order
+    (0x152280 walks the sound manager's entries in the order the zones
+    registered, 0x14AD00 as 0x14A340 loads the record): a zone inside a town's
+    listed after it is never heard (retail's snd_nkbase, inside snd_sariwon,
+    is). Nested zones first, deepest first; the rest keep their order."""
+    slots = [i for i, n in enumerate(children) if n.get("tag") == "lrg_"
+             and str(_lrg_parts(n)[0].get("type", "")).lower() == "ambience"]
+    if len(slots) < 2:
+        return []
+    polys = [_lrg_parts(children[i])[1] for i in slots]
+    depth = []
+    for a, pa in enumerate(polys):
+        depth.append(sum(1 for b, pb in enumerate(polys) if a != b and pa and len(pb) >= 3
+                         and all(_inside(p, pb) for p in pa)))
+    order = sorted(range(len(slots)), key=lambda k: -depth[k])
+    if order == list(range(len(slots))):
+        return []
+    nodes = [children[i] for i in slots]
+    for i, k in zip(slots, order):
+        children[i] = nodes[k]
+
+    def name(n):
+        return next((c.get("text") for c in n.get("children", []) if c.get("tag") == "NAME"), "?")
+    return [name(nodes[k]) for k in order if depth[k]]
+
+
 REGION = name_hash("region")
 REGION_TYPES = ("box", "sphere")
 
@@ -451,8 +502,10 @@ def build(layer, doc, find_source, source_loads=None):
         out[PATH] = aidata.from_json(pdoc)
         sections["path"] = [layer]
     if doc.get("boundaries"):
+        bnodes = [_boundary_node(n, s) for n, s in doc["boundaries"].items()]
+        ambience_order(bnodes)
         bdoc = {"format": aidata.FORMAT, "kind": "lineregion",
-                "tree": [{"tag": "ucfb", "children": [_boundary_node(n, s) for n, s in doc["boundaries"].items()]}]}
+                "tree": [{"tag": "ucfb", "children": bnodes}]}
         out[LINEREGION] = aidata.from_json(bdoc)
         sections["lineregion"] = [layer]
     if doc.get("regions"):

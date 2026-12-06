@@ -296,6 +296,11 @@ def _apply_layout(data, folder, result):
         changes = json.loads(f.read_text(encoding="utf-8"))
         for a, r in hit:
             doc = modpack.apply_layout_changes(aidata.to_json(data.current(a, r), kind), changes)
+            if kind == "lineregion":
+                from .. import encounters
+                moved = encounters.ambience_order(doc["tree"][0]["children"])
+                if moved:
+                    result.changes.append(f"layout {layer}: ambience zones inside others first ({', '.join(moved)})")
             data.set(a, r, aidata.from_json(doc))
         result.changes.append(f"layout {layer} {kind}: {len(changes.get('changed', []))} items changed or added, "
                               f"{len(changes.get('removed', []))} removed")

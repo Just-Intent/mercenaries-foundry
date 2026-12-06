@@ -534,8 +534,11 @@ def _apply_maps(data, folder, result):
             hit = [(a, r) for a, r in data.records(name_hash(kind)) if r.key == name_hash(src)]
             if not hit and kind == "lineregion" and own_bounds:
                 from .. import aidata, encounters
-                bdoc = {"format": aidata.FORMAT, "kind": "lineregion", "tree": [{"tag": "ucfb", "children": [
-                    encounters._boundary_node(n, s_) for n, s_ in own_bounds.items()]}]}
+                bnodes = [encounters._boundary_node(n, s_) for n, s_ in own_bounds.items()]
+                moved = encounters.ambience_order(bnodes)
+                bdoc = {"format": aidata.FORMAT, "kind": "lineregion", "tree": [{"tag": "ucfb", "children": bnodes}]}
+                if moved:
+                    made.append(f"ambience zones inside others first ({', '.join(moved)})")
                 ta, _ = next((a, r) for a, r in data.records(name_hash("Terrain")) if r.key == name_hash(src))
                 data.new(ta, key, name_hash(kind), aidata.from_json(bdoc))
                 made.append(f"lineregion ({len(own_bounds)} zones of its own)")
@@ -583,6 +586,9 @@ def _apply_maps(data, folder, result):
                 doc = aidata.to_json(body, "lineregion")
                 doc = modpack.apply_layout_changes(doc, {"changed": [
                     encounters._boundary_node(n, s_) for n, s_ in own_bounds.items()]})
+                moved = encounters.ambience_order(doc["tree"][0]["children"])
+                if moved:
+                    made.append(f"ambience zones inside others first ({', '.join(moved)})")
                 body = aidata.from_json(doc)
                 made.append(f"{len(own_bounds)} zones of its own")
             if kind == "Terrain" and mdoc.get("size"):

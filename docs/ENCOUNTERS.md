@@ -69,6 +69,13 @@ A layer can also have boundaries: named polygons that scripts watch and switch o
   - `atmosphere`;
   - `ambience`, with `sound` and `width`;
   - `faction`, with `faction`.
+- **Overlapping ambience zones.** The game plays one ambience zone: the first in load order that the player is in. There's no blend, and a smaller zone doesn't win on its own.
+  - A zone turns on when you step inside it. It stays on until you're `width` metres outside its edge.
+  - The build writes each ambience zone that lies inside another before it, deepest first. So a room's zone inside a town's zone just works. The build log says which zones it moved.
+  - This order holds within one record: a map's `boundaries.json`, or one layer. A zone in another layer has no set order against these.
+  - Give an indoor zone a small `width` (about 5), or the room's sound follows you down the street.
+  - The game's sound list holds 64 entries. Ambience zones share them with script sounds, and a zone past the 64th is silent.
+  - Retail has one nested pair: `snd_nkbase` inside `snd_sariwon`, listed after it. So the base's own ambience never plays there.
 - **Scripts:** `Event_ActorInBoundary('Func', 'b', 'player0', 'foundry_m9_zone', TRUE)` calls `Func` when the actor enters (FALSE: when it leaves). `Boundary_Enable('my_killbox', TRUE)` switches a boundary on.
 
 Retail boundaries all have the same chunks (`lrg_`: `NAME`, `INFO` = `u16` 0, `u16` properties, `u16` points, then `PROP` name/value pairs and `PNTS`). The build writes them in that order and adds `[lineregion]` to the layer's list.

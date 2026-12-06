@@ -175,6 +175,25 @@ class EncounterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build({"boundaries": {"line": {"points": [[0, 0, 0], [1, 0, 0]]}}})
 
+    def test_ambience_inside_another_comes_first(self):
+        # the game keeps the first ambience zone in load order a player is
+        # in: a room's zone inside a town's goes before it, deepest first;
+        # other zones keep their order and slots
+        def sq(x0, x1):
+            return [[x0, 0, x0], [x1, 0, x0], [x1, 0, x1], [x0, 0, x1]]
+        doc = {"boundaries": {
+            "town": {"points": sq(0, 100), "properties": {"type": "ambience", "sound": "town", "width": "20"}},
+            "kill": {"points": sq(0, 10), "properties": {"type": "killbox"}},
+            "other": {"points": sq(200, 300), "properties": {"type": "ambience", "sound": "open"}},
+            "hall": {"points": sq(10, 50), "properties": {"type": "ambience", "sound": "hall", "width": "5"}},
+            "room": {"points": sq(20, 30), "properties": {"type": "ambience", "sound": "room", "width": "5"}}}}
+        bdoc = aidata.to_json(self.build(doc)[encounters.LINEREGION], "lineregion")
+        names = [c["children"][0]["text"] for c in bdoc["tree"][0]["children"]]
+        self.assertEqual(names, ["room", "kill", "hall", "town", "other"])
+        # already in order: nothing moved
+        kids = [encounters._boundary_node(n, doc["boundaries"][n]) for n in ("room", "hall", "town", "other")]
+        self.assertEqual(encounters.ambience_order(kids), [])
+
     def test_regions(self):
         doc = {"regions": {"site": {"type": "box", "position": [1, 2, 3], "size": [20, 10, 20], "yaw": 90},
                            "ball": {"type": "sphere", "position": [0, 0, 0], "size": 5,
