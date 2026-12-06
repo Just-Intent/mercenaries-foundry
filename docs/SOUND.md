@@ -290,3 +290,13 @@ its sound bank.
 Wave bank names resolve through `rsm_xbox.ini`. Every voice sound bank names
 `vo`, the shared streamed bank. The per-speaker wave banks in `SOUND/vo/<speaker>/`
 (`fio.xwb` and others) aren't registered, so the game doesn't use them.
+
+## A voiced line's speaker (0.459)
+
+The HUD names a voiced line's speaker from `interface.subtitlename.<prefix>`,
+the prefix being the cue's bank (`fio.S10START` → `Fiona :`; RsHud,
+0xF5B80). A radio line's `"speaker"` with a `"sound"` sets that string for
+the cue's bank, so each speaker needs a bank of their own: two speakers on
+one bank is a build error. Banks no retail mission plays (par, kan, son,
+leu, how, min) are free for a mod's own voices ("voices", 0.456). An unvoiced line's speaker goes in
+front of its text.

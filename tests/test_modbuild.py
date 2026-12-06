@@ -1388,7 +1388,33 @@ class MapScriptTests(unittest.TestCase):
         # one greeting per visit, then the briefing; a new set of lines stops the one playing
         self.assertIn("foundry_newmap_HqSay(h.greeting, foundry_newmap_HqOffer)", text)
         self.assertIn("if foundry_newmap_HqNextTimer then Event_CancelEvent(foundry_newmap_HqNextTimer)", text)
-        self.assertIn("foundry_newmap_HqNextTimer = Event_RelativeTimer('foundry_newmap_HqNext', 'b', l.seconds)", text)
+        self.assertIn("foundry_newmap_HqNextTimer = Event_RelativeTimer('foundry_newmap_HqNext', 'b', t)", text)
+        # 0.459: a voiced line holds for its cue; the speaker's look and clip
+        self.assertIn("local _, len = Audio_PlayVoiceoverCB(l.sound, 'foundry_newmap_HqVoiced')", text)
+        self.assertIn("Actor_LookAtActor(o, l.actor)", text)
+        self.assertIn("Actor_LookAtActor(o, 'player0')", text)
+
+    def test_interior_atmosphere_and_poses(self):
+        from mercfoundry import luacheck, missions
+        doc = {"interiors": {"allies": {
+            "guard": {"position": [10, 0, 20], "heading": 90},
+            "room": {"position": [500, -50, 500], "heading": 180},
+            "exit": {"object": "allied_door"}, "leaders": ["allied_chief", "allied_second"],
+            "atmosphere": "allies_interior",
+            "poses": {"allied_second": "all_rmafia_terrorist_ehuman_mgsoldier_couch_idle"}}}}
+        inside = missions.interiors("maps/newmap.json", "newmap", doc)
+        text = modbuild.map_script("newmap", {}, [], inside=inside)
+        self.assertEqual(luacheck.check(text), [])
+        self.assertIn("atmos = 'allies_interior'", text)
+        self.assertIn("Mission_EnableAtmosphere(h.atmos, TRUE)", text)
+        self.assertIn("Mission_EnableAtmosphere(foundry_newmap_HqAtmosOn, FALSE)", text)
+        self.assertIn("poses = { ['allied_second'] = 'all_rmafia_terrorist_ehuman_mgsoldier_couch_idle' }", text)
+        self.assertIn("Actor_PlayHumanAnimation(a, c, RS_AFLG_LOOP + RS_AFLG_NOHEAD)", text)
+        self.assertIn("Actor_StopAnimation(a)", text)
+        for bad in ({"poses": ["x"]}, {"poses": {"a": "bad clip"}}, {"atmosphere": "no spaces"}):
+            d = {"interiors": {"allies": dict(doc["interiors"]["allies"], **bad)}}
+            with self.assertRaises(ValueError):
+                missions.interiors("maps/newmap.json", "newmap", d)
 
     def test_interior_contract_in_free_roam(self):
         from mercfoundry import luacheck, missions

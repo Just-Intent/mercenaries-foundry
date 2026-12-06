@@ -828,18 +828,23 @@ def _apply_maps(data, folder, result):
             data.map_text.setdefault(name.lower(), {})
         inside = getattr(data, "new_map_interiors", {}).get(name.lower())
         clips = missions.chair_clips(inside or {})
+        # 0.459: and what the staged lines play (theirs and its contracts' briefings)
+        clips = sorted(set(clips) | set(missions.line_clips(inside or {}, [c for c in getattr(data, "interior_contracts", [])
+                                                                       if c.get("map") == name.lower()])))
+        # 0.459: and the room's people's poses
+        clips = sorted(set(clips) | {c for i in (inside or {}).values() for c in (i.get("poses") or {}).values()})
         if clips:
             # retail's chair animations load with the briefing's layers; here
             # the map's own list loads them ([animation], as <faction>_briefing)
             lkey = name_hash(name)
             body = data.find_added(lkey, name_hash("list"))
             if body is None:
-                raise ValueError(f"{where}: no load list for the chairs' animations")
+                raise ValueError(f"{where}: no load list for the HQ's animations")
             ltext = body.decode("latin-1")
             for clip in clips:
                 ltext = missions.add_to_list(ltext, "animation", clip)
             data.replace_added(lkey, name_hash("list"), ltext.encode("latin-1"))
-            result.changes.append(f"{name}: the HQ chairs' animations load with the map ({', '.join(clips)})")
+            result.changes.append(f"{name}: the HQ chairs', poses' and staged lines' animations load with the map ({', '.join(clips)})")
         for c in getattr(data, "interior_contracts", []):
             if c["map"] == name.lower() and c["interior"] not in (inside or {}):
                 raise ValueError(f"missions/{c['id']}.json: \"contact\" \"interior\": {c['interior']}, but "

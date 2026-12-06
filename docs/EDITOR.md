@@ -423,8 +423,9 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   "bribe"? (true, false or {"cost": <money>}),
   "exit": {"object": "<name>" or "position": [x, y, z], "prompt"? ("Leave"), "delay"? (5), "distance"? (3)},
   "talk_prompt"? ("Talk"), "greeting": [line], "idle": [line]}}`. A line is `{"speaker", "text",
-  "seconds", "sound"? (<bank>.<cue>)}` or just text; seconds default to the
-  text's length. The guard (a layer the map loads; `template_<faction>_bouncer`
+  "seconds", "sound"? (<bank>.<cue>), "actor"?, "anim"? | "anims"?}` or just
+  text; seconds default to the text's length, or (0.459) to a voiced line's
+  cue. "actor", "anim" and the interior's "atmosphere" and "poses": HQS.md. The guard (a layer the map loads; `template_<faction>_bouncer`
   unless set) is marked as the bouncers are, with the faction's HQ flag,
   unless `"hqs"` gives that faction a point: then the point has the flag
   (always there, even before the guard is) and the guard a ring and name

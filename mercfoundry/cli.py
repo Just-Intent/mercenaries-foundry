@@ -531,6 +531,22 @@ def cmd_animtable(args):
     sys.exit(f"no animation table named {args.name!r}")
 
 
+def cmd_briefing_clips(args):
+    import json as _json
+    from . import briefingclips
+    doc = briefingclips.survey(_data_archives(args.data), args.model or ())
+    if args.out:
+        Path(args.out).write_text(_json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        print(f"wrote {args.out}")
+    for layer, rows in doc["layers"].items():
+        print(f"{layer}: {len(rows)} clip{'s' if len(rows) != 1 else ''}")
+        for r in rows:
+            fits = f"; fits {', '.join(r['fits'])}" if r["fits"] else ""
+            print(f"  {r['clip']}  {r['seconds']} s, skeleton {r['skeleton']}{fits}")
+    for sid, sk in doc["skeletons"].items():
+        print(f"skeleton {sid}: {sk['joints']} joints ({', '.join(sk['names'][:6])}...)")
+
+
 def cmd_layout(args):
     from . import aidata
     arcs = _data_archives(args.data)
@@ -1088,6 +1104,10 @@ def main(argv=None):
     s.add_argument("--layout", action="store_true",
                    help="search paths, boundaries, regions and encounters instead of objects")
     names_opt(s)
+    s = add("briefing-clips", cmd_briefing_clips, "the HQ briefing layers' clips (talk, gestures, idles) by skeleton")
+    s.add_argument("data", help="DATAxbox folder")
+    s.add_argument("--model", action="append", help="a model to check the clips against (repeat for more)")
+    s.add_argument("-o", "--out", help="write it all as JSON")
     s = add("animtable", cmd_animtable, "export a character's animation table (handle -> clip) as JSON")
     s.add_argument("data", help="DATAxbox folder or a .dsk file")
     s.add_argument("name", help="table name, e.g. player_american (list them with list --type animtable)")

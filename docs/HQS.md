@@ -114,11 +114,11 @@ interiors_lua, from maps json `"interiors"`).
 | The bouncer can be shot (invincible only through the bribe) | **0.264:** the guard outside can be shot (until 0.264 it was invincible and bullets passed through it); `"invincible": true` in `"guard"` keeps it safe. Leaders inside can't be hurt | same |
 | The vehicle you came in (lost with the world's reload) | **0.267:** `"parking"` {position, heading}: the last vehicle the player drove, if within 80 m of the guard, is put there as they go in (HQs panel: Parking) | by request |
 | HUD off | on; `"hide_hud"` hides it (for voiced lines only: ours are on-screen messages) (0.232) | by choice |
-| Room atmosphere, ambient light 80 | the map's own light | gap |
+| Room atmosphere, ambient light 80 | **0.459:** `"atmosphere"`: a preset turned on inside and off on leaving (Mission_EnableAtmosphere, as retail); its AmbientRGB lights the room (retail's 80 80 80) | same |
 | Music stopped, room ambience cue | music stopped; `"ambience"` cue (Briefing_SetAmbientSoundCue), off on leaving (0.232) | same |
 | Dateline shown | none: shown in a room on the map (0.232) it stayed on screen, as retail's is the briefing scene's and cleared by the world's reload (0.236) | by design |
 | Greeting by faction mood (friendly, neutral, unfriendly) | `"greeting"` on the first visit, then `"greetings"` by mood every visit (0.232) | same |
-| Briefing as a cinematic sequence (VO, boss and starter animations) | subtitled lines with optional voice, leaders under cinematic control | partly |
+| Briefing as a cinematic sequence (VO, boss and starter animations) | subtitled lines with optional voice, held for the cue's length; **0.459:** a line's `"actor"` and `"anim"`/`"anims"`: the camera on the speaker, their clip, the others looking at them | closer |
 | Boss nags (3 times) | `"nags"`: one line each, after 4 s then every 8 s, until accepted or left (0.232) | same |
 | Voiced prop interactions | none | gap |
 | Starter: ring, 1.5 m, `mission_accepted`, `PlayerStartLocationName` | ring and accept prompt; `loc_hq-<faction>-respawn` when the map has that faction's `"hq_respawn"` (0.232) | same |
@@ -171,3 +171,43 @@ An interior's `"chair"`: `{"object": <the placed chair>, "position": [x, y, z],
 
 All of these are set in the editor's HQs panel (an interior's Chair, Lines,
 Atmosphere and The guard sections).
+
+### Staged lines, poses and the room's light (0.459)
+
+A line (greeting, greetings, nags, idle, and a contract's briefing inside)
+can say who speaks and how:
+
+```json
+{"speaker": "Colonel", "text": "Sit down.", "sound": "par.S01BRIEF",
+ "actor": "idf_colonel", "anims": ["sw_allies01_body01_boss", "sw_allies01_body02_boss"]}
+```
+
+- `"sound"`: the line holds for the cue's length (Audio_PlayVoiceoverCB
+  gives it, as retail's banter reads it); `"seconds"` overrides that.
+- `"actor"`: the camera turns to them (the fixed camera's spot); the room's
+  other leaders look at them (Actor_LookAtActor), then back at the player
+  when the next line starts.
+- `"anim"` (one clip) or `"anims"` (taken in turn, line by line) plays on
+  the actor (RS_AFLG_NOHEAD, as retail's briefing). The build adds the clips
+  to the map's load list.
+
+A clip moves joints by name, so it only plays on a character whose skeleton
+has them. `python -m mercfoundry briefing-clips DATAxbox --model <model>`
+lists every briefing layer's clips by skeleton and says which fit the given
+models. Retail's talking clips are on 33 to 36-joint skeletons (the
+leaders'); a 25-joint civilian (nk_hum_civilian02) fits only the idles and
+fidgets.
+
+`"atmosphere"`: a preset (the map's sky presets, as `allies_interior`)
+turned on while the player is inside and off on leaving. Its AmbientRGB is
+the room's light: retail's rooms use 80 80 80. (Renderer_SetAmbientLight
+has no way back to the world's light, so it isn't used.)
+
+`"poses"`: `{"<actor>": "<looping clip>"}`: people held in a clip while the
+player is inside (seated at a table: retail's couch and chair idles, such as
+`all_rmafia_terrorist_ehuman_mgsoldier_couch_idle`), stopped on leaving. A
+posed speaker with an `"anim"` goes back to the pose at the next line. Put
+the actor where the clip's seat is (the clip doesn't move them).
+
+All three are in the editor's HQs panel (Atmosphere, Poses) and the lines'
+JSON.

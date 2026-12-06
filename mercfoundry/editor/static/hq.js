@@ -159,6 +159,8 @@ export function createHq(ctx) {
       <h4>Atmosphere</h4>
       <p class="hint">Inside, the music stops (as retail's HQs). A room ambience plays if set; it stops on leaving.</p>
       <label class="sky-row"><span>Room ambience</span><input data-int-k="ambience" value="${esc(i.ambience || '')}" placeholder="a looping cue, e.g. ambient.hq_un_war"></label>
+      <label class="sky-row" title="An atmosphere preset turned on inside and off on leaving, as retail's briefings do (allies_interior). Its AmbientRGB lights the room: retail's rooms use 80 80 80."><span>Atmosphere</span><input data-int-k="atmosphere" value="${esc(i.atmosphere || '')}" placeholder="a preset, e.g. allies_interior"></label>
+      <label class="sky-row" title="People in the room held in a looping clip while the player is inside (seated at a table: retail's couch and chair idles). The clip must fit the character's skeleton: python -m mercfoundry briefing-clips lists retail's by skeleton."><span>Poses</span><input data-int-k="poses" value="${esc(Object.entries(i.poses || {}).map(([a, c]) => `${a}: ${c}`).join(', '))}" placeholder="actor: looping clip, actor: clip"></label>
       <label class="check" title="Retail hides the HUD inside because its lines are voiced. These lines are on-screen messages and the rings are HUD markers: hide it only if every line has a sound."><input type="checkbox" data-int-k="hide_hud" ${i.hide_hud ? 'checked' : ''}> Hide the HUD inside (only with voiced lines)</label>
       <h4>The guard</h4>
       <label class="check" title="Retail's bouncers nod at you when you're within 15 m: friendly, neutral or unfriendly by the faction's mood (needs a bouncer-like character)"><input type="checkbox" data-int-k="guard_moods" ${(i.guard_moods ?? /_bouncer$/i.test(g.template || `template_${f}_bouncer`)) ? 'checked' : ''}> Mood gestures when the player comes near</label>
@@ -257,6 +259,14 @@ export function createHq(ctx) {
       else if (path === 'bribe.cost') i.bribe = val ? {cost: Math.max(0, Math.round(+val))} : true;
       else if (path === 'hide_hud') { if (val) i.hide_hud = true; else delete i.hide_hud; }
       else if (path === 'guard_moods') i.guard_moods = !!val;
+      else if (path === 'poses') {
+        const poses = {};
+        for (const part of val.split(',')) {
+          const [a, c] = part.split(':').map((x) => x.trim());
+          if (a && c) poses[a] = c;
+        }
+        if (Object.keys(poses).length) i.poses = poses; else delete i.poses;
+      }
       else if (path === 'camera.mode') {
         i.camera = i.camera || {};
         if (val) i.camera.mode = val; else delete i.camera.mode;

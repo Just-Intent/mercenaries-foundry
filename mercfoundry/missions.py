@@ -198,12 +198,17 @@ def text_plan(asset_id, doc, section):
         if c.get("type") == "casualties":
             strings[fail_key(asset_id, k) + ".count"] = f"{c.get('label') or 'Casualties'}: %d of %d allowed"
     for k, line in enumerate(doc.get("radio") or [], 1):
+        speaker = str(line.get("speaker") or "").strip()
         if line.get("text"):
             # a voiced line's subtitle (vo.<bank>.<cue>, as retail's), or a line's text
             # (its own name: 0.422, it was "key" and the done mail went under
             # the last radio line's, so the mail came blank)
             line_key = f"vo.{line['sound']}" if line.get("sound") else radio_key(asset_id, k)
-            strings[line_key] = line["text"]
+            # 0.459: an unvoiced line's speaker in front of it, as a meter's label
+            strings[line_key] = (f"[yellow]{speaker}:[n] {line['text']}" if speaker and not line.get("sound")
+                                 else line["text"])
+        if speaker and line.get("sound"):
+            speaker_name(strings, str(line["sound"]), speaker, f"radio line {k}")
     for m in action_mails(asset_id, doc, key):
         strings[m[2]], strings[m[3]] = m[4], m[5]
     for k, a in enumerate(doc.get("actions") or [], 1):
@@ -223,6 +228,20 @@ def text_plan(asset_id, doc, section):
         strings[body] = m.get("body", "")
         mail = (mail_id, m.get("sender", "mail.senders.techgal"), subject, body)
     return strings, ini, mail
+
+
+def speaker_name(strings, sound, speaker, where):
+    """0.459: the game's HUD names a voiced line's speaker from
+    interface.subtitlename.<the cue's prefix> (RsHud, 0xF5B80: "Fiona :";
+    retail's xp1 and yun cues name speakers of their own), so a "speaker"
+    names the bank its cue is in; two speakers on one bank is an error."""
+    prefix = sound.split(".", 1)[0].lower()
+    key = f"interface.subtitlename.{prefix}"
+    had = strings.get(key)
+    if had is not None and had != f"{speaker} :":
+        raise ValueError(f"{where}: speaker {speaker!r}, but bank {prefix} already speaks as {had[:-2]!r}: the game "
+                         f"names a voiced line's speaker by its bank, so give each speaker a bank of their own")
+    strings[key] = f"{speaker} :"
 
 
 def fail_key(asset_id, k):
@@ -3490,7 +3509,12 @@ def hq_flags(where, hqs):
 
 
 def _lines(where, lines):
-    """Subtitled lines [{speaker?, text, seconds?, sound?}] as Lua rows."""
+    """Subtitled lines [{speaker?, text, seconds?, sound?, actor?, anim? |
+    anims?}] as Lua rows. 0.459: a voiced line without "seconds" holds for
+    its cue's length; "actor" (a leader's actor name) is who speaks: the
+    camera turns to them and the room's other leaders look at them, then back
+    at the player; "anim" (a clip) or "anims" (clips, taken in turn) plays on
+    them as they speak."""
     rows = []
     for k, l in enumerate(lines or [], 1):
         if isinstance(l, str):
@@ -3502,8 +3526,25 @@ def _lines(where, lines):
         sound = l.get("sound")
         if sound and not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", str(sound)):
             raise ValueError(f"{where} line {k}: \"sound\" is <bank>.<cue>, like fio.S10START, not {sound!r}")
-        rows.append("{ text = %s, seconds = %g%s }" % (_lua_str(text), secs,
-                                                       f", sound = {_lua(sound)}" if sound else ""))
+        extra = f", sound = {_lua(sound)}" if sound else ""
+        if l.get("seconds"):
+            extra += ", fixed = true"
+        actor = l.get("actor")
+        if actor is not None:
+            if not isinstance(actor, str) or not re.fullmatch(r"[A-Za-z0-9_\-]+", actor):
+                raise ValueError(f"{where} line {k}: \"actor\" is the speaking leader's actor name, not {actor!r}")
+            extra += f", actor = {_lua(actor)}"
+        if l.get("anim") is not None and l.get("anims") is not None:
+            raise ValueError(f"{where} line {k}: give \"anim\" (a clip) or \"anims\" (clips), not both")
+        anims = [l["anim"]] if l.get("anim") is not None else l.get("anims")
+        if anims is not None:
+            if not isinstance(anims, list) or not anims or \
+                    not all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9_]+", a) for a in anims):
+                raise ValueError(f"{where} line {k}: \"anim\" is a clip's name, \"anims\" a list of them")
+            if actor is None:
+                raise ValueError(f"{where} line {k}: \"anim\" plays on the line's \"actor\": name one")
+            extra += ", anims = { " + ", ".join(_lua(a) for a in anims) + " }"
+        rows.append("{ text = %s, seconds = %g%s }" % (_lua_str(text), secs, extra))
     return "{ " + ", ".join(rows) + " }"
 
 
@@ -3589,6 +3630,19 @@ def interiors(where, map_name, doc):
         ambience = i.get("ambience")
         if ambience is not None and not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", str(ambience)):
             raise ValueError(f"{w}: \"ambience\" is a sound cue <bank>.<cue>, like ambient.hq_un_war")
+        # 0.459: the room's light and weather, as retail's briefing sets them
+        # (Mission_EnableAtmosphere('<faction>_interior'), Renderer_SetAmbientLight(80, 80, 80))
+        atmosphere = i.get("atmosphere")
+        if atmosphere is not None and not re.fullmatch(r"[A-Za-z0-9_\-]+", str(atmosphere)):
+            raise ValueError(f"{w}: \"atmosphere\" is one of the map's atmosphere presets (allies_interior)")
+        # 0.459: people in the room held in a looping clip while the player is
+        # inside (seated at a table: retail's couch and chair idles)
+        poses = i.get("poses") or {}
+        if not isinstance(poses, dict) or not all(
+                re.fullmatch(r"[A-Za-z0-9_\-]+", str(a)) and isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9_]+", c)
+                for a, c in poses.items()):
+            raise ValueError(f"{w}: \"poses\" is {{actor: a looping clip}}, e.g. "
+                             f"{{\"aide1\": \"all_rmafia_terrorist_ehuman_mgsoldier_couch_idle\"}}")
         moods = i.get("greetings") or {}
         if not isinstance(moods, dict) or set(moods) - {"friendly", "neutral", "unfriendly"}:
             raise ValueError(f"{w}: \"greetings\" is {{\"friendly\": [line], \"neutral\": [...], \"unfriendly\": [...]}}")
@@ -3636,6 +3690,8 @@ def interiors(where, map_name, doc):
                                 if moods.get(m)},
                   "nags": _lines(f"{w} nags", i.get("nags")),
                   "ambience": str(ambience) if ambience else None, "hide_hud": bool(i.get("hide_hud")),
+                  "atmosphere": str(atmosphere) if atmosphere else None,
+                  "poses": {str(a): c for a, c in poses.items()},
                   "banter": list(banter), "guard_moods": bool(guard_moods), "respawn": respawn,
                   "chair": chair, "follow": follow,
                   "idle": _lines(f"{w} idle", i.get("idle") or [{"text": "Nothing for you right now. Come back later."}])}
@@ -3810,6 +3866,18 @@ def chair_clips(inside):
                    for clip in i["chair"]["clips"] + i["chair"].get("rig", [])})
 
 
+def line_clips(*docs):
+    """0.459: the clips staged lines play ("anim"/"anims": anims = { ... } in
+    the checked lines' Lua), anywhere in docs (a map's interiors, its
+    contracts), for the map's load list as the chairs' are."""
+    import json as _json
+    out = set()
+    for d in docs:
+        for m in re.finditer(r"anims = \{ ([^}]*) \}", _json.dumps(d, default=str)):
+            out.update(re.findall(r"'([A-Za-z0-9_]+)'", m.group(1)))
+    return sorted(out)
+
+
 # Retail's bouncer banter (bouncer.lua BouncerUsed): <bank>.<cue prefix>, 1-5
 BANTER_BANKS = {"allies": "aso.bouaso0", "sk": "sks.bousks0", "china": "cso.boucso0", "mafia": "mso.boumso0"}
 
@@ -3861,8 +3929,8 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
             "%s = { guard = %s, prompt = %s, name = %s, side = %s, marker = %s, ttype = %s, blip = %s, rx = %.2f, ry = %.2f, rz = %.2f, "
             "rh = %.1f, leaders = { %s }, door = %s, doorprompt = %s, doordist = %.1f, exitdelay = %.1f, talkprompt = %s,\n"
             " starter = %s, acceptprompt = %s, bribe = %s, bribecost = %s,%s cx = %.2f, cy = %.2f, cz = %.2f,\n"
-            " amb = %s, hidehud = %s, banter = { %s }, moods = %s, respawn = %s, gsafe = %s, park = %s,\n"
-            " chair = %s,\n follow = %s,\n"
+            " amb = %s, atmos = %s, hidehud = %s, banter = { %s }, moods = %s, respawn = %s, gsafe = %s, park = %s,\n"
+            " chair = %s,\n follow = %s,\n poses = { %s },\n"
             " greeting = %s,\n gmood = { %s },\n nags = %s,\n idle = %s },"
             % (f, _lua(i["guard"]), _lua_str(i["prompt"]), _lua_str(i["name"]), _lua(i["side"]),
                ("'ring'" if f in flagged else "'hq'") if i["marker"] == "hq" else "false",
@@ -3876,6 +3944,7 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
                (" dx = %.2f, dy = %.2f, dz = %.2f," % tuple(i["exit_position"])) if i.get("exit_position") else "",
                *(i.get("camera") or [i["room"][0], i["room"][1] + 1.8, i["room"][2]]),
                _lua(i["ambience"]) if i.get("ambience") else "nil",
+               _lua(i["atmosphere"]) if i.get("atmosphere") else "nil",
                "TRUE" if i.get("hide_hud") else "FALSE",
                ", ".join(_lua(b) for b in i.get("banter") or []),
                "TRUE" if i.get("guard_moods") else "FALSE",
@@ -3883,6 +3952,7 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
                "TRUE" if i.get("guard_safe") else "FALSE",
                ("{ %.2f, %.2f, %.2f, %.1f }" % (*i["parking"][0], i["parking"][1])) if i.get("parking") else "false",
                _chair_row(i.get("chair")), _follow_row(i.get("follow")),
+               ", ".join(f"[{_lua(a)}] = {_lua(c)}" for a, c in sorted((i.get("poses") or {}).items())),
                i["greeting"],
                ", ".join(f"{m} = {lines}" for m, lines in (i.get("greetings") or {}).items()),
                i.get("nags") or "{ }",
@@ -4299,6 +4369,13 @@ local h = {P}HqIn and {P}Hq[{P}HqIn]
 Audio_StopMusic()
 if h and h.amb then Briefing_SetAmbientSoundCue(h.amb, 30, 40) {P}HqAmbOn = 1 end
 if h and h.hidehud then Ui_EnableHud(FALSE) {P}HqHudOff = 1 end
+-- 0.459: the room's atmosphere preset (its AmbientRGB: retail's rooms 80, 80, 80), as retail's briefing
+if h and h.atmos then Mission_EnableAtmosphere(h.atmos, TRUE) {P}HqAtmosOn = h.atmos end
+-- 0.459: the room's people in their poses (a looping clip each: seated at a table)
+if h then for a, c in h.poses do {P}HqPose(a, c) end {P}HqPosed = h.poses end
+end
+function {P}HqPose(a, c)
+if Utility_DoesActorExist(a) then Actor_PlayHumanAnimation(a, c, RS_AFLG_LOOP + RS_AFLG_NOHEAD) end
 end
 -- The camera inside: a fixed spot in the room (retail's briefing shows the
 -- room's own shot, never the follow camera, which a room on the map pushes
@@ -4462,6 +4539,9 @@ function {P}HqRelease()
 {P}HqCamOff()
 {P}HqNagStop()
 if {P}HqAmbOn then Briefing_SetAmbientSoundCue('', 0, 0) {P}HqAmbOn = nil end
+-- the world's weather back (the preset's own light with it)
+if {P}HqAtmosOn then Mission_EnableAtmosphere({P}HqAtmosOn, FALSE) {P}HqAtmosOn = nil end
+if {P}HqPosed then for a, c in {P}HqPosed do if Utility_DoesActorExist(a) then Actor_StopAnimation(a) end end {P}HqPosed = nil end
 -- the HUD back whatever hid it, as retail's Briefing_Exit does (the 0.241
 -- playtest lost it for good after a visit)
 Ui_EnableHud(TRUE)
@@ -4770,6 +4850,7 @@ if not {P}HqLines or not {P}HqIn then return end
 {P}HqLine = {P}HqLine + 1
 local l = {P}HqLines[{P}HqLine]
 Ui_MessageBoxClear()
+{P}HqLookBack()
 if not l then
 {P}HqLines = nil
 {P}HqCam('player0')
@@ -4777,8 +4858,45 @@ if {P}HqDone then {P}HqDone() end
 return
 end
 Ui_MessageBoxPrint(l.text)
-if l.sound then Audio_PlayVoiceover(l.sound) end
-{P}HqNextTimer = Event_RelativeTimer('{P}HqNext', 'b', l.seconds)
+-- 0.459: the speaking leader: the camera on them, a clip, the others' eyes
+local h = {P}Hq[{P}HqIn]
+if l.actor and Utility_DoesActorExist(l.actor) then
+{P}HqCam(l.actor)
+if l.anims then
+{P}HqAnimN = ({P}HqAnimN or 0) + 1
+if {P}HqAnimN > table.getn(l.anims) then {P}HqAnimN = 1 end
+Actor_PlayHumanAnimation(l.actor, l.anims[{P}HqAnimN], RS_AFLG_NOHEAD or 0)
+end
+{P}HqLooking = {{}}
+if h and l.anims and h.poses[l.actor] then {P}HqRepose = l.actor end
+for i, o in ipairs(h and h.leaders or {{}}) do
+if o ~= l.actor and Utility_DoesActorExist(o) then
+Actor_LookAtActor(o, l.actor)
+table.insert({P}HqLooking, o)
+end
+end
+end
+local t = l.seconds
+if l.sound then
+-- a voiced line holds for its cue's length (Audio_PlayVoiceoverCB gives it, as retail's banter reads it)
+local _, len = Audio_PlayVoiceoverCB(l.sound, '{P}HqVoiced')
+if not l.fixed and len and len > 0 then t = len + 0.5 end
+end
+{P}HqNextTimer = Event_RelativeTimer('{P}HqNext', 'b', t)
+end
+function {P}HqVoiced() end
+-- the leaders who watched the last speaker: back to the player
+function {P}HqLookBack()
+if {P}HqRepose then
+local h = {P}HqIn and {P}Hq[{P}HqIn]
+if h and h.poses[{P}HqRepose] then {P}HqPose({P}HqRepose, h.poses[{P}HqRepose]) end
+{P}HqRepose = nil
+end
+if not {P}HqLooking then return end
+for i, o in ipairs({P}HqLooking) do
+if Utility_DoesActorExist(o) then Actor_LookAtActor(o, 'player0') end
+end
+{P}HqLooking = nil
 end
 """ + "".join(f"function {P}HqEnter_{f}() {P}HqEnter({_lua(f)}) end\n"
               f"function {P}HqBribe_{f}() {P}HqBribe({_lua(f)}) end\n" for f in inside)

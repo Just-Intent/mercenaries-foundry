@@ -202,6 +202,26 @@ class MissionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", dict(doc, radio=[bad]), lambda squad: [])
 
+    def test_radio_speakers_and_staged_lines(self):
+        doc = {"objectives": [{"type": "goto", "text": "A", "zone": "a"}],
+               "radio": [{"when": "start", "sound": "par.KEDAR01", "speaker": "Gen. Kedar", "text": "Move out."},
+                         {"when": "done:1", "speaker": "Gen. Kedar", "text": "Good work."}]}
+        strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
+        self.assertEqual(strings["interface.subtitlename.par"], "Gen. Kedar :")      # the HUD's name for the bank
+        self.assertEqual(strings["vo.par.KEDAR01"], "Move out.")
+        self.assertEqual(strings["sw.allies11.radio.foundry2"], "[yellow]Gen. Kedar:[n] Good work.")
+        clash = dict(doc, radio=doc["radio"] + [{"when": "start", "sound": "par.X2", "speaker": "Abu Salem", "text": "x"}])
+        with self.assertRaises(ValueError):
+            missions.text_plan("sw_allies11", clash, "SW_Allies11")
+        rows = missions._lines("t", [{"text": "Sit.", "sound": "par.K2", "actor": "idf_kedar", "anims": ["a_one", "a_two"]},
+                                     {"text": "Go.", "seconds": 4, "actor": "idf_kedar", "anim": "a_one"}])
+        self.assertIn("actor = 'idf_kedar', anims = { 'a_one', 'a_two' }", rows)
+        self.assertIn("seconds = 4, fixed = true, actor = 'idf_kedar', anims = { 'a_one' }", rows)
+        self.assertEqual(missions.line_clips({"idf": {"greeting": rows}}), ["a_one", "a_two"])   # for the load list
+        for bad in ({"text": "x", "anim": "a"}, {"text": "x", "actor": "a b"}, {"text": "x", "actor": "a", "anim": "b", "anims": ["c"]}):
+            with self.assertRaises(ValueError):
+                missions._lines("t", [bad])
+
     def test_on_foot(self):
         # 0.428: defend's clock only while they're all on foot; escort riders don't count
         doc = {"objectives": [{"type": "defend", "text": "Film", "targets": ["rep"], "seconds": 45, "on_foot": True,
