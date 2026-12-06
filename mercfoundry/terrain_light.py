@@ -362,10 +362,15 @@ def lighting_settings(doc, sun_text=None):
     "tint" (keep painted tint where the map's colours show it), "tint_map" (a
     PNG in the mod's terrain/ folder, one pixel per height sample laid out like
     <map>.heights.png, whose colour tints the lit ground: 128 is neutral) and
-    "tint_strength" (0-1, default 1: how far the map's tint goes from neutral)}."""
+    "tint_strength" (0-1, default 1: how far the map's tint goes from neutral)
+    and (0.458) "below" ({"height": metres, "colour": [r, g, b], "fade":
+    metres}: ground at or under that height tinted by colour / 128, 128
+    neutral as a tint map's, easing out over fade metres above it; a sea floor
+    reads as shallow water where the game's water cells don't draw)}."""
     if not isinstance(doc, dict):
         raise ValueError("lighting: an object of settings")
-    unknown = set(doc) - {"bearing", "height", "ambient", "diffuse", "shadow", "tint", "tint_map", "tint_strength"}
+    unknown = set(doc) - {"bearing", "height", "ambient", "diffuse", "shadow", "tint", "tint_map", "tint_strength",
+                          "below"}
     if unknown:
         raise ValueError(f"lighting: unknown settings {', '.join(sorted(unknown))}")
     if ("bearing" in doc) != ("height" in doc):
@@ -388,6 +393,17 @@ def lighting_settings(doc, sun_text=None):
     if not 0 <= strength <= 1:
         raise ValueError("lighting: tint_strength is 0 (none) to 1 (the map's full tint)")
     extra = {"tint_map": tint_map, "tint_strength": strength} if tint_map else {}
+    below = doc.get("below")
+    if below is not None:
+        if not isinstance(below, dict) or "height" not in below or "colour" not in below:
+            raise ValueError('lighting: below is {"height": metres, "colour": [r, g, b], "fade": metres}')
+        if set(below) - {"height", "colour", "fade"}:
+            raise ValueError(f"lighting: below: unknown settings {', '.join(sorted(set(below) - {'height', 'colour', 'fade'}))}")
+        fade = float(below.get("fade", 1.0))
+        if not 0 <= fade <= 100:
+            raise ValueError("lighting: below's fade is 0-100 metres")
+        extra["below"] = {"height": float(below["height"]), "colour": _rgb3(below["colour"], "lighting: below's colour"),
+                          "fade": fade}
     return {**extra, "bearing": bearing % 360.0, "height": height,
             "ambient": _rgb3(doc.get("ambient", DEFAULT_AMBIENT), "lighting: ambient"),
             "diffuse": _rgb3(doc.get("diffuse", DEFAULT_DIFFUSE), "lighting: diffuse"),
@@ -445,6 +461,9 @@ def bake(chunks, settings, tint_rgb=None):
     sun = sun_vector(settings["bearing"], settings["height"])
     note = (f"lit from a sun {settings['height']:.0f} degrees up at bearing {settings['bearing']:.0f}"
             f" (SunAngle {sun_angle(settings['bearing'], settings['height'])})")
+    below = settings.get("below")
+    if below:
+        note += f"; ground under {below['height']:g} m tinted {below['colour']}"
     if tint_rgb is not None:
         note += f"; tinted by {settings.get('tint_map', 'a tint map')}"
         if settings.get("tint_strength", 1.0) != 1.0:
@@ -483,6 +502,12 @@ def bake(chunks, settings, tint_rgb=None):
                     t = (z * size + x) * 3
                     for c in range(3):
                         rgb[c] *= 1.0 + (tint_rgb[t + c] - 128) * k
+                if below:
+                    over = H[z][x] - below["height"]
+                    w = 1.0 if over <= 0 else (0.0 if over >= below["fade"] else 1.0 - over / below["fade"])
+                    if w:
+                        for c in range(3):
+                            rgb[c] *= 1.0 + (below["colour"][c] - 128) / 128.0 * w
                 if tint:
                     old, old_shades, light = tint
                     for c in range(3):

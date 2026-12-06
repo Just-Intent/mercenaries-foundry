@@ -142,6 +142,9 @@
         <button id="new-object" title="A new object: your own model (.glb), built on this one's skeleton and properties">New object from a model...</button>
         <input id="new-object-file" type="file" accept=".glb" hidden>
       </div>
+      <div class="field" id="sel-replace-row" title="Draw the selected objects with another model (a game model's name, or one of this mod's). The game's own objects become copies where they stand; Undo puts them back">
+        Replace model <input id="sel-replace" type="text" list="sel-replace-list" spellcheck="false" placeholder="model name">
+        <button id="sel-replace-go">Replace</button><datalist id="sel-replace-list"></datalist></div>
       <p id="sel-note" class="hint"></p>
       <label class="field" id="sel-crown-row" hidden title="A tree's collision is a thin box round its trunk, so shots into its branches pass through. This adds a box over the branches that only bullets hit (walking and driving through them stay as they are), for every tree of this model; it shows in game after the next start. Hits on trees always show the game's default effect: the game's tree code ignores obstaclematerialtype.">
         <input id="sel-crown" type="checkbox"> Bullets hit its branches (every tree of this model)</label>

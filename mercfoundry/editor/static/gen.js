@@ -20,7 +20,7 @@ export function createGenerators(ctx) {
          findZone, reloadMap, lookAt} = ctx;
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const st = {zones: [], zonesMap: null, kits: [], roads: null, roadsMap: null, counts: null, kit: '', yaw: 0, slope: 0.25, above: '', search: 150,
-              fill: {zone: '', spacing: 35, most: 20}, traffic: {kind: 'walkers', radius: 400, zone: '', layer: '', density: '', spawn: '', most: 26}};
+              fill: {zone: '', spacing: 35, most: 20}, kerb: {every: 20, gap: 1, sides: 'both', radius: 200, zone: '', turn: 0, most: 40}, traffic: {kind: 'walkers', radius: 400, zone: '', layer: '', density: '', spawn: '', most: 26}};
   const box = document.createElement('div');
   box.id = 'gen';
   box.hidden = true;
@@ -172,6 +172,80 @@ export function createGenerators(ctx) {
     return items;
   }
 
+  // 0.458: a kit along the roads' edges, facing the road
+  function insideOf(pts) {
+    return (x, z) => {
+      let on = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, zi] = pts[i], [xj, zj] = pts[j];
+        if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) on = !on;
+      }
+      return on;
+    };
+  }
+  // spots every `every` m along a road, each side's: [x, z, yaw] (yaw: the kit's +z toward the road)
+  function kerbSpots(road, every, off, sides) {
+    const out = [], pts = road.points;
+    let next = every / 2, run = 0;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [a, b] = [pts[i], pts[i + 1]];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 1e-6) continue;
+      const tx = (b[0] - a[0]) / len, tz = (b[1] - a[1]) / len;
+      while (next <= run + len) {
+        const d = next - run, px = a[0] + tx * d, pz = a[1] + tz * d;
+        for (const side of sides === 'both' ? [1, -1] : sides === 'left' ? [1] : [-1]) {
+          const nx = -tz * side, nz = tx * side;      // left of the road's direction for side 1
+          out.push([px + nx * off, pz + nz * off, Math.atan2(-nx, -nz) * 180 / Math.PI]);
+        }
+        next += every;
+      }
+      run += len;
+    }
+    return out;
+  }
+  async function lineKerbs() {
+    const kit = st.kits.find((x) => x.name === st.kit), kb = st.kerb;
+    if (!kit) return status('Choose a kit first', true);
+    let inside, cx, cz, reach;
+    if (kb.zone) {
+      const zone = findZone(kb.zone);
+      if (!zone) return status(`No zone called ${kb.zone} on this map`, true);
+      const pts = zone.points.map((p) => [p[0], p[2]]);
+      inside = insideOf(pts);
+      const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+      cx = (Math.min(...xs) + Math.max(...xs)) / 2; cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      reach = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 2;
+    } else {
+      const c = viewCentre();
+      [cx, cz, reach] = [c[0], c[2], Math.max(10, kb.radius)];
+      inside = (x, z) => Math.hypot(x - cx, z - cz) <= reach;
+    }
+    const all = await roads();
+    if (!all.length) return status('This map has no drawn roads (Terrain > Edit roads)', true);
+    const blocked = new Blocked(footprints(cx, cz, reach + 60), all);
+    const items = [], why = {};
+    let n = 0;
+    const every = Math.max(3, kb.every || 20), most = Math.max(1, kb.most || 40);
+    for (const road of all) {
+      if (n >= most) break;
+      const off = road.span * ASPHALT / 2 + 1 + Math.max(0, kb.gap || 0) + kit.half[1];
+      for (const [x, z, yaw] of kerbSpots(road, every, off, kb.sides)) {
+        if (n >= most) break;
+        if (!inside(x, z)) continue;
+        const y = yaw + (kb.turn || 0);
+        const no = freeAt(blocked, x, z, y, kit.half);
+        if (no) { why[no] = (why[no] || 0) + 1; continue; }
+        items.push(...stampKit(kit, x, z, y, blocked));
+        n++;
+      }
+    }
+    const left = Object.entries(why).map(([k, v]) => `${v} on ${k === 'object' ? 'objects' : k === 'road' ? 'roads' : k === 'low' ? 'low ground' : 'slopes'}`).join(', ');
+    if (!n) return status(`No free spot along the kerbs${left ? ` (${left})` : ' (no road there)'}`, true);
+    placeMany(items, `Lined the kerbs with ${n} ${kit.name}`);
+    status(`${n} ${kit.name} along the kerbs${left ? ` (left out: ${left})` : ''}${n >= most ? ` (stopped at ${most})` : ''}: Save to keep them`);
+  }
+
   // ---------------------------------------------------------------- the panel
   async function load() {
     st.kits = await (await fetch('/api/kits')).json();
@@ -228,6 +302,18 @@ export function createGenerators(ctx) {
       <label class="sky-row"><span>Spacing / most</span><span class="hq-trio"><input id="gen-fill-spacing" type="number" value="${f.spacing}">
         <input id="gen-fill-most" type="number" value="${f.most}"></span></label>
       <div class="buttons"><button id="gen-fill" ${k ? '' : 'disabled'}>Fill it</button></div>
+      <h4>Along the kerbs</h4>
+      <p class="hint">The kit every so many metres along the drawn roads' edges, just off the asphalt, its front
+        (the side that faced +z when saved) turned to the road; spots on objects, other roads (junctions) or steep
+        ground are skipped. In a zone, or round the view's centre.</p>
+      <label class="sky-row"><span>Every / back (m)</span><span class="hq-trio"><input id="gen-kerb-every" type="number" min="3" value="${st.kerb.every}">
+        <input id="gen-kerb-gap" type="number" step="0.5" min="0" value="${st.kerb.gap}" title="Metres between the asphalt's edge and the kit"></span></label>
+      <label class="sky-row"><span>Sides</span><select id="gen-kerb-sides">${['both', 'left', 'right'].map((v) => `<option ${v === st.kerb.sides ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="sky-row"><span>Zone</span><input id="gen-kerb-zone" value="${esc(st.kerb.zone)}" placeholder="(none: round the view's centre)"></label>
+      <label class="sky-row"><span>Around (m) / most</span><span class="hq-trio"><input id="gen-kerb-radius" type="number" step="25" value="${st.kerb.radius}">
+        <input id="gen-kerb-most" type="number" value="${st.kerb.most}"></span></label>
+      <label class="sky-row" title="Degrees added to facing the road (180: its back to the road)"><span>Turn</span><input id="gen-kerb-turn" type="number" step="15" value="${st.kerb.turn}"></label>
+      <div class="buttons"><button id="gen-kerb" ${k ? '' : 'disabled'}>Line the kerbs</button></div>
       <h3>Traffic from roads</h3>
       <p class="hint">The game's own traffic: walkers along both kerbs, or cars one lane each way, on this map's drawn
         roads around the view's centre, clear of buildings and props. The game spawns them near the player only.
@@ -298,6 +384,11 @@ export function createGenerators(ctx) {
     $('gen-above').onchange = () => { st.above = $('gen-above').value; };
     for (const [id, k] of [['gen-fill-zone', 'zone']]) $(id).onchange = () => { st.fill[k] = $(id).value.trim(); };
     for (const [id, k] of [['gen-fill-spacing', 'spacing'], ['gen-fill-most', 'most']]) $(id).onchange = () => { st.fill[k] = num(id); };
+    for (const [id, k] of [['gen-kerb-every', 'every'], ['gen-kerb-gap', 'gap'], ['gen-kerb-radius', 'radius'], ['gen-kerb-most', 'most'], ['gen-kerb-turn', 'turn']])
+      $(id).onchange = () => { st.kerb[k] = num(id); };
+    $('gen-kerb-sides').onchange = () => { st.kerb.sides = $('gen-kerb-sides').value; };
+    $('gen-kerb-zone').onchange = () => { st.kerb.zone = $('gen-kerb-zone').value.trim(); };
+    $('gen-kerb').onclick = () => lineKerbs().catch((e) => status(e.message, true));
     $('gen-t-kind').onchange = () => { st.traffic.kind = $('gen-t-kind').value; draw(); };
     for (const [id, k] of [['gen-t-zone', 'zone'], ['gen-t-layer', 'layer'], ['gen-t-spawn', 'spawn'], ['gen-t-density', 'density']])
       $(id).onchange = () => { st.traffic[k] = $(id).value.trim(); };

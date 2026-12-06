@@ -139,6 +139,12 @@ export function createSky(ctx) {
     if (map) lt.tint_map = map; else { delete lt.tint_map; delete lt.tint_strength; }
     const str = $('lt-tintstr') ? +$('lt-tintstr').value : 1;
     if (map && Number.isFinite(str) && str !== 1) lt.tint_strength = Math.max(0, Math.min(1, str)); else delete lt.tint_strength;
+    // 0.458: ground under a height (a sea floor) tinted its own colour
+    if ($('lt-below') && $('lt-below').checked) {
+      const bh = +$('lt-below-h').value, bf = +$('lt-below-fade').value;
+      lt.below = {height: Number.isFinite(bh) ? bh : 0, colour: rgb('lt-below-c'),
+                  fade: Number.isFinite(bf) ? Math.max(0, Math.min(100, bf)) : 1};
+    } else delete lt.below;
     st.lightingChanged = true;
     edited();
   }
@@ -307,6 +313,10 @@ export function createSky(ctx) {
         ${lt.tint_map ? `<label class="field" title="0: no tint, 1: the map's full tint">Tint strength
           <input id="lt-tintstr" type="range" min="0" max="1" step="0.05" value="${lt.tint_strength ?? 1}">
           <span class="hint">${lt.tint_strength ?? 1}</span></label>` : ''}
+        <label class="check" title="Ground at or under a height (a sea floor) tinted a colour of its own, 128 grey neutral: where the game's water cells don't draw it reads as shallow water"><input type="checkbox" id="lt-below"${lt.below ? ' checked' : ''}> Tint low ground (sea floor)</label>
+        ${lt.below ? `<div class="sun-row"><label title="Metres: ground at or under this is tinted">Under <input id="lt-below-h" type="number" step="0.5" value="${lt.below.height}"></label>
+          <label title="The tint, 128 grey neutral (a colour multiplier, as a tint map's)">Tint <input id="lt-below-c" type="color" value="${hex(lt.below.colour || [96, 128, 150])}"></label>
+          <label title="Metres above the height over which the tint eases out">Fade <input id="lt-below-fade" type="number" min="0" max="100" step="0.5" value="${lt.below.fade ?? 1}"></label></div>` : ''}
         <div class="buttons"><button id="lt-preview" title="Light the ground in the 3D view as the build will (takes a few seconds on a big map)">Preview</button>
           <span id="lt-note" class="hint"></span></div>` : ''}
       <h3>Base sky</h3>
@@ -367,6 +377,12 @@ export function createSky(ctx) {
     }
     if (/^lt-(ambient|diffuse|shadow|tint|tintstr)$/.test(id)) return lightingEdited();
     if (id === 'lt-tintmap') { lightingEdited(); draw(); return; }
+    if (id === 'lt-below') {
+      if (e.target.checked && st.lighting) st.lighting.below = {height: 19.5, colour: [96, 128, 150], fade: 1};
+      else if (st.lighting) delete st.lighting.below;
+      st.lightingChanged = true; edited(); draw(); return;
+    }
+    if (/^lt-below-(h|c|fade)$/.test(id)) return lightingEdited();
     if (e.target.id === 'sky-preset') { st.preset = e.target.value; draw(); }
     if (e.target.id === 'sky-season') { st.season = e.target.value; draw(); }
     if (e.target.id === 'sky-add' && e.target.value && st.preset) {

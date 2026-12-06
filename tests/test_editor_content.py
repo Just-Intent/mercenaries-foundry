@@ -154,12 +154,12 @@ class GeneratorTests(unittest.TestCase):
         flat = lambda x, z: 10.0                                                     # noqa: E731
         r = content.traffic_from_roads(self.mod, "isle", "cars", {"centre": [0, 0], "radius": 250}, [], flat,
                                        "isle_traffic", "isle-town-cars", spawn=["template_civ_80civic"])
-        self.assertGreater(r["paths"], 4)
+        self.assertGreaterEqual(r["paths"], 4)                                    # a lane each way, each road
         doc = json.loads((self.mod / "encounters" / "isle_traffic.json").read_text())
         self.assertEqual(doc["traffic"]["isle-town-cars"]["spawn"], ["template_civ_80civic"])
         first = doc["paths"]["t_isle-town-cars_01"]
         self.assertEqual(first["points"][0][1], 10.3)                                # on the ground
-        self.assertLessEqual(len(first["points"]), 9)
+        self.assertLessEqual(len(first["points"]), 24)
         self.assertTrue(all(abs(p[2]) > 0.5 or abs(p[0]) > 0.5 for p in first["points"]))   # off the road's middle
         # walkers next to it, a building blocking part of the east road's kerb
         w = content.traffic_from_roads(self.mod, "isle", "walkers", {"centre": [0, 0], "radius": 250},

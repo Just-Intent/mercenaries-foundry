@@ -3245,11 +3245,14 @@ def _build(plan, mod, extra, extra_roads, log):
     level = float(plan.get("base", 20.0)) + float(plan.get("water_level", -0.3))
     # "water_tile": one zone per tile that size (a tile as big as the map: one
     # zone, so no two zones' cells overlap and show as a darker seam);
-    # "water_step": a shore point every that many rows; "water": its colour,
+    # "water_step": a shore point every that many rows; "water_inset" (0.458):
+    # metres inside the map's edges the zone stops (4; 0 at the edge, below 0
+    # past it, untried in game); "water": its colour,
     # alpha and waves (red, green, blue, alpha, amplitude)
     zones = sea_zones(sea, hm, g, level, tile=float(plan.get("water_tile", 2048)),
                       step_rows=int(plan.get("water_step", 8)),
-                      cells=tuple(plan.get("water_cells", (16, 128))), props=plan.get("water"))
+                      cells=tuple(plan.get("water_cells", (16, 128))), props=plan.get("water"),
+                      inset=float(plan.get("water_inset", 4.0)))
     # the sea goes in the map's own boundaries: the game makes water only
     # from a map's own lineregion record, not from a layer's
     write_sea_zones(mod / "maps" / name / "boundaries.json", name, zones)

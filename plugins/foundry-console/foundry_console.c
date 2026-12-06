@@ -105,6 +105,7 @@ static void maptex_poll(double dt);
 static void maptext_poll(double dt);
 static void hq_dump_poll(double dt);
 static void ground_probe_poll(double dt);
+static void heli_trace_poll(double dt);
 static void maptemplate_poll(double dt);
 static void any_captive_poll(double dt);
 static void shop_poll(double dt);
@@ -1475,6 +1476,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     maptext_poll(u->wall_delta_seconds);
     hq_dump_poll(u->wall_delta_seconds);
     if (host->in_gameplay(host->context)) ground_probe_poll(u->wall_delta_seconds);
+    if (host->in_gameplay(host->context)) heli_trace_poll(u->wall_delta_seconds);
     /* F7 toggles the window while this game (or the console) has focus. */
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -3223,6 +3225,179 @@ static void ground_probe_poll(double dt)
                      m[12], m[13], m[14], pg, m[13] - pg);
             host->log(host->context, line);
         }
+    }
+}
+
+/* ---- Helicopter trace (0.458; a mod's AI helicopters hung, circled and
+ * crashed near its masts and aerostats) ----
+ * Every second in gameplay, each helicopter (an object whose actor has the
+ * helicopter class, vtable 0x2E1F08) within 600 m of the player: where it
+ * is, its speed and climb (from its last place) and its height above the
+ * ground, to plugins.log every 4 s while it moves and once when it settles.
+ * Events at once: a sudden stop (speed down 8 m/s or more in a second, what
+ * a hit or a collision looks like), hovering 5 s in the air, and a
+ * helicopter gone (destroyed or removed); each with the objects within 40 m
+ * across of it, their model, base height and distance, to find what it ran
+ * into. foundry-console.ini [Helicopters] Trace=0 turns it off. */
+#define HELI_RANGE 600.0f
+#define HELI_NEAR 40.0f
+typedef struct {
+    uint32_t handle, object;
+    float pos[3], speed, hover, since_log;
+    int seen, settled, hover_told, alive;
+    char label[64];
+} HeliSeen;
+static HeliSeen heli_seen[16];
+static double heli_t;
+static int heli_trace_on = -1;
+static uint32_t heli_objects[OBJECT_SLOTS];
+static uint32_t heli_name_keys[NAME_SLOTS], heli_name_handles[NAME_SLOTS];
+
+static void heli_label(uint32_t object, uint32_t handle, char *out, size_t size)
+{
+    char model[48] = {0};
+    const char *name = NULL;
+    for (unsigned j = 0; j < NAME_SLOTS; j++)
+        if (heli_name_keys[j] && heli_name_handles[j] == handle) { name = name_for_hash(heli_name_keys[j]); break; }
+    object_model(object, handle, model, sizeof(model));
+    snprintf(out, size, "%s%s%s%s", name ? name : "", name && model[0] ? " (" : "", model[0] ? model : (name ? "" : "(unnamed)"),
+             name && model[0] ? ")" : "");
+}
+
+/* the objects within HELI_NEAR m across of (x, z), appended to line */
+static int heli_near(const float *at, uint32_t self, char *line, int len, int size)
+{
+    int count = 0;
+    for (unsigned i = 0; i < OBJECT_SLOTS && len < size - 90; i++) {
+        uint32_t obj = heli_objects[i];
+        unsigned char head[0x34];
+        if (!obj || obj == self || !host->read_guest(host->context, obj, head, sizeof(head))) continue;
+        uint16_t flags;
+        float pos[3];
+        memcpy(&flags, head + MF_OFF_WorldObject_flags, 2);
+        if (!(flags & 1) || (flags & 4)) continue;
+        memcpy(pos, head + WORLDOBJECT_POSITION, 12);
+        float dx = pos[0] - at[0], dz = pos[2] - at[2], d = sqrtf(dx * dx + dz * dz);
+        if (d > HELI_NEAR) continue;
+        uint32_t handle;
+        char label[64];
+        memcpy(&handle, head + MF_OFF_WorldObject_handle, 4);
+        heli_label(obj, handle, label, sizeof(label));
+        len += snprintf(line + len, (size_t)(size - len), "%s%s base y %.1f, %.0f m", count ? "; " : " | near: ", label,
+                        pos[1], d);
+        count++;
+    }
+    if (!count) len += snprintf(line + len, (size_t)(size - len), " | nothing else within %.0f m", HELI_NEAR);
+    return len;
+}
+
+static void heli_trace_poll(double dt)
+{
+    if (heli_trace_on < 0) {
+        wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2];
+        heli_trace_on = 1;
+        if (host->settings_directory && widen(host->settings_directory, dir, MAX_PATH * 2)) {
+            _snwprintf_s(path, MAX_PATH * 2, _TRUNCATE, L"%s\\foundry-console.ini", dir);
+            heli_trace_on = GetPrivateProfileIntW(L"Helicopters", L"Trace", 1, path) != 0;
+        }
+        if (heli_trace_on) host->log(host->context, "heli trace: on (foundry-console.ini [Helicopters] Trace=0 turns it off)");
+    }
+    if (!heli_trace_on || (heli_t += dt) < 1.0) return;
+    double step = heli_t;
+    heli_t = 0;
+    uint32_t player = find_player();
+    float m[16];
+    if (!player || !host->read_guest(host->context, player + MF_OFF_Actor_transform, m, sizeof(m)) ||
+        !host->read_guest(host->context, OBJECTS, heli_objects, sizeof(heli_objects)))
+        return;
+    host->read_guest(host->context, NAME_KEYS, heli_name_keys, sizeof(heli_name_keys));
+    host->read_guest(host->context, NAME_HANDLES, heli_name_handles, sizeof(heli_name_handles));
+    for (unsigned k = 0; k < 16; k++) heli_seen[k].alive = 0;
+    for (unsigned i = 0; i < OBJECT_SLOTS; i++) {
+        uint32_t obj = heli_objects[i], actor = 0, vt = 0, handle;
+        unsigned char head[0x34];
+        if (!obj || !host->read_guest(host->context, obj, head, sizeof(head))) continue;
+        uint16_t flags;
+        float pos[3];
+        memcpy(&flags, head + MF_OFF_WorldObject_flags, 2);
+        if (!(flags & 1) || (flags & 4)) continue;
+        memcpy(pos, head + WORLDOBJECT_POSITION, 12);
+        float px = pos[0] - m[12], pz = pos[2] - m[14];
+        if (px * px + pz * pz > HELI_RANGE * HELI_RANGE) continue;
+        if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4) || !actor ||
+            !host->read_guest(host->context, actor, &vt, 4) || vt != ACTOR_VT_HELICOPTER)
+            continue;
+        memcpy(&handle, head + MF_OFF_WorldObject_handle, 4);
+        HeliSeen *s = NULL;
+        for (unsigned k = 0; k < 16 && !s; k++) if (heli_seen[k].seen && heli_seen[k].handle == handle) s = &heli_seen[k];
+        int fresh = !s;
+        if (!s) for (unsigned k = 0; k < 16 && !s; k++) if (!heli_seen[k].seen) s = &heli_seen[k];
+        if (!s) continue;                                   /* 16 tracked already */
+        if (fresh) {
+            memset(s, 0, sizeof(*s));
+            s->seen = 1; s->handle = handle; s->object = obj;
+            memcpy(s->pos, pos, 12);
+            s->since_log = 99.0f;
+            heli_label(obj, handle, s->label, sizeof(s->label));
+        }
+        s->alive = 1;
+        float vx = (pos[0] - s->pos[0]) / (float)step, vy = (pos[1] - s->pos[1]) / (float)step,
+              vz = (pos[2] - s->pos[2]) / (float)step;
+        float speed = sqrtf(vx * vx + vz * vz), g = 0, gap = 0;
+        int ground = terrain_height_at(pos[0], pos[2], &g);
+        gap = ground ? pos[1] - g : pos[1];
+        float was = s->speed;
+        memcpy(s->pos, pos, 12);
+        s->speed = speed;
+        s->since_log += (float)step;
+        char line[1400];
+        int len = 0;
+        float dist = sqrtf(px * px + pz * pz);
+        if (!fresh && was - speed >= 8.0f) {
+            len = snprintf(line, sizeof(line), "heli trace: %s STOPPED SHORT %.1f -> %.1f m/s at (%.1f, %.1f, %.1f), %.1f m "
+                           "above the ground, %.0f m from the player", s->label, was, speed, pos[0], pos[1], pos[2], gap, dist);
+            len = heli_near(pos, obj, line, len, (int)sizeof(line));
+            host->log(host->context, line);
+            s->since_log = 0;
+        }
+        int still = speed < 1.5f && fabsf(vy) < 1.0f;
+        if (still && gap > 5.0f) {
+            s->hover += (float)step;
+            if (s->hover >= 5.0f && !s->hover_told) {
+                s->hover_told = 1;
+                len = snprintf(line, sizeof(line), "heli trace: %s HOVERING 5 s at (%.1f, %.1f, %.1f), %.1f m above the ground, "
+                               "%.0f m from the player", s->label, pos[0], pos[1], pos[2], gap, dist);
+                len = heli_near(pos, obj, line, len, (int)sizeof(line));
+                host->log(host->context, line);
+            }
+        } else {
+            s->hover = 0;
+            s->hover_told = 0;
+        }
+        if (still && gap <= 5.0f) {
+            if (s->settled) continue;                        /* told once */
+            s->settled = 1;
+        } else {
+            s->settled = 0;
+            if (s->since_log < 4.0f && !fresh) continue;
+        }
+        s->since_log = 0;
+        snprintf(line, sizeof(line), "heli trace: %s%s (%.1f, %.1f, %.1f) speed %.1f m/s, climb %+.1f m/s, heading %.0f, "
+                 "%.1f m above the ground%s, %.0f m from the player", s->label, fresh ? " seen" : still && gap <= 5.0f ? " settled" : "",
+                 pos[0], pos[1], pos[2], speed, vy, speed > 0.5f ? fmodf(atan2f(vx, vz) * 57.29578f + 360.0f, 360.0f) : 0.0f,
+                 gap, ground ? "" : " (terrain unknown: height given)", dist);
+        host->log(host->context, line);
+    }
+    for (unsigned k = 0; k < 16; k++) {
+        HeliSeen *s = &heli_seen[k];
+        if (!s->seen || s->alive) continue;
+        char line[1400];
+        float px = s->pos[0] - m[12], pz = s->pos[2] - m[14];
+        int len = snprintf(line, sizeof(line), "heli trace: %s gone (destroyed, removed or out of %.0f m) last at (%.1f, %.1f, %.1f), "
+                           "%.1f m/s", s->label, HELI_RANGE, s->pos[0], s->pos[1], s->pos[2], s->speed);
+        if (px * px + pz * pz < (HELI_RANGE - 50.0f) * (HELI_RANGE - 50.0f)) len = heli_near(s->pos, s->object, line, len, (int)sizeof(line));
+        host->log(host->context, line);
+        s->seen = 0;
     }
 }
 

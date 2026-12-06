@@ -107,6 +107,36 @@ class TintMapTests(unittest.TestCase):
         self.assertNotIn("tint_strength", terrain_light.lighting_settings(base))
 
 
+    def test_below_tints_low_ground(self):
+        import os
+        units = [[0 if x < 16 else 100 for x in range(SIZE)] for _ in range(SIZE)]   # a sea floor and a shelf
+        flat = terrain_layers.encode_colr([[terrain_layers.rgb_colr(160, 200, 224)] * 81] * 16)
+        chunks = terrain.tern_chunks(tern_record(units, flat))
+        base = {"bearing": 180, "height": 90, "ambient": [60, 60, 60], "diffuse": [60, 60, 60], "tint": False}
+        with tempfile.TemporaryDirectory() as d:
+            old = os.environ.get("MERCFOUNDRY_CACHE")
+            os.environ["MERCFOUNDRY_CACHE"] = d
+            try:
+                plain, _ = terrain_light.bake(chunks, terrain_light.lighting_settings(base))
+                sea, note = terrain_light.bake(chunks, terrain_light.lighting_settings(
+                    {**base, "below": {"height": 1.0, "colour": [64, 128, 255], "fade": 0}}))
+            finally:
+                if old is None:
+                    del os.environ["MERCFOUNDRY_CACHE"]
+                else:
+                    os.environ["MERCFOUNDRY_CACHE"] = old
+        self.assertIn("ground under 1 m tinted", note)
+        rgb = lambda body, x: terrain_layers.colr_rgb(terrain_layers.decode_colr(body, 16)[1 if x < 16 else 3][2 * 9 + x % 8])
+        p, s = rgb(plain, 10), rgb(sea, 10)
+        self.assertAlmostEqual(s[0], p[0] / 2, delta=8)
+        self.assertAlmostEqual(s[2], min(248, p[2] * 255 / 128), delta=8)
+        self.assertEqual(rgb(sea, 28), rgb(plain, 28))                  # the shelf: above it
+        for bad in ({"below": {"height": 1}}, {"below": {"height": 1, "colour": [1, 2, 3], "depth": 2}},
+                    {"below": {"height": 1, "colour": [1, 2, 3], "fade": -1}}):
+            with self.assertRaises(ValueError):
+                terrain_light.lighting_settings({**base, **bad})
+
+
 class BakeTests(unittest.TestCase):
     def test_bake_lights_slopes_facing_the_sun(self):
         units = hills()

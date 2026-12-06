@@ -68,7 +68,7 @@ What a mod's tools did by script, in the editor (World > Generators):
   keeps them.
 - **Traffic from roads** (a new map with drawn roads, `terrain/<map>.decals.json`): **Walkers** along both kerbs, or
   **Cars** one lane each way on the right, on the roads within **Around** metres of the view's centre, clear of the
-  map's buildings and props, in paths of up to 9 points linked at junctions: a traffic zone (its density and who
+  map's buildings and props, in paths of up to 24 points linked at junctions (retail's own routes run to 83): a traffic zone (its density and who
   spawns) written into an encounters layer (the zone's old paths replaced), and the map reloads to show it.
 - **Budgets:** the map's traffic routes (1,024 at most) and names (2,048 at most), counted over the mod's layers.
 ### Sounds & effects
@@ -534,7 +534,11 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   facing the sun), **Shadow** (how much of the sun hills' shadows take away,
   0-1), **Keep painted tint**, and a **Tint map** (a PNG in the mod's
   `terrain/` folder, one pixel per height sample, 128 grey neutral) with its
-  **Tint strength**. **Preview** lights the ground in the 3D
+  **Tint strength**. **Tint low ground (sea floor)** tints the ground at or
+  under a height (**Under**, metres) by its own colour (**Tint**, 128 grey
+  neutral), easing out over **Fade** metres above it: the sea floor reads as
+  shallow water where the game's water cells don't draw, and it follows
+  height edits (`"below": {"height", "colour", "fade"}` in the file). **Preview** lights the ground in the 3D
   view as the build will (a few seconds on a big map); Save keeps it, and the
   ground is then reloaded as the build lit it (about 20 seconds). The ground
   follows the panel's sun, so moving the sun and saving relights it.

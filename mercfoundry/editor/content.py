@@ -430,11 +430,14 @@ def road_lines(mod, map_name):
 
 
 # traffic as a mod's tools lay it (tools/make_traffic.py, make_peds.py): cars one
-# lane each way on the right, walkers just inside each kerb
+# lane each way on the right, walkers just inside each kerb. 0.458: 24 points a
+# path (was 9): retail's own routes run to 83 (cars, t_smt_03a; 88 over 20)
+# and 53 (walkers, p_pyongnorth-peds_01a), so longer paths spend fewer of the
+# map's 1,024 routes on the same streets
 TRAFFIC_KINDS = {
-    "cars": {"step": 40.0, "per_path": 9, "join": 22.0, "width": 6, "prefix": "t",
+    "cars": {"step": 40.0, "per_path": 24, "join": 22.0, "width": 6, "prefix": "t",
              "settings": {"density": 250, "urgency": 10, "civ_density": 0}},
-    "walkers": {"step": 25.0, "per_path": 9, "join": 14.0, "width": 2, "prefix": "p",
+    "walkers": {"step": 25.0, "per_path": 24, "join": 14.0, "width": 2, "prefix": "p",
                 "settings": {"density": 240, "urgency": 10, "civ_density": 40}},
 }
 ASPHALT = 0.44      # a road decal's tarmac, as a share of its span (the rest is its see-through edge)

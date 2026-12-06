@@ -766,6 +766,76 @@ function deleteSelected() {
   refreshChanges();
 }
 
+// Replace model (0.458): the selected objects drawn with another model. A
+// copy or placed object gets "GeometryFile" in its own properties (as the
+// Properties box sets it); one of the game's own objects becomes a copy of it
+// where it stands with that model, and the original is removed (saved as a
+// rule, as Remove does). One undo step.
+function setCopyModel(rec, model) {
+  const copy = state.copies.find((c) => c.rec === rec);
+  if (!copy) return;
+  copy.set = copy.set || {};
+  const hit = Object.keys(copy.set).find((x) => x.toLowerCase() === 'geometryfile') || 'GeometryFile';
+  if (model === null) delete copy.set[hit]; else copy.set[hit] = model;
+  if (!Object.keys(copy.set).length) copy.set = null;
+  const src = copy.template ? placedLook(copy.template) : state.byId.get(copy.source);
+  rec.model = rec.geometry = model ?? (src ? (src.geometry || src.model) : rec.model);
+  if (rec.node) {
+    if (gizmo.object === rec.node) gizmo.detach();
+    scene.remove(rec.node); rec.node = null; state.nodes.delete(rec);
+  }
+  ensureNode(rec);
+}
+function replaceModel(model) {
+  model = (model || '').trim();
+  if (!/^[A-Za-z0-9_\-]+$/.test(model)) return status('A model name: letters, digits, _ and - only', true);
+  const recs = selectionRecs().filter((r) => !r.deleted && !r.context);
+  if (!recs.length) return status('Select the objects to give the model', true);
+  if (recs.some((r) => r.mark)) return status('Pilots and arrival points keep their models (Map panel)', true);
+  const named = recs.filter((r) => r.name && !r.copyName);
+  if (named.length && !confirm(`${named.length === 1 ? `"${named[0].name}" has` : `${named.length} of these have`} a name `
+    + 'scripts may use; a replaced game object becomes a copy under another name. Replace anyway?')) return;
+  beginBatch(`Model ${model}`);
+  const now = [];
+  for (const rec of recs) {
+    if (rec.copyName) {
+      const copy = state.copies.find((c) => c.rec === rec);
+      const geo = copy && copy.set && Object.entries(copy.set).find(([k]) => k.toLowerCase() === 'geometryfile');
+      const was = geo ? geo[1] : null;
+      setCopyModel(rec, model);
+      remember(`Model of ${copy.as}`, () => setCopyModel(rec, was), () => setCopyModel(rec, model));
+      now.push(rec);
+      continue;
+    }
+    const position = [...rec.position], rotation = rec.rotation.slice ? rec.rotation.slice() : rec.rotation;
+    const before = snap(rec);
+    const base = (rec.name || rec.model).replace(/_copy\d+$/, '');
+    let k = 1;
+    const taken = takenNames();
+    while (taken.has(`${base}_copy${k}`.toLowerCase())) k++;
+    const made = addCopy(rec, `${base}_copy${k}`, position, rotation, false);
+    if (!made) continue;
+    setCopyModel(made, model);
+    const entry = state.copies.find((c) => c.rec === made);
+    removeGameObject(rec);
+    remember(`Model of ${recName(rec)}`, () => { removeCopy(made); restoreGameObject(rec, before); },
+             () => { reviveCopy(made, entry); removeGameObject(rec); });
+    now.push(made);
+  }
+  endBatch();
+  setSelection(now);
+  setDirty(true);
+  refreshChanges();
+  status(`${now.length} object${now.length === 1 ? '' : 's'} given ${model} (shows in game after a build)`);
+}
+$('sel-replace-go').onclick = () => replaceModel($('sel-replace').value);
+$('sel-replace').addEventListener('keydown', (e) => { if (e.key === 'Enter') replaceModel(e.target.value); });
+$('sel-replace').addEventListener('focus', () => {
+  const models = new Set(state.records.filter((r) => !r.removed && r.model).map((r) => r.geometry || r.model));
+  for (const p of placeablesList) if (p.model) models.add(p.model);
+  $('sel-replace-list').innerHTML = [...models].sort().map((m) => `<option value="${m}">`).join('');
+});
+
 // ------------------------------------------------------------------ undo / redo
 // Each edit of objects (move, turn, drop, copy, place, remove, undo changes,
 // rename, properties) goes on a history of undo and redo steps, Ctrl+Z and
