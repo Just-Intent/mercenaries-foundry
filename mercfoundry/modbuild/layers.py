@@ -477,7 +477,8 @@ def _apply_encounters(data, folder, result):
         if name_hash(layer) in existing:
             raise ValueError(f"encounters/{f.name}: the game already has a layer named {layer!r}")
         doc = _doc(f)
-        named = len(encounters.member_names(doc)) - (len(doc.get("objects", [])) if doc.get("unnamed") else 0)
+        named = len(encounters.member_names(doc)) - (
+            len([o for o in doc.get("objects", []) if not o.get("named")]) if doc.get("unnamed") else 0)
         if named > MAX_LAYER_NAMES:
             raise ValueError(
                 f"encounters/{f.name}: {named} named objects; the game's named-object table holds 2048 in all "
@@ -522,7 +523,7 @@ def _apply_encounters(data, folder, result):
                     gate[k] = v.lower()
                 if gate:
                     # (an "unnamed" layer's plain objects have no names to remove)
-                    plain = {o.get("name") for o in doc.get("objects") or []} if doc.get("unnamed") else set()
+                    plain = {o.get("name") for o in doc.get("objects") or [] if not o.get("named")} if doc.get("unnamed") else set()
                     gate["names"] = [n for n in encounters.member_names(doc) if n not in plain]
                     gate["zones"] = sorted((doc.get("boundaries") or {}).keys())
                     data.layer_gates = getattr(data, "layer_gates", {})

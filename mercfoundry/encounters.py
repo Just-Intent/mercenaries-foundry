@@ -81,7 +81,8 @@ Every name goes into the game's named-object table, which holds 2048 (a
 full one hangs the game in HashTable_Find while a layer loads). "unnamed":
 true writes a layer's "objects" without names, as retail's scenery is;
 their names in the file only tell them apart in the editor, and scripts
-can't find them by name.
+can't find them by name. An object's "named": true keeps its name there
+(0.463: one a script removes or a gate takes away).
 """
 
 import math
@@ -422,7 +423,11 @@ def build(layer, doc, find_source, source_loads=None):
         own = {k.lower() for k, _ in source.get("properties", [])}
         loose = {k: "none" for k in ("encounter", "squad") if k in own}
         inst = _member(source, o, loose)
-        if doc.get("unnamed"):
+        if o.get("named") is not None and not isinstance(o.get("named"), bool):
+            raise ValueError(f"object {o.get('name')!r}: \"named\" is true or false")
+        if doc.get("unnamed") and not o.get("named"):
+            # (0.463: an object with "named": true keeps its name: a script
+            # removes it, as Gaza's intact landmarks once their ruins are in)
             # "unnamed": true writes the objects as unnamed scenery, as retail's
             # buildings are: the game's named-object table holds 2048 names
             # in all, and a full table hangs the game while a layer loads

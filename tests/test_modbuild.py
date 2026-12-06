@@ -743,6 +743,20 @@ class ModBuildTests(unittest.TestCase):
             modbuild.build(self.project, self.data, self.out)
         self.write("encounters/town.json", json.dumps({"map": "swn", "unnamed": True, "objects": objs}))
         modbuild.build(self.project, self.data, self.out)
+        # 0.463: an object's "named": true keeps its name in an unnamed layer
+        # (a script removes it: Gaza's intact landmarks once their ruins are in)
+        objs[0]["named"] = True
+        self.write("encounters/town.json", json.dumps({"map": "swn", "unnamed": True, "objects": objs}))
+        modbuild.build(self.project, self.data, self.out)
+        arc = dsk.Archive(self.out / "assets.dsk")
+        rec = next(arc.read(r) for r in arc.records if r.kind == WORLD and r.key == name_hash("town"))
+        names = [inst["name"] for inst in world.iter_objects(rec)]
+        self.assertEqual(names[0], "b0")
+        self.assertEqual(set(names[1:]), {""})
+        objs[0]["named"] = "yes"
+        self.write("encounters/town.json", json.dumps({"map": "swn", "unnamed": True, "objects": objs}))
+        with self.assertRaisesRegex(ValueError, "\"named\" is true or false"):
+            modbuild.build(self.project, self.data, self.out)
 
     def test_rule_new_model(self):
         # a rule giving an object another model (GeometryFile): the fixture's
