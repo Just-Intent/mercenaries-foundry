@@ -236,6 +236,43 @@ class DeckTests(unittest.TestCase):
         self.assertEqual(mem["chapter"], 2)                     # the game's own back
         self.assertNotIn("foundry_deck_keep_chapter_set", mem)
 
+    def test_unlock_mail_waits_for_its_ace(self):
+        # 0.460: the meter at the mark, but the ace's contract also "requires"
+        # others: no mail (and no Fiona) until it's offered, then both at once
+        from mercfoundry import luarun
+        mail = {"subject": "The Shadow", "body": "His file is open.", "vo": "fio.xfio085"}
+        d = deck.parse("deck/clubs.json", dict(DOC, unlock_mail=mail), {"newmap"})
+        lua = deck.script([d], {("newmap", "clubs"): ("foundry_deck_newmap_clubs_unlock", 5)})
+        mem, posted, timers = {}, [], []
+        it = luarun.Interpreter()
+        g = it.globals
+        g["Utility_ReadNumberFromScribbleMemory"] = lambda k, *_: [mem.get(k) if not isinstance(mem.get(k), str) else None]
+        g["Utility_ReadStringFromScribbleMemory"] = lambda k, *_: [mem.get(k) if isinstance(mem.get(k), str) else None]
+        g["Utility_WriteNumberToScribbleMemory"] = lambda k, v, *_: mem.__setitem__(k, v) or []
+        g["Mail_Post"] = lambda m, *_: posted.append(m) or []
+        g["Event_RelativeTimer"] = lambda f, b, t, *_: timers.append((f, t)) or [1]
+        it.run(lua, "deck")
+        it.run("tFoundryContracts = { { id = 'sw_allies21', map = 'newmap', intel = { suit = 'clubs', mark = 80 },"
+               " requires = { 'sw_allies24' } }, { id = 'other', map = 'newmap' } }\n"
+               "function foundry_Unlocked(c)\n"
+               "for i, id in c.requires do\n"
+               "if not Utility_ReadNumberFromScribbleMemory('foundry_done_' .. id) then return false end\n"
+               "end\n"
+               "return true\n"
+               "end\n", "contracts")
+        it.call("foundry_DeckUnlock", "newmap", "clubs", 84, True)
+        self.assertEqual(posted, [])                                  # its giver isn't there yet
+        self.assertEqual(timers, [])
+        mem["foundry_done_sw_allies24"] = 1                           # the required contract done
+        it.call("foundry_DeckUnlock", "newmap", "clubs", 84, False)   # (foundry_DeckMails, back on the map)
+        self.assertEqual(posted, ["foundry_deck_newmap_clubs_unlock"])
+        self.assertEqual(timers, [("foundry_DeckUnlockVo", 8)])       # Fiona once the level is in
+        it.call("foundry_DeckUnlock", "newmap", "clubs", 84, True)
+        self.assertEqual(len(timers), 1)                              # the first time only
+        # and foundry_ReturnFromContract looks again when a contract ends
+        self.assertIn("if done and sFoundryOnMap and foundry_DeckMails then foundry_DeckMails(sFoundryOnMap) end",
+                      missions.contracts_script([]))
+
     def test_map_and_free_roam_hooks(self):
         text = modbuild.map_script("newmap", {}, [], deck=True)
         self.assertIn("Utility_LoadUtilityScript('foundry_deck')\nfoundry_DeckEnter('newmap')\nfoundry_DeckArm('newmap')",

@@ -460,12 +460,28 @@ function foundry_DeckUnlock(m, suit, intel, bNow)
 local d = tFoundryDecks[m]
 local u = d and d.unlock[suit]
 if not u or intel < u.mark then return end
+-- 0.460: and once the contract it announces is offered: the suit's ace
+-- ("requires_intel" for this suit on this map) may also wait for contracts
+-- ("requires"), and the mail said "go and see them" with no one there. Looked
+-- at again whenever a contract ends (foundry_ReturnFromContract).
+if tFoundryContracts and foundry_Unlocked then
+local waits, open = false, false
+for i, c in tFoundryContracts do
+if c.intel and c.intel.suit == suit and c.map == m then
+waits = true
+if foundry_Unlocked(c) then open = true end
+end
+end
+if waits and not open then return end
+end
 local first = Utility_ReadNumberFromScribbleMemory('foundry_mail_' .. u.id) ~= u.posted
 Utility_WriteNumberToScribbleMemory('foundry_mail_' .. u.id, u.posted)
 Mail_Post(u.id)
-if first and bNow and u.vo then
+-- Fiona's line the first time: after the verify screen, or (posted as the
+-- world comes back from a contract) once the level is in
+if first and u.vo then
 sFoundryDeckVo = u.vo
-Event_RelativeTimer('foundry_DeckUnlockVo', 'b', 2)
+if bNow then Event_RelativeTimer('foundry_DeckUnlockVo', 'b', 2) else Event_RelativeTimer('foundry_DeckUnlockVo', 'b', 8) end
 end
 end
 function foundry_DeckUnlockVo()
