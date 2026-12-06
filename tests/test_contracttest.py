@@ -276,6 +276,36 @@ end
         self.assertIn("foundry2: 2 of 2 down", notes)
         self.assertIn("foundry2 done", notes)
 
+    def test_identify_targets_killed_first_count(self):
+        # 0.461 (Gaza's Air Superiority): the launchers blown up before the player
+        # looked at them, and the contract stalled; one dead, one gone since the
+        # roll call saw it, one looked at: done
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "identify", "text": "Spot them", "targets": ["l1", "l2", "l3"]},
+                              {"type": "goto", "text": "Out", "zone": "lz2"}]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: [], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"l1", "l2", "l3"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(4)                       # the roll call sees them
+        g.removed.add("l2")                # blown up: gone from the world
+        g.advance(3)
+        g.enter("player0", "lz")
+        g.advance(2)
+        g.kill("l1")
+        g.advance(2)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2: gone 1 of 3", notes)
+        self.assertIn("foundry2: dead 2 of 3", notes)
+        self.assertNotIn("foundry2 done", notes)
+        g.pulses.append(("focus", "l3"))
+        g.advance(2)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2: identified 3 of 3", notes)
+        self.assertIn("foundry2 done", notes)
+
     def morale_game(self, **extra):
         obj = dict({"type": "morale", "text": "Hold", "foes": "enc:Foes", "friends": ["enc:Friends"], "zone": "lz",
                     "seconds": 60, "meter": "Village morale"}, **extra)

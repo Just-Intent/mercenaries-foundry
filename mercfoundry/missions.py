@@ -1475,6 +1475,7 @@ bFoundryKeepHostile = {"true" if doc.get("keep_if_hostile") else "false"}   -- t
 tFoundryLog = {{}}          -- the last steps, kept in scribble memory as foundry_log (foundry_Log() reads it)      -- the payout depends on what's done (bonus objectives, targets taken alive)
 tFoundryVerify = {{}}       -- verify target (actor name) -> its objective
 tFoundryLookAt = {{}}       -- 0.438: identify target (actor as int) -> its objective
+tFoundryIdentify = {{}}     -- 0.461: identify objectives started (their dead and gone count)
 tFoundryUnlocks = {{ {", ".join(_lua_str(u) for u in unlocks)} }}   -- shop items unlocked on completion
 sFoundryDoneMail = {_lua_str(done[0]) if done else "nil"}   -- the follow-up mail
 tFoundryDeleteMails = {{ {", ".join(_lua_str(m) for m in delete_mails)} }}   -- mails taken from the inbox on completion
@@ -1625,7 +1626,7 @@ if bFoundryOver then return end
 local left = false
 for k, tl in ipairs({{ tFoundryObjectives, tFoundryBonus }}) do
 for i, o in ipairs(tl) do
-if o.kind == 'destroy' and not o.done then
+if (o.kind == 'destroy' or o.kind == 'identify') and not o.done then
 for j, a in ipairs(o.targets) do
 if not tFoundryEverSeen[a] then
 if Utility_DoesActorExist(a) then tFoundryEverSeen[a] = true else left = true end
@@ -2340,12 +2341,19 @@ elseif o.kind == 'identify' then
 -- 0.438: look at each of them (Event_ActorInFocus), each marked; a counter
 o.got, o.seen = 0, {{}}
 for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) then
 tFoundryLookAt[Utility_GetActorAsInt(a)] = o
 foundry_Mark(o.name .. 'i' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text))
 Event_ActorInFocus('foundry_LookedAt', 'b', a)
 end
+end
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
                   tCounter = {{ vCurr = 0, vLim = table.getn(o.targets) }}, sObjective = o.name }}
+-- 0.461: one killed or gone before the player looked at them counts (as a
+-- destroy's seen-and-gone, 0.452): the contract stalled when the launchers
+-- were blown up first (Gaza's Air Superiority); looked at each second
+table.insert(tFoundryIdentify, o)
+if not bFoundryIdentifyTick then bFoundryIdentifyTick = true Event_RelativeTimer('foundry_IdentifyTick', 'b', 1.0) end
 elseif o.kind == 'sell' then
 -- 0.438: sell so many of a kind of vehicle at a shop (Event_OdfSold)
 o.got = 0
@@ -3259,13 +3267,45 @@ function foundry_LookedAt(aActor)
 local o = tFoundryLookAt[Utility_GetActorAsInt(aActor)]
 if not o or o.done or bFoundryOver then return end
 local k = Utility_GetActorAsInt(aActor)
-if o.seen[k] then return end
-o.seen[k] = true
-o.got = o.got + 1
-foundry_Note(o.name .. ': identified ' .. o.got .. ' of ' .. table.getn(o.targets))
 for j, a in ipairs(o.targets) do
-if Utility_GetActorAsInt(a) == k then mission_RemoveObjective(o.name .. 'i' .. j) end
+if Utility_DoesActorExist(a) and Utility_GetActorAsInt(a) == k then foundry_Identified(o, j, 'identified') end
 end
+end
+-- 0.461: each second, a target dead, or seen in the world (foundry_RollCall)
+-- and gone since, counts as identified; one there now is marked and watched
+-- (a later wave's)
+function foundry_IdentifyTick()
+bFoundryIdentifyTick = nil
+if bFoundryOver then return end
+local again = false
+for i, o in ipairs(tFoundryIdentify) do
+if not o.done then
+again = true
+for j, a in ipairs(o.targets) do
+if not o.seen[j] then
+if Utility_DoesActorExist(a) then
+if not Actor_IsAlive(a) then foundry_Identified(o, j, 'dead')
+elseif not tFoundryLookAt[Utility_GetActorAsInt(a)] then
+tFoundryLookAt[Utility_GetActorAsInt(a)] = o
+local _, _, sObjType, sTargetType = foundry_Kind(o)
+foundry_Mark(o.name .. 'i' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text))
+Event_ActorInFocus('foundry_LookedAt', 'b', a)
+end
+elseif tFoundryEverSeen[a] then foundry_Identified(o, j, 'gone')
+end
+end
+if o.done then break end
+end
+end
+end
+if again and not bFoundryOver then bFoundryIdentifyTick = true Event_RelativeTimer('foundry_IdentifyTick', 'b', 1.0) end
+end
+function foundry_Identified(o, j, how)
+if o.done or bFoundryOver or o.seen[j] then return end
+o.seen[j] = true
+o.got = o.got + 1
+foundry_Note(o.name .. ': ' .. how .. ' ' .. o.got .. ' of ' .. table.getn(o.targets))
+mission_RemoveObjective(o.name .. 'i' .. j)
 if o.got >= table.getn(o.targets) then foundry_Done(o)
 else
 local sMsg, iIdx = foundry_Kind(o)
