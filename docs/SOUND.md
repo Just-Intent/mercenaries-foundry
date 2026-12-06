@@ -296,7 +296,16 @@ Wave bank names resolve through `rsm_xbox.ini`. Every voice sound bank names
 The HUD names a voiced line's speaker from `interface.subtitlename.<prefix>`,
 the prefix being the cue's bank (`fio.S10START` → `Fiona :`; RsHud,
 0xF5B80). A radio line's `"speaker"` with a `"sound"` sets that string for
-the cue's bank, so each speaker needs a bank of their own: two speakers on
-one bank is a build error. Banks no retail mission plays (par, kan, son,
-leu, how, min) are free for a mod's own voices ("voices", 0.456). An unvoiced line's speaker goes in
-front of its text.
+the cue's bank. On a mod's new map it goes in as the map's own text
+(Foundry_MapText, with Foundry Console), so retail's maps keep retail's
+names; on a game map it renames the bank's speaker everywhere (a warning).
+
+The name is per bank and per map: two speakers on one bank on the same map
+is a build error, even in different missions. On a new map any retail
+speaker's bank can be taken (the map's own voices, "voices", 0.456, replace
+its cues there): retail names 29 (par, kan, son, leu, how, gar, pen, ser,
+jen, buf, mat, chr, kim, yun, jos, jsp, jou, qdu and the soldiers' and
+pilots'). Leave the banks the game still plays on your map alone: the
+soldiers' chatter (aso, cso, mso, nks, sks), the pilots' (ap1, cp1, xp1),
+and fio if your contracts keep retail's failure lines. An unvoiced line's
+speaker goes in front of its text.

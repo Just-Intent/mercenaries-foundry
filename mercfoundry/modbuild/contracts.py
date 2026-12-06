@@ -305,6 +305,28 @@ def check_mission(folder, asset_id, known=None):
         notes.append("no mission giver: it starts only from its Lua line")
     return {"problems": problems, "notes": notes}
 
+def _speaker_names(data, where, asset_id, on, names, result):
+    """0.459: voiced lines' speaker names (interface.subtitlename.<bank>, as
+    missions.speaker_name sets them) are the game's own keys: a new map's go
+    in as its own text (shown while it's loaded, Foundry_MapText), so the
+    game's maps keep retail's names; one name per bank across a map's
+    missions (two would show one mission's under the other's lines)."""
+    banks = data.speaker_banks = getattr(data, "speaker_banks", {})
+    for k, v in names.items():
+        had = banks.get((on, k.lower()))
+        if had and had[0] != v:
+            raise ValueError(f"{where}: speaker {v[:-2]!r} on bank {k.rsplit('.', 1)[1]}, but {had[1]} (on {on} "
+                             f"too) speaks there as {had[0][:-2]!r}: the game names a voiced line's speaker by "
+                             f"its bank, one name per map")
+        banks[(on, k.lower())] = (v, asset_id)
+    if on in getattr(data, "new_maps", set()):
+        _map_strings(data, on, names, where)
+    else:
+        _set_strings(data, names)
+        result.warnings.append(f"{where}: speaker names on {on}, a game map, rename those banks' speakers "
+                               f"everywhere ({', '.join(sorted(names))})")
+
+
 def _apply_missions(data, folder, result, files=None):
     """missions/<map>_<faction><n>.json: a new contract in a faction's arc."""
     from .. import missions
@@ -383,6 +405,11 @@ def _apply_missions(data, folder, result, files=None):
         shared = {k: v for k, v in strings.items() if k.lower().startswith("missioninfo.")
                   or (k.lower().startswith("mail.") and k.lower().endswith(".dateline"))}    # with retail's, in "mail"
         own = {k: v for k, v in strings.items() if k not in shared}
+        # 0.459: voiced lines' speaker names: the map's own text (_speaker_names)
+        names = {k: v for k, v in own.items() if k.lower().startswith("interface.subtitlename.")}
+        if names:
+            own = {k: v for k, v in own.items() if k not in names}
+            _speaker_names(data, f"missions/{f.name}", asset_id, (play or map_).lower(), names, result)
         if shared:
             _set_strings(data, shared)
         if own:
@@ -654,5 +681,5 @@ def _apply_map_layers(data, result):
 
 # names from the build's other parts (imported last: the parts use each other)
 from ._base import (REGISTRY, SCRIPT, WORLD)  # noqa: E402
-from .text import (_set_strings)  # noqa: E402
+from .text import (_map_strings, _set_strings)  # noqa: E402
 from .objects import (_doc, _map_doc, _seated_allies_chair)  # noqa: E402

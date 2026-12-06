@@ -958,6 +958,28 @@ class ModBuildTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dsk.write_modified(arc, self.out / "y.dsk", add=[(rec.key, rec.kind, b"dup")])
 
+class SpeakerNameTests(unittest.TestCase):
+    def test_speaker_names_are_the_maps_own_text(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        from mercfoundry.modbuild import contracts
+        data = SimpleNamespace(new_maps={"gaza"})
+        result = SimpleNamespace(warnings=[])
+        key = "interface.subtitlename.par"
+        with mock.patch.object(contracts, "_map_strings") as per_map,                 mock.patch.object(contracts, "_set_strings") as everywhere:
+            contracts._speaker_names(data, "missions/a.json", "gaza_allies1", "gaza", {key: "Colonel :"}, result)
+            per_map.assert_called_once_with(data, "gaza", {key: "Colonel :"}, "missions/a.json")
+            # the same name again on the map is fine; another clashes
+            contracts._speaker_names(data, "missions/b.json", "gaza_allies2", "gaza", {key: "Colonel :"}, result)
+            with self.assertRaises(ValueError) as e:
+                contracts._speaker_names(data, "missions/c.json", "gaza_china1", "gaza", {key: "Imam :"}, result)
+            self.assertIn("gaza_allies2", str(e.exception))
+            # another map may name the bank its own way; a game map's changes it everywhere, with a warning
+            contracts._speaker_names(data, "missions/d.json", "sw_china9", "sw", {key: "Imam :"}, result)
+            everywhere.assert_called_once()
+            self.assertTrue(result.warnings)
+
+
 
 if __name__ == "__main__":
     unittest.main()
