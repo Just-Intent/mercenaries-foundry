@@ -1617,3 +1617,16 @@ class MapScriptTests(unittest.TestCase):
             ids = [l.split()[1] for l in text.splitlines() if l.startswith("Id")]
             self.assertEqual(ids, ["retail_a", "retail_b", "foundry_welcome_newmap", "sw_allies20_initial"])
             self.assertEqual(data.welcome[0][6], 2)              # its place among the mails
+
+
+class TextParentTests(unittest.TestCase):
+    def test_a_contracts_play_map_shows_its_givers_texts_and_cards(self):
+        # 0.462: Gaza's ace (sw_allies21, given on gaza, played on gaza_tunnels)
+        # showed the game's photo when verified: the play map takes the giver's
+        from types import SimpleNamespace
+        from mercfoundry.modbuild import text
+        data = SimpleNamespace(new_maps={"gaza", "gaza_tunnels", "isle"}, map_likes={"isle2": "isle"},
+                               all_contracts=[{"id": "sw_allies21", "map": "gaza", "play": "gaza_tunnels"},
+                                              {"id": "sw_allies22", "map": "gaza", "play": "gaza"},
+                                              {"id": "sw_china9", "map": "sw", "play": "isle"}])
+        self.assertEqual(text._text_parents(data), {"isle2": "isle", "gaza_tunnels": "gaza"})

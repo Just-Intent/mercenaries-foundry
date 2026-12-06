@@ -150,6 +150,19 @@ def _apply_deck(data, folder, result):
     else:
         data.new("assets.dsk", key, SCRIPT, script.encode(script.new(deckmod.SCRIPT, src)))
 
+def _text_parents(data):
+    """{map: the map whose texts and HUD art it shows too}: a "like" map's
+    other (0.395), and (0.462) a new map a contract plays on, its giver's
+    new map's (the deck's cards verified there)."""
+    out = dict(getattr(data, "map_likes", {}))
+    new = getattr(data, "new_maps", set())
+    for c in getattr(data, "all_contracts", []):
+        play, giver = (c.get("play") or "").lower(), (c.get("map") or "").lower()
+        if play and giver and play != giver and play in new and giver in new and play not in out:
+            out[play] = giver
+    return out
+
+
 def _write_map_text(data, result):
     """After every step: each new map with texts of its own (_map_strings)
     gets a script, foundry_maptext_<map>, listing them, that its master
@@ -160,10 +173,17 @@ def _write_map_text(data, result):
         {k for k, kind, _ in data.added() if kind == texture.TEXTURE}
     # 0.395: a "like" map shows the other's texts too (its deck's cards: an
     # ace verified there shows the map's own name and bio), its own winning
-    texts = getattr(data, "map_text", {})
-    for child, parent in getattr(data, "map_likes", {}).items():
+    texts = data.map_text = getattr(data, "map_text", {})
+    huds = data.map_hud = getattr(data, "map_hud", {})
+    for child, parent in sorted(_text_parents(data).items()):
         if parent in texts:
             texts[child] = {**texts[parent], **texts.get(child, {})}
+        # 0.462: and its HUD art (the deck's card portraits): an ace verified on
+        # the map its contract plays on showed the game's photo (Gaza's
+        # sw_allies21 on gaza_tunnels)
+        if parent in huds:
+            huds[child] = {**huds[parent], **huds.get(child, {})}
+            texts.setdefault(child, {})
     for m, pairs in sorted(getattr(data, "map_text", {}).items()):
         name = f"foundry_maptext_{m}"
         hud = getattr(data, "map_hud", {}).get(m, {})
