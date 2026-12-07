@@ -37,7 +37,7 @@ How missions put soldiers and vehicles into the world, and how a mod adds its ow
   - `"unnamed": true` writes the layer's objects without names, as retail's buildings are.
   - `"unnamed_members": true` (0.467) does the same for its squads' members. Retail has 1,640 people in squads with no name: a squad finds its members by their encounter and squad, not by name.
   - A member or object with `"named": true` keeps its name: one a script or a mission names, or a gate (`until`) removes. An unnamed one in an `until` layer stays until the map loads again, and the build warns.
-  - The build's log gives each new map's count, as an upper bound (layers a contract gates in or out, and challenge layers, all count).
+  - The build's log gives each new map's count and warns past 1,897. It counts the map's layers, challenge locations (they load with the map) and the template layers (each named template takes a name). For each contract it counts only the larger of its `until` and `after` layers, since those never load together. A contract's own layers add theirs while it runs.
 
 A layer can also have paths, for patrols and routes:
 

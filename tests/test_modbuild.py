@@ -1663,3 +1663,38 @@ class ScriptGroupTests(unittest.TestCase):
         data.add["assets.dsk"][1] = (name_hash("isle"), lst, body(1100))
         with self.assertRaisesRegex(ValueError, "holds 1024"):
             limits._check_script_lists(data, modbuild.Result())
+
+
+class NameTableTests(unittest.TestCase):
+    def test_map_name_count(self):
+        # 0.467/0.468: a new map's named objects (the game's table holds
+        # 2047); a contract's "until" and "after" layers never load together
+        from types import SimpleNamespace
+        from mercfoundry import encounters
+        from mercfoundry.modbuild import limits
+        src = {"tag": "inst", "model": "m", "template": "T", "info_offset": 2,
+               "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "position": [0, 0, 0],
+               "chunks": ["INFO", "XFRM", "PROP"], "properties": [["objectType", "prop"]]}
+
+        def layer(prefix, n, **doc):
+            doc["objects"] = [{"from": "T", "name": f"{prefix}{i}", "position": [0, 0, 0]} for i in range(n)]
+            return encounters.build(prefix, doc, lambda _: src)[encounters.WORLD]
+        recs = {"town": layer("town", 5), "post": layer("post", 4), "held": layer("held", 3),
+                "crowd": layer("crowd", 6, unnamed=True)}
+        data = SimpleNamespace(
+            find_added=lambda key, kind: next((b for n, b in recs.items() if name_hash(n) == key), None),
+            records=lambda kind: [], new_map_names=["isle"],
+            new_map_layers={"isle": list(recs)},
+            layer_gates={"post": {"until": "c1"}, "held": {"after": "c1"}})
+        old = limits.NEW_MAP_TEMPLATE_LAYERS
+        limits.NEW_MAP_TEMPLATE_LAYERS = ()
+        try:
+            counts, total = limits.map_name_count(data, "isle")
+            self.assertEqual(counts, {"town": 5, "post": 4, "held": 3})
+            self.assertEqual(total, 9)
+            result = modbuild.Result()
+            limits._check_map_names(data, result)
+            self.assertFalse(result.warnings)
+            self.assertIn("isle: 9 named objects", " ".join(result.changes))
+        finally:
+            limits.NEW_MAP_TEMPLATE_LAYERS = old

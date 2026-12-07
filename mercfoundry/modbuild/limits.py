@@ -105,10 +105,12 @@ def _layer_name_set(data, layer):
 
 
 def map_name_count(data, name):
-    """({layer: names}, total distinct) for what a new map can load: its own
-    records, its list's and master script's layers (those a contract gates in
-    or out, and challenge layers, count too) and the shared template layers.
-    An upper bound: what is loaded at one time is less."""
+    """({layer: names}, total distinct) for what a new map loads at once: its
+    own records, its list's and master script's layers (challenge locations
+    included: they load with the map) and the shared template layers (each
+    named object of a layer, a template's too, takes a name). A layer that a
+    contract ends ("until") and one it begins ("after") never load together:
+    for each contract only the larger side counts (0.468)."""
     from .. import encounters
     layers = [name]
     body = data.find_added(name_hash(name), name_hash("list"))
@@ -116,16 +118,25 @@ def map_name_count(data, name):
         layers += encounters.parse_list(body.decode("latin-1")).get("world", [])
     layers += getattr(data, "new_map_layers", {}).get(name.lower(), [])
     layers += list(NEW_MAP_TEMPLATE_LAYERS)
-    seen, counts, every = set(), {}, set()
+    gates = getattr(data, "layer_gates", {}) or {}
+    seen, counts, always, sides = set(), {}, set(), {}
     for l in layers:
         if l.lower() in seen:
             continue
         seen.add(l.lower())
         names = _layer_name_set(data, l)
-        if names:
-            counts[l] = len(names)
-            every |= names
-    return counts, len(every)
+        if not names:
+            continue
+        counts[l] = len(names)
+        g = gates.get(l.lower()) or {}
+        if g.get("until"):
+            sides.setdefault(g["until"], (set(), set()))[0].update(names)
+        elif g.get("after"):
+            sides.setdefault(g["after"], (set(), set()))[1].update(names)
+        else:
+            always |= names
+    total = len(always) + sum(max(len(u - always), len(a - always)) for u, a in sides.values())
+    return counts, total
 
 
 def _check_map_names(data, result):
@@ -134,11 +145,11 @@ def _check_map_names(data, result):
         if not total:
             continue
         parts = ", ".join(f"{l} {n}" for l, n in sorted(counts.items(), key=lambda kv: -kv[1])[:12])
-        result.changes.append(f"map {name}: up to {total} named objects of the game's {NAME_TABLE - 1} ({parts})")
+        result.changes.append(f"map {name}: {total} named objects of the game's {NAME_TABLE - 1} ({parts})")
         if total > NAME_TABLE - 1 - NAME_ROOM:
             # (0.467: the port leaves a name past 2047 out of the table, and
             # logs it, rather than hanging; a script can't find that object)
-            _risk(result, f"map {name}: up to {total} named objects ({parts}); the game's named-object table holds "
+            _risk(result, f"map {name}: {total} named objects ({parts}); the game's named-object table holds "
                           f"{NAME_TABLE - 1} (a layer gated in or out, a challenge's and the template layers count "
                           f"here; less loads at one time). Past it, objects are left without names (scripts and "
                           f"gates can't find them; before the 0.467 port the load hung): give scenery layers "
