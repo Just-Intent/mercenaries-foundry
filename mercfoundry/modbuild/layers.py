@@ -477,13 +477,13 @@ def _apply_encounters(data, folder, result):
         if name_hash(layer) in existing:
             raise ValueError(f"encounters/{f.name}: the game already has a layer named {layer!r}")
         doc = _doc(f)
-        named = len(encounters.member_names(doc)) - (
-            len([o for o in doc.get("objects", []) if not o.get("named")]) if doc.get("unnamed") else 0)
+        named = len(encounters.member_names(doc)) - len(encounters.unnamed_names(doc))
         if named > MAX_LAYER_NAMES:
             raise ValueError(
                 f"encounters/{f.name}: {named} named objects; the game's named-object table holds 2048 in all "
                 f"(its own layers use over a thousand) and a full one hangs the game while the layer loads. "
-                f"For scenery add \"unnamed\": true to the layer (its objects then have no names in game)")
+                f"For scenery add \"unnamed\": true to the layer (its objects then have no names in game), "
+                f"and \"unnamed_members\": true for its squads' people")
         current_map[0] = (doc.get("map") or "").lower()
         if layer.lower() in mission_docs and mission_docs[layer.lower()].get("waves"):
             # a mission's squads that appear later go in layers of their own
@@ -522,8 +522,14 @@ def _apply_encounters(data, folder, result):
                         raise ValueError(f"encounters/{f.name}: \"{k}\" names a contract (its id, like sw_sk22)")
                     gate[k] = v.lower()
                 if gate:
-                    # (an "unnamed" layer's plain objects have no names to remove)
-                    plain = {o.get("name") for o in doc.get("objects") or [] if not o.get("named")} if doc.get("unnamed") else set()
+                    # (an "unnamed" layer's plain objects, and "unnamed_members"
+                    # people, have no names to remove)
+                    plain = encounters.unnamed_names(doc)
+                    if plain and doc.get("until"):
+                        result.warnings.append(
+                            f"encounters/{f.name}: {len(plain)} objects without names stay when "
+                            f"{doc['until']} ends (a gate removes by name) until the map loads again: "
+                            f"give those that must go \"named\": true")
                     gate["names"] = [n for n in encounters.member_names(doc) if n not in plain]
                     gate["zones"] = sorted((doc.get("boundaries") or {}).keys())
                     data.layer_gates = getattr(data, "layer_gates", {})
@@ -533,7 +539,8 @@ def _apply_encounters(data, folder, result):
                                        f"({', '.join(missions.FREE_ROAM_MAPS).upper()}), not {m.upper() or 'no map'}; "
                                        f"load this layer from a script")
             else:
-                names = encounters.member_names(doc)
+                gone = encounters.unnamed_names(doc)
+                names = [n for n in encounters.member_names(doc) if n not in gone]
                 data.map_layers = getattr(data, "map_layers", []) + [
                     {"map": m, "layer": layer, "check": names[0] if names else None}]
         n = len(encounters.member_names(doc))

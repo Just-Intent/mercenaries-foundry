@@ -33,6 +33,11 @@ How missions put soldiers and vehicles into the world, and how a mod adds its ow
 - **Assets:** copy objects whose assets are already loaded where the layer is used, for example soldiers from a layer the same mission loads. Otherwise list what to load under `"loads": {"model": [...], "texture": [...], "animation": [...]}`.
 - **Positions:** world x, y, z in metres (Foundry Console's Position line). Yaw is in degrees. Lower z is north.
 - **Map:** `map` is the layer's terrain tag (`SWN` for the opening map).
+- **Names and the game's limit:** a level's named objects all go in one table of 2047 names (every layer it loads, templates too). Past that, a name is left out: before the 0.467 port the load hung for ever.  
+  - `"unnamed": true` writes the layer's objects without names, as retail's buildings are.
+  - `"unnamed_members": true` (0.467) does the same for its squads' members. Retail has 1,640 people in squads with no name: a squad finds its members by their encounter and squad, not by name.
+  - A member or object with `"named": true` keeps its name: one a script or a mission names, or a gate (`until`) removes. An unnamed one in an `until` layer stays until the map loads again, and the build warns.
+  - The build's log gives each new map's count, as an upper bound (layers a contract gates in or out, and challenge layers, all count).
 
 A layer can also have paths, for patrols and routes:
 

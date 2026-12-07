@@ -359,6 +359,23 @@ def member_names(doc):
     return out + [o["name"] for o in doc.get("objects", [])]
 
 
+def unnamed_names(doc):
+    """The names a layer writes without a name in game: its plain objects
+    when "unnamed": true, its squads' members when "unnamed_members": true
+    (0.467; each keeps its name with "named": true)."""
+    out = set()
+    if doc.get("unnamed"):
+        out |= {o["name"] for o in doc.get("objects", []) if not o.get("named")}
+    if doc.get("unnamed_members"):
+        out |= {m["name"] for s in _all_squads(doc) for m in s.get("members", []) if not m.get("named")}
+    return out
+
+
+def _check_named(spec):
+    if spec.get("named") is not None and not isinstance(spec.get("named"), bool):
+        raise ValueError(f"object {spec.get('name')!r}: \"named\" is true or false")
+
+
 def sources(doc):
     out = [m["from"] for s in _all_squads(doc) for m in s.get("members", [])]
     return sorted(set(out + [o["from"] for o in doc.get("objects", [])]), key=str.lower)
@@ -454,6 +471,13 @@ def build(layer, doc, find_source, source_loads=None):
             for m in members:
                 insts.append(_member(find_source(m["from"]), m,
                                      {"encounter": enc["name"], "squad": sq["name"], "path": "none"}))
+                _check_named(m)
+                if doc.get("unnamed_members") and not m.get("named"):
+                    # 0.467: a squad member without a name, as 1,640 of
+                    # retail's are (the squad finds its members by their
+                    # encounter and squad, not by name): the named-object
+                    # table holds 2048 names in all
+                    insts[-1]["template"] = ""
         enc_nodes.append({"tag": "enc_", "children": [
             {"tag": "NAME", "text": enc["name"]},
             {"tag": "INFO", "hex": "0000000000000000", "auto": True},
@@ -463,6 +487,9 @@ def build(layer, doc, find_source, source_loads=None):
         for m in sq.get("members", []):
             insts.append(_member(find_source(m["from"]), m,
                                  {"encounter": sq["encounter"], "squad": sq["name"], "path": "none"}))
+            _check_named(m)
+            if doc.get("unnamed_members") and not m.get("named"):
+                insts[-1]["template"] = ""
     for o in doc.get("objects", []):
         source = find_source(o["from"])
         # An object copied out of an encounter (a Deck card, a squad's soldier)
@@ -474,8 +501,7 @@ def build(layer, doc, find_source, source_loads=None):
         own = {k.lower() for k, _ in source.get("properties", [])}
         loose = {k: "none" for k in ("encounter", "squad") if k in own}
         inst = _member(source, o, loose)
-        if o.get("named") is not None and not isinstance(o.get("named"), bool):
-            raise ValueError(f"object {o.get('name')!r}: \"named\" is true or false")
+        _check_named(o)
         if doc.get("unnamed") and not o.get("named"):
             # (0.463: an object with "named": true keeps its name: a script
             # removes it, as Gaza's intact landmarks once their ruins are in)

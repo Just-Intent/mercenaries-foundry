@@ -78,6 +78,74 @@ def map_path_count(data, name):
             counts[l] = _count_paths(data, l)
     return {l: n for l, n in counts.items() if n}
 
+# Every named object a level loads (each layer's, templates' too) goes in the
+# game's named-object table: 2048 slots at 0x63FD70 (values 0x63DD70, count
+# 0x63DD68), filled by 0x1EC100 from WorldLayer_LoadObjects. Its find and add
+# (0x1F2A20, 0x1F2A60) probe until they meet an empty slot, so with all 2048
+# used the next new name spins for ever: Gaza's map hung loading
+# (2026-12-06, 0.465) once a layer of 27 people went in. NAME_ROOM is kept
+# free for what missions and spawns name later.
+NAME_TABLE = 2048
+NAME_ROOM = 150
+
+
+def _layer_name_set(data, layer):
+    """The object names a layer's world record holds (lower case)."""
+    key = name_hash(layer)
+    body = data.find_added(key, name_hash("world"))
+    if body is None:
+        hit = [(a, r) for a, r in data.records(name_hash("world")) if r.key == key]
+        body = data.current(*hit[0]) if hit else None
+    if not body:
+        return set()
+    try:
+        return {o["name"].lower() for o in world.iter_objects(body) if o["name"]}
+    except Exception:
+        return set()
+
+
+def map_name_count(data, name):
+    """({layer: names}, total distinct) for what a new map can load: its own
+    records, its list's and master script's layers (those a contract gates in
+    or out, and challenge layers, count too) and the shared template layers.
+    An upper bound: what is loaded at one time is less."""
+    from .. import encounters
+    layers = [name]
+    body = data.find_added(name_hash(name), name_hash("list"))
+    if body is not None:
+        layers += encounters.parse_list(body.decode("latin-1")).get("world", [])
+    layers += getattr(data, "new_map_layers", {}).get(name.lower(), [])
+    layers += list(NEW_MAP_TEMPLATE_LAYERS)
+    seen, counts, every = set(), {}, set()
+    for l in layers:
+        if l.lower() in seen:
+            continue
+        seen.add(l.lower())
+        names = _layer_name_set(data, l)
+        if names:
+            counts[l] = len(names)
+            every |= names
+    return counts, len(every)
+
+
+def _check_map_names(data, result):
+    for name in getattr(data, "new_map_names", []):
+        counts, total = map_name_count(data, name)
+        if not total:
+            continue
+        parts = ", ".join(f"{l} {n}" for l, n in sorted(counts.items(), key=lambda kv: -kv[1])[:12])
+        result.changes.append(f"map {name}: up to {total} named objects of the game's {NAME_TABLE - 1} ({parts})")
+        if total > NAME_TABLE - 1 - NAME_ROOM:
+            # (0.467: the port leaves a name past 2047 out of the table, and
+            # logs it, rather than hanging; a script can't find that object)
+            _risk(result, f"map {name}: up to {total} named objects ({parts}); the game's named-object table holds "
+                          f"{NAME_TABLE - 1} (a layer gated in or out, a challenge's and the template layers count "
+                          f"here; less loads at one time). Past it, objects are left without names (scripts and "
+                          f"gates can't find them; before the 0.467 port the load hung): give scenery layers "
+                          f"\"unnamed\": true and crowds \"unnamed_members\": true (one a script needs keeps "
+                          f"\"named\": true)")
+
+
 def _check_map_paths(data, result):
     for name in getattr(data, "new_map_names", []):
         counts = map_path_count(data, name)

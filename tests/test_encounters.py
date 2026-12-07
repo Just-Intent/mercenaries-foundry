@@ -175,6 +175,23 @@ class EncounterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build({"boundaries": {"line": {"points": [[0, 0, 0], [1, 0, 0]]}}})
 
+    def test_unnamed_members(self):
+        # "unnamed_members": squad members have no name in game (as 1,640 of
+        # retail's), unless "named": true; the squad finds them by property
+        import copy
+        doc = copy.deepcopy(DOC)
+        doc["unnamed_members"] = True
+        doc["encounters"][0]["squads"][0]["members"][1]["named"] = True
+        objs = list(world.iter_objects(self.build(doc)[encounters.WORLD]))
+        by = {o["name"]: o for o in objs}
+        self.assertEqual(sorted(by), ["", "Loner", "Nk02"])
+        props = dict(by[""]["properties"])
+        self.assertEqual((props["encounter"], props["squad"]), ("Ambush", "Squad1"))
+        self.assertEqual(encounters.unnamed_names(doc), {"Nk01"})
+        doc["encounters"][0]["squads"][0]["members"][0]["named"] = "yes"
+        with self.assertRaises(ValueError):
+            self.build(doc)
+
     def test_ambience_inside_another_comes_first(self):
         # the game keeps the first ambience zone in load order a player is
         # in: a room's zone inside a town's goes before it, deepest first;
