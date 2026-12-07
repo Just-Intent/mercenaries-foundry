@@ -163,6 +163,44 @@ def _text_parents(data):
     return out
 
 
+PORTRAIT_KEY = "interface.subtitleportrait."
+
+
+def _write_portraits(data, result):
+    """0.469: maps json "portraits" {<speaker or bank>: <texture>}: each
+    becomes interface.subtitleportrait.<bank> = <texture> (the port puts that
+    texture in the game's video-portrait box while a voiced line of the bank
+    shows its subtitle), a speaker named as their lines' "speaker" set it
+    (one bank each: missions.speaker_name). Returns {map: {texture}} for the
+    maps' load lists."""
+    have = {r.key for _, r in data.records(texture.TEXTURE)} | \
+        {k for k, kind, _ in data.added() if kind == texture.TEXTURE}
+    spoken = getattr(data, "speaker_banks", {})
+    out = {}
+    for m, faces in sorted(getattr(data, "map_portraits", {}).items()):
+        where = f"maps/{m}.json: \"portraits\""
+        banks = {k.split(".", 2)[2]: v[0][:-2] for (on, k), v in spoken.items() if on == m}
+        strings = {}
+        for who, tex in sorted(faces.items()):
+            if name_hash(tex) not in have:
+                raise ValueError(f"{where}: no texture named {tex!r} (add textures/{tex}.png)")
+            hits = [b for b, label in banks.items() if label == who.strip()] or \
+                ([who.lower()] if re.fullmatch(r"[A-Za-z0-9_]+", who) else [])
+            if not hits:
+                raise ValueError(f"{where}: {who!r} isn't a speaker of a voiced line on {m}, nor a sound bank")
+            if who.lower() not in banks and not any(banks.get(b) == who.strip() for b in hits):
+                result.warnings.append(f"{where}: no voiced line on {m} has speaker or bank {who!r}: "
+                                       f"its portrait shows for that bank's lines only")
+            for b in hits:
+                strings[PORTRAIT_KEY + b] = tex
+        _map_strings(data, m, strings, where)
+        data.map_text.setdefault(m, {})
+        out[m] = set(faces.values())
+        result.changes.append(f"maps/{m}.json: {len(strings)} speakers' portraits beside their subtitles "
+                              f"({', '.join(sorted(k[len(PORTRAIT_KEY):] for k in strings))})")
+    return out
+
+
 def _write_map_text(data, result):
     """After every step: each new map with texts of its own (_map_strings)
     gets a script, foundry_maptext_<map>, listing them, that its master
@@ -175,7 +213,11 @@ def _write_map_text(data, result):
     # ace verified there shows the map's own name and bio), its own winning
     texts = data.map_text = getattr(data, "map_text", {})
     huds = data.map_hud = getattr(data, "map_hud", {})
+    faces = _write_portraits(data, result)
     for child, parent in sorted(_text_parents(data).items()):
+        if parent in faces:
+            faces[child] = faces[child] | faces[parent] if child in faces else set(faces[parent])
+            texts.setdefault(child, {})
         if parent in texts:
             texts[child] = {**texts[parent], **texts.get(child, {})}
         # 0.462: and its HUD art (the deck's card portraits): an ace verified on
@@ -223,7 +265,7 @@ def _write_map_text(data, result):
         if body is None:
             raise ValueError(f"maps/{m}.json: no load list for the map's texts")
         ltext = add_to_list(body.decode("latin-1"), "script", name)
-        for new in hud.values():                  # loaded with the map, or nothing draws
+        for new in list(hud.values()) + sorted(faces.get(m, ())):   # loaded with the map, or nothing draws
             ltext = add_to_list(ltext, "texture", new)
         data.replace_added(name_hash(m), LIST, ltext.encode("latin-1"))
         master = data.find_added(name_hash(m), SCRIPT)

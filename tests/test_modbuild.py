@@ -626,6 +626,23 @@ class ModBuildTests(unittest.TestCase):
                                                   "hud_textures": {"tex": "nothing"}}))
         with self.assertRaisesRegex(ValueError, "no texture named 'nothing'"):
             modbuild.build(self.project, self.data, self.out)
+        # 0.469: "portraits": a bank's (or speaker's) picture beside its voiced subtitles
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
+                                                  "portraits": {"isle_boss": "isle_flags"}}))
+        result = modbuild.build(self.project, self.data, self.out)
+        self.assertTrue(any("1 speakers' portraits beside their subtitles (isle_boss)" in c for c in result.changes),
+                        result.changes)
+        self.assertTrue(any("no voiced line on island has speaker or bank 'isle_boss'" in w for w in result.warnings))
+        arc = dsk.Archive(self.out / "english.dsk")
+        strings = registry.Registry(arc.read(arc.records[0])).strings()
+        self.assertEqual(strings["interface.subtitleportrait.isle_boss"], "isle_flags")
+        recs = self.records("assets.dsk")
+        self.assertIn("load isle_flags", recs[(name_hash("island"), name_hash("list"))].decode("latin-1"))
+        for bad, msg in (({"Abu Khalil": "isle_flags"}, "isn't a speaker"), ({"isle_boss": "nope"}, "no texture named"),
+                         (["isle_flags"], "\"portraits\" is")):
+            self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "portraits": bad}))
+            with self.assertRaisesRegex(ValueError, msg):
+                modbuild.build(self.project, self.data, self.out)
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None}))
         self.write("text/island.json", json.dumps({"map": "sw", "strings": {"veh.jeep": "x"}}))
         with self.assertRaisesRegex(ValueError, "isn't a mod's new map"):
@@ -1532,6 +1549,27 @@ class MapScriptTests(unittest.TestCase):
         doc["interiors"]["allies"]["parking"] = [10, 2, 30]
         with self.assertRaises(ValueError):
             missions.interiors("maps/newmap.json", "newmap", doc)
+
+    def test_interior_deck_greetings(self):
+        from mercfoundry import luacheck, missions
+        doc = {"interiors": {"allies": {"guard": {"position": [1, 2, 3]}, "room": {"position": [4, 5, 6]},
+                                        "leaders": ["boss"],
+                                        "deck_greetings": [{"card": "clubs:K", "lines": [
+                                            {"speaker": "Boss", "text": "You got Sabbah."}]},
+                                            {"card": "hearts:7", "lines": ["Good work on the seven."]}]}}}
+        one = missions.interiors("maps/newmap.json", "newmap", doc)["allies"]
+        self.assertEqual([k for k, _ in one["deck_greetings"]], ["clubs13", "hearts7"])
+        lua = missions.interiors_lua("p_", {"allies": one})
+        self.assertIn("gdeck = { { card = 'clubs13', lines = ", lua)
+        self.assertIn("You got Sabbah.", lua)
+        self.assertIn("'foundry_hq_deck_' .. f .. '_' .. g.card", lua)
+        self.assertEqual(luacheck.check(lua), [])
+        for bad in ([{"card": "clubs:Z", "lines": ["x"]}], [{"card": "cups:K", "lines": ["x"]}],
+                    [{"card": "clubs:K"}], [{"card": "clubs:K", "lines": ["x"]}, {"card": "clubs:K", "lines": ["y"]}],
+                    {"card": "clubs:K"}):
+            doc["interiors"]["allies"]["deck_greetings"] = bad
+            with self.assertRaises(ValueError):
+                missions.interiors("maps/newmap.json", "newmap", doc)
 
     def test_interior_chair_seats_as_retail(self):
         from mercfoundry import luacheck, missions

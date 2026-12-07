@@ -3604,6 +3604,33 @@ def _parking(where, spot):
     return [float(v) for v in spot["position"]], player_yaw(spot.get("heading"))
 
 
+def _deck_greetings(w, spec):
+    """An interior's "deck_greetings": [{"card": "clubs:K", "lines": [line]}]
+    as [(PDA key, Lua lines)]: the first whose card is verified and not yet
+    remarked on plays instead of the mood greeting, once (0.469)."""
+    if not spec:
+        return []
+    from .deck import RANKS, SUITS
+    if not isinstance(spec, list):
+        raise ValueError(f"{w}: \"deck_greetings\" is [{{\"card\": \"clubs:K\", \"lines\": [line, ...]}}, ...]")
+    out, seen = [], set()
+    for n, g in enumerate(spec, 1):
+        card = g.get("card") if isinstance(g, dict) else None
+        suit, _, rank = str(card or "").partition(":")
+        rank = RANKS.get(rank.strip().upper())
+        if suit.strip().lower() not in SUITS or rank is None:
+            raise ValueError(f"{w}: deck_greetings {n}: \"card\" is <suit>:<rank>, like clubs:K or hearts:7, "
+                             f"not {card!r}")
+        if not g.get("lines"):
+            raise ValueError(f"{w}: deck_greetings {n}: give its \"lines\"")
+        key = f"{suit.strip().lower()}{rank}"
+        if key in seen:
+            raise ValueError(f"{w}: deck_greetings {n}: {card} has a greeting already")
+        seen.add(key)
+        out.append((key, _lines(f"{w} deck_greetings {card}", g["lines"])))
+    return out
+
+
 def interiors(where, map_name, doc):
     """maps/<name>.json "interiors" checked: {faction: {guard: {template?,
     position, heading?, name?, prompt?, side?, marker?}, room: {position,
@@ -3686,6 +3713,7 @@ def interiors(where, map_name, doc):
         moods = i.get("greetings") or {}
         if not isinstance(moods, dict) or set(moods) - {"friendly", "neutral", "unfriendly"}:
             raise ValueError(f"{w}: \"greetings\" is {{\"friendly\": [line], \"neutral\": [...], \"unfriendly\": [...]}}")
+        deck_greetings = _deck_greetings(w, i.get("deck_greetings"))
         banter = i.get("banter")
         if banter is True:
             banter = [f"{BANTER_BANKS[f]}{n}" for n in range(1, 6)] if f in BANTER_BANKS else []
@@ -3728,7 +3756,8 @@ def interiors(where, map_name, doc):
                   "greeting": _lines(f"{w} greeting", i.get("greeting")),
                   "greetings": {m: _lines(f"{w} greetings {m}", moods[m]) for m in ("friendly", "neutral", "unfriendly")
                                 if moods.get(m)},
-                  "nags": _lines(f"{w} nags", i.get("nags")),
+                  "deck_greetings": deck_greetings,
+                  "nags":_lines(f"{w} nags", i.get("nags")),
                   "ambience": str(ambience) if ambience else None, "hide_hud": bool(i.get("hide_hud")),
                   "atmosphere": str(atmosphere) if atmosphere else None,
                   "poses": {str(a): c for a, c in poses.items()},
@@ -3971,7 +4000,7 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
             " starter = %s, acceptprompt = %s, bribe = %s, bribecost = %s,%s cx = %.2f, cy = %.2f, cz = %.2f,\n"
             " amb = %s, atmos = %s, hidehud = %s, banter = { %s }, moods = %s, respawn = %s, gsafe = %s, park = %s,\n"
             " chair = %s,\n follow = %s,\n poses = { %s },\n"
-            " greeting = %s,\n gmood = { %s },\n nags = %s,\n idle = %s },"
+            " greeting = %s,\n gmood = { %s },\n gdeck = { %s },\n nags = %s,\n idle = %s },"
             % (f, _lua(i["guard"]), _lua_str(i["prompt"]), _lua_str(i["name"]), _lua(i["side"]),
                ("'ring'" if f in flagged else "'hq'") if i["marker"] == "hq" else "false",
                _lua(f"TARGET_TYPE_HQ_{f.upper()}"), _lua(f"hq{f}"), *i["room"], player_yaw(i["rheading"]),
@@ -3995,6 +4024,7 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
                ", ".join(f"[{_lua(a)}] = {_lua(c)}" for a, c in sorted((i.get("poses") or {}).items())),
                i["greeting"],
                ", ".join(f"{m} = {lines}" for m, lines in (i.get("greetings") or {}).items()),
+               ", ".join(f"{{ card = {_lua(k)}, lines = {lines} }}" for k, lines in i.get("deck_greetings") or []),
                i.get("nags") or "{ }",
                i["idle"]))
     return HQ_FINISHED_LUA + f"""-- HQ interiors (Mercenaries Foundry: maps json "interiors"), played as
@@ -4676,6 +4706,20 @@ function {P}HqMoodGreeting()
 local f = {P}HqIn
 if not f then return end
 local h = {P}Hq[f]
+-- 0.469: a Deck card verified since ("deck_greetings"): its lines instead,
+-- once (the card's state as the PDA shows it on this map: its own deck's)
+if h.gdeck then
+for i, g in h.gdeck do
+local s = Utility_ReadStringFromScribbleMemory(g.card .. 'status')
+local said = 'foundry_hq_deck_' .. f .. '_' .. g.card
+if (s == 'killed' or s == 'captured') and not Utility_ReadNumberFromScribbleMemory(said) then
+Utility_WriteNumberToScribbleMemory(said, 1)
+{P}HqTrace('deck greeting ' .. g.card)
+{P}HqSay(g.lines, {P}HqOffer)
+return
+end
+end
+end
 local att = Faction_GetAttitude(f, 'prokat')
 local lines = nil
 if att == 3 then lines = h.gmood.friendly

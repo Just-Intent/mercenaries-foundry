@@ -191,6 +191,26 @@ can say who speaks and how:
   the actor (RS_AFLG_NOHEAD, as retail's briefing). The build adds the clips
   to the map's load list.
 
+### A greeting that remarks on the Deck (0.469)
+
+`"deck_greetings"`: lines for a verified Deck card, played once instead of
+the mood greeting on the first visit after the card is verified (killed or
+captured):
+
+```json
+"deck_greetings": [
+ {"card": "clubs:K", "lines": [{"speaker": "Colonel", "text": "You got Sabbah.", "actor": "idf_colonel"}]},
+ {"card": "hearts:7", "lines": ["Good work on the seven."]}
+]
+```
+
+The first in the list whose card is verified and not yet remarked on plays;
+the next visit can take the next one. The card's state is the PDA's on this
+map (its own deck's, if it has one). A card is `<suit>:<rank>` (2 to 10, J,
+Q, K, A). The lines take the same keys as other lines. The first visit's
+`"greeting"` still comes first. Remarked cards are kept per save
+(`foundry_hq_deck_<faction>_<card>`).
+
 A clip moves joints by name, so it only plays on a character whose skeleton
 has them. `python -m mercfoundry briefing-clips DATAxbox --model <model>`
 lists every briefing layer's clips by skeleton and says which fit the given

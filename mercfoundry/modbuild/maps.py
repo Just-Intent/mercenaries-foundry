@@ -832,6 +832,23 @@ def _apply_maps(data, folder, result):
             data.map_hud.setdefault(name.lower(), {}).update({str(k): str(v) for k, v in hud.items()})
             data.map_text = getattr(data, "map_text", {})
             data.map_text.setdefault(name.lower(), {})
+        # 0.469: "portraits": {<speaker or bank>: <texture>}: the speaker's
+        # picture in the game's video-portrait box beside their voiced lines'
+        # subtitles (written after every step: text.py _write_portraits)
+        faces = mdoc.get("portraits") or {}
+        if not isinstance(faces, dict) or not all(isinstance(k, str) and isinstance(v, str) and v
+                                                  for k, v in faces.items()):
+            raise ValueError(f"{where}: \"portraits\" is {{<speaker name or sound bank>: <texture>}}")
+        if faces:
+            data.map_portraits = getattr(data, "map_portraits", {})
+            data.map_portraits.setdefault(name.lower(), {}).update(faces)
+            for t in set(faces.values()):
+                p = folder / "textures" / f"{t}.png"
+                if p.is_file():
+                    w, h, _ = png.decode(p.read_bytes())
+                    if w > 256 or h > 256:
+                        result.warnings.append(f"{where}: \"portraits\": {t} is {w}x{h}; the box draws 64x64, "
+                                               f"so 128 or 256 square is plenty (big textures cost the game's heap)")
         inside = getattr(data, "new_map_interiors", {}).get(name.lower())
         clips = missions.chair_clips(inside or {})
         # 0.459: and what the staged lines play (theirs and its contracts' briefings)

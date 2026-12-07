@@ -309,3 +309,25 @@ pilots'). Leave the banks the game still plays on your map alone: the
 soldiers' chatter (aso, cso, mso, nks, sks), the pilots' (ap1, cp1, xp1),
 and fio if your contracts keep retail's failure lines. An unvoiced line's
 speaker goes in front of its text.
+
+## A speaker's portrait (0.469)
+
+The game has a video-call box: Lua's `Ui_DisplayLeftVideoPortrait(texture,
+text, seconds)` (and Right) queues it (RsHud 0x101250 on the box at
+0x362100), and it draws the texture at 64x64 with retail's `hud_noise`
+static over it (0xF2390). A map's `"portraits"` puts a speaker's picture
+there while their voiced lines' subtitles show:
+
+```json
+"portraits": {"Abu Khalil": "gaza_portrait_abukhalil", "par": "gaza_portrait_colonel"}
+```
+
+A key is a speaker's name, as their voiced lines' `"speaker"` has it on this
+map, or a sound bank. The build writes `interface.subtitleportrait.<bank>`
+(the texture's name) as the map's text and loads the textures with the map
+(textures/<name>.png; 128 or 256 square: the box is 64x64). The port, when
+the HUD starts a voiced subtitle (0x10A7D0, after 0xF5B80), looks that text
+up for the cue's bank and queues the box for the subtitle's time (the HUD's
++0x78; 5 s if that's out of 0.5-30 s), on the left with no text of its own.
+Logged under guest-snapshot ('subtitle portrait'). Unvoiced lines show no
+portrait: they're messages, not subtitles.
