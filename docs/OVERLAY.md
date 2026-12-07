@@ -106,7 +106,9 @@ Script commands it adds, for the Lua box or any script:
 - `Foundry_CentreWheels('<wheel model>', ...)`: vehicles whose geometryNameWheel is one of these (up to 15)
   draw their wheels on their centre line (x 0), as one tyre per axle that still spins and steers (a motorbike on a
   car's skeleton). Stays until called again. Needs the port of toolkit 0.296; models/<wheel>.new.json
-  `"centre_line": true` makes new maps call it.
+  `"centre_line": true` makes new maps call it. From 0.466 only a wheel within 0.4 m of the centre line
+  is moved: a pair further apart keeps its place, so a three-wheeler (front pair at x +-0.22, rear pair at
+  +-0.55) draws one front tyre and two rear ones.
 - `Foundry_ScriptValues()`: how much of the game's script values (scribble memory) is in use, as
   "script values: N bytes in K keys" (also logged 15 s into each level). Retail's pool and its saves
   held 16 KB; the port's pool is 64 KB and packs about 30 KB into a save.
