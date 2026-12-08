@@ -197,5 +197,32 @@ class PackTest(unittest.TestCase):
         self.assertEqual(mask, 1 << out["textures"].index("asphalt"))
         self.assertEqual(rm.mesh_roads({"roads": doc["roads"]}), [])          # no "mesh": decals only
 
+
+class UnderDeckTest(unittest.TestCase):
+    """0.470: "under_decks": no road mesh or decal under a bridge's deck."""
+    def doc(self, decks):
+        return {"mesh": True, "roads": [{"texture": "asphalt", "points": [[-60, 0], [60, 0]], "span": 26}],
+                **({"under_decks": decks} if decks else {})}
+
+    def test_mesh_and_decals_stop_at_the_deck(self):
+        deck = [0, 0, 1, 0, 20, 14]
+        for decks in ([], [deck]):
+            meshes = rm.build(self.doc(decks), SIZE, 8.0)
+            xs = [(t[0][0] + t[1][0] + t[2][0]) / 3 for b in meshes.values() for _, _, ts in b for t in ts]
+            inside = [x for x in xs if abs(x) < 19]
+            self.assertEqual(bool(inside), not decks)
+            replace, _ = td.apply(decal_chunks(), self.doc(decks))
+            out = td.export({**decal_chunks(), **replace})
+            ox = SIZE * 8 / 2
+            cells = [(d["cell"][0] + 0.5) * 8 - ox for d in out["decals"] if d["texture"] == "asphalt"]
+            self.assertTrue(cells)
+            self.assertEqual(any(abs(x) < 19 for x in cells), not decks)
+
+    def test_a_turned_deck(self):
+        sq = rm.deck_squares({"under_decks": [[10, 5, 0, 2, 20, 5]]})[0]
+        self.assertTrue(rm.in_square(sq, 10, 24))
+        self.assertFalse(rm.in_square(sq, 16, 5))
+        self.assertFalse(rm.in_square(sq, 10, 26))
+
 if __name__ == "__main__":
     unittest.main()

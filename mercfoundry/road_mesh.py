@@ -356,6 +356,28 @@ def hidden_textures(doc):
     return out
 
 
+def deck_squares(doc):
+    """0.470: a decals document's "under_decks" ([x, z, ux, uz, half along,
+    half across] each: a bridge's deck, its middle, its line's direction and
+    half its length and width; more values after these are the map's own)
+    as four-corner squares. No road is drawn
+    inside one, mesh or decal (the deck carries the road over a cut the road
+    would otherwise drape into)."""
+    out = []
+    for d in doc.get("under_decks", []):
+        x, z, ux, uz, ha, hw = (float(v) for v in d[:6])
+        ln = math.hypot(ux, uz) or 1.0
+        ux, uz = ux / ln, uz / ln
+        out.append([(x + ux * a - uz * w, z + uz * a + ux * w) for a, w in ((-ha, -hw), (ha, -hw), (ha, hw), (-ha, hw))])
+    return out
+
+
+def in_square(square, x, z):
+    """Whether (x, z) lies inside a convex four-corner square."""
+    sides = [(b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) for a, b in zip(square, square[1:] + square[:1])]
+    return all(v >= 0 for v in sides) or all(v <= 0 for v in sides)
+
+
 PIECE_ARMS = {"cross": 4, "t": 3}
 PIECE_SLACK = 10.0          # degrees: a listed junction's arm may be this far off angle + k x 90
 # 0.429: where retail's _t and _cross pieces (sw, nw, nk, ne alike) aren't see-through,
@@ -498,6 +520,8 @@ def build(doc, size, spacing, warnings=None):
     # junctions minutes)
     boxes = [(min(p[0] for p in sq), min(p[1] for p in sq), max(p[0] for p in sq), max(p[1] for p in sq), sq)
              for _, _, _, sq in pieces]
+    boxes += [(min(p[0] for p in sq), min(p[1] for p in sq), max(p[0] for p in sq), max(p[1] for p in sq), sq)
+              for sq in deck_squares(doc)]                # 0.470: no road under a bridge's deck
     for road in roads:
         out = []
         for t in ribbon(road):

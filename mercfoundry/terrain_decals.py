@@ -635,6 +635,13 @@ def apply(chunks, doc):
     elif decal_roads and mode:
         for e in junction_decals(doc["roads"], size, spacing, covered):
             laid[tuple(int(v) for v in e["cell"])] = e
+    from . import road_mesh      # (it imports this module)
+    decks = road_mesh.deck_squares(doc)
+    if decks:                    # 0.470: no road decal under a bridge's deck ("under_decks")
+        ox, oz = size * spacing / 2, size * spacing / 2 - spacing
+        laid = {k: e for k, e in laid.items()
+                if not any(road_mesh.in_square(sq, (k[0] + 0.5) * spacing - ox, (k[1] + 0.5) * spacing - oz)
+                           for sq in decks)}
     if laid:
         entries = [e for e in entries if tuple(int(v) for v in e["cell"]) not in laid] + list(laid.values())
 
