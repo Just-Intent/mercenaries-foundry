@@ -530,8 +530,9 @@ export function createMissions(ctx) {
       opts.push([`starts:${j + 1}`, `When objective ${j + 1} starts`], [`done:${j + 1}`, `When objective ${j + 1} is done`]);
     });
     opts.push(['zone', 'When the player enters a zone'], ['dead', 'When a squad is wiped out'],
-              ['near', 'When the player comes near a squad'], ...WORLD_MOMENTS.map((w) => [w[0], w[1]]));
-    const isZone = r.startsWith('zone:'), isDead = r.startsWith('dead:') || r.startsWith('near:'), squadKind = r.slice(0, 4);
+              ['near', 'When the player comes near a squad'], ['spotted', 'When one of a squad sees the player'],
+              ...WORLD_MOMENTS.map((w) => [w[0], w[1]]));
+    const isZone = r.startsWith('zone:'), isDead = /^(dead|near|spotted):/.test(r), squadKind = r.split(':')[0];
     const world = WORLD_KINDS.has(r.split(':')[0]) ? r.split(':')[0] : '';
     const sel = (v) => (isZone ? v === 'zone' : isDead ? v === squadKind : world ? v === world : v === r) ? 'selected' : '';
     const zone = isZone ? r.slice(5) : '';
@@ -731,6 +732,8 @@ export function createMissions(ctx) {
       if (key.startsWith('dead:')) html += block(`Squad ${key.slice(5) || '(none picked)'} is wiped out`, key);
       const near = /^near:([^:]*):(.*)$/.exec(key);
       if (near) html += block(`The player comes within ${near[1]} m of squad ${near[2] || '(none picked)'}`, key);
+      const seen = /^spotted:([^:]*):(.*)$/.exec(key);
+      if (seen) html += block(`One of squad ${seen[2] || '(none picked)'} sees the player within ${seen[1]} m`, key);
     }
     const flat = +$('ms-bonus').value || 0;
     const extras = objs.reduce((n, o) => n + (+o.bonus > 0 ? +o.bonus : 0), 0);
@@ -1052,24 +1055,25 @@ export function createMissions(ctx) {
     if (v === 'zone') return `zone:${(pool.zones || [])[0] || ''}`;
     if (v === 'dead') return `dead:${(pool.squads || [])[0] || ''}`;
     if (v === 'near') return `near:20:${(pool.squads || [])[0] || ''}`;
+    if (v === 'spotted') return `spotted:25:${(pool.squads || [])[0] || ''}`;
     return v;
   }
   // a squad picked for a squad's moment: wiped out, or the player near it (keeping its metres)
   function squadMoment(old, sq) {
-    const m = /^near:([^:]*):/.exec(String(old || ''));
-    return m ? `near:${m[1] || 20}:${sq}` : `dead:${sq}`;
+    const m = /^(near|spotted):([^:]*):/.exec(String(old || ''));
+    return m ? `${m[1]}:${m[2] || 20}:${sq}` : `dead:${sq}`;
   }
   function nearMetres(old, v) {
-    const m = /^near:[^:]*:(.*)$/.exec(String(old || ''));
-    return `near:${Math.max(1, Math.round(+v || 20))}:${m ? m[1] : ''}`;
+    const m = /^(near|spotted):[^:]*:(.*)$/.exec(String(old || ''));
+    return `${m ? m[1] : 'near'}:${Math.max(1, Math.round(+v || 20))}:${m ? m[2] : ''}`;
   }
   // the squad picker for a "dead:" moment
   function deadPick(r, attrs, key) {
     r = String(r || '');
-    const near = /^near:([^:]*):(.*)$/.exec(r);
+    const near = /^(?:near|spotted):([^:]*):(.*)$/.exec(r);
     if (!r.startsWith('dead:') && !near) return '';
     const squads = (st.current || st.shared || {}).squads || [], sq = near ? near[2] : r.slice(5);
-    return (near ? `<label title="How close the player comes to one of the squad">within
+    return (near ? `<label title="${r.startsWith('spotted:') ? 'How far one of the squad sees the player (facing them, a 120° cone; within 4 m any way)' : 'How close the player comes to one of the squad'}">within
         <input ${attrs} data-k="${key}Metres" type="number" min="1" step="5" value="${+near[1] || 20}"> m of</label>` : '')
       + `<select ${attrs} data-k="${key}"><option value="">(squad)</option>${squads.map((s) =>
       `<option ${s === sq ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
@@ -1091,8 +1095,9 @@ export function createMissions(ctx) {
     st.objectives.forEach((x, j) => opts.push([`starts:${j + 1}`, `When objective ${j + 1} starts`],
                                               [`done:${j + 1}`, `When objective ${j + 1} is done`]));
     opts.push(['zone', 'When the player enters a zone'], ['dead', 'When a squad is wiped out'],
-              ['near', 'When the player comes near a squad'], ...WORLD_MOMENTS.map((w) => [w[0], w[1]]));
-    const isZone = r.startsWith('zone:'), isDead = r.startsWith('dead:') || r.startsWith('near:'), squadKind = r.slice(0, 4);
+              ['near', 'When the player comes near a squad'], ['spotted', 'When one of a squad sees the player'],
+              ...WORLD_MOMENTS.map((w) => [w[0], w[1]]));
+    const isZone = r.startsWith('zone:'), isDead = /^(dead|near|spotted):/.test(r), squadKind = r.split(':')[0];
     const world = WORLD_KINDS.has(r.split(':')[0]) ? r.split(':')[0] : '';
     const zone = isZone ? r.slice(5) : '';
     return `<select ${attrs} data-k="${key}">${opts.map(([v, t]) =>

@@ -338,7 +338,7 @@ class MissionTests(unittest.TestCase):
         self.assertIn("kinds = { 'nk_hum_soldier', 'nk_hum_heavy' }, need = 10 }", lua)
         self.assertIn("Event_OdfHitPointsLessThan('foundry_KindDown', 'b', k, 1, true)", lua)
         # one watch for the moment, shared by the order, the radio line and the fail condition
-        self.assertIn("{ key = '25:camp:Runner', metres = 25, cb = 'foundry_Near1', members = { 'Run1' } }", lua)
+        self.assertIn("{ kind = 'near', key = '25:camp:Runner', metres = 25, cb = 'foundry_Near1', members = { 'Run1' } }", lua)
         self.assertEqual(lua.count("foundry_Near2"), 0)
         self.assertIn("function foundry_Near1() foundry_NearHit(1) end", lua)
         self.assertIn("Event_ActorToActorProximity(n.cb, 'b', a, 'player0', n.metres, true)", lua)

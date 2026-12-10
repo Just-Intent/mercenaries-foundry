@@ -316,7 +316,10 @@ OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "us
 # lands (Event_AiCommandStatus), a vehicle of a kind is sold (Event_OdfSold).
 EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
                  "destroyed", "hostile", "boarded", "entered")      # 0.440: the last four
-AFTER_MOMENTS = ("dead", "near") + EVENT_MOMENTS
+# 0.494: "spotted:<metres>:<encounter:squad>", one of a squad sees the player
+# (Foundry Console's Foundry_Sees: facing them within the metres, a 120
+# degree cone, or within 4 m any way), looked at twice a second
+AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # 0.438: "actions", things done to the world at a moment (retail's
 # Building_Spawner*, Building_AlarmSetAlarmActive, Mission_SpawnAirstrike,
 # Mission_SpawnAirplaneFlyby, Traffic_*, Player_AdjustMoney,
@@ -383,8 +386,8 @@ def when_of(text, count, what, own=0):
         return ("zone", rest)
     if when == "dead" and rest:
         return ("dead", rest)          # every member of the squad ("encounter:squad") is dead
-    if when == "near" and rest:
-        return ("near", near_of(rest, what))
+    if when in ("near", "spotted") and rest:
+        return (when, near_of(rest, what, when))
     if r == "filmed":
         return ("filmed", "")
     if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded") \
@@ -395,17 +398,18 @@ def when_of(text, count, what, own=0):
     if when == "detected" and re.fullmatch(r"[A-Za-z]+", rest):
         return (when, rest.lower())
     raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad>, "
-                     f"near:<metres>:<squad>, alarm:<alarm>, detected:<faction>, filmed, seen:<actor>, "
+                     f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, hostile:<actor>, boarded:<vehicle> "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
 
 
-def near_of(rest, what):
+def near_of(rest, what, kind="near"):
     """"20:camp:Runner" (from "near:20:camp:Runner": the player comes within
-    20 m of one of the squad) checked, as is."""
+    20 m of one of the squad; 0.494: "spotted:", one of them sees the player)
+    checked, as is."""
     m = re.fullmatch(r"(\d+(?:\.\d+)?):([^:]+:[^:]+)", rest)
     if not m or float(m.group(1)) <= 0:
-        raise ValueError(f"{what}: near is near:<metres>:<encounter:squad>, not near:{rest}")
+        raise ValueError(f"{what}: {kind} is {kind}:<metres>:<encounter:squad>, not {kind}:{rest}")
     return f"{float(m.group(1)):g}:{m.group(2)}"
 
 
@@ -437,8 +441,8 @@ def reveal_of(o, count, i):
         return ("zone", what)
     if when == "dead" and what:
         return ("dead", what)
-    if when == "near" and what:
-        return ("near", near_of(what, f"objective {i}: \"reveal\""))
+    if when in ("near", "spotted") and what:
+        return (when, near_of(what, f"objective {i}: \"reveal\"", when))
     raise ValueError(f"objective {i}: \"reveal\" is start, starts:<n>, done:<n>, zone:<name>, dead:<squad> or "
                      f"near:<metres>:<squad>, not {r!r}")
 
@@ -979,8 +983,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             return f", after = {_lua_str(when[1])}"
         if when[0] == "dead":
             return dead_after(when[1])
-        if when[1] not in near_sets:
-            near_sets[when[1]] = squad_members(when[1].split(":", 1)[1])
+        if (when[0], when[1]) not in near_sets:
+            near_sets[(when[0], when[1])] = squad_members(when[1].split(":", 1)[1])
         return f", after = {_lua_str(when[1])}"
     for i, o in enumerate(objs, 1):
         kind = o.get("type")
@@ -1582,11 +1586,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                          + (f", wave = {_lua_str(wave[1])}" if wave else "") + " }")
     dead_table = ",\n".join("  " + r for r in dead_rows)
     near_rows = []
-    for k, (key, members) in enumerate(near_sets.items(), 1):
+    for k, ((nkind, key), members) in enumerate(near_sets.items(), 1):
         metres, name = key.split(":", 1)
         enc, _, sq = name.rpartition(":")
         wave = wave_of.get((enc.lower(), sq.lower()))
-        near_rows.append(f"{{ key = {_lua_str(key)}, metres = {metres}, cb = 'foundry_Near{k}', "
+        near_rows.append(f"{{ kind = '{nkind}', key = {_lua_str(key)}, metres = {metres}, cb = 'foundry_Near{k}', "
                          f"members = {{ {', '.join(_lua_str(m) for m in members)} }}"
                          + (f", wave = {_lua_str(wave[1])}" if wave else "") + " }")
         later_lua_near.append(f"function foundry_Near{k}() foundry_NearHit({k}) end")
@@ -1764,23 +1768,54 @@ function foundry_WatchNear(sWave)
 for i, n in ipairs(tFoundryNear) do
 if n.wave == sWave and not n.watching then
 n.watching = true
+if n.kind == 'spotted' then
+if not Foundry_Sees then
+foundry_Note('spotted: ' .. n.key .. ' needs Foundry Console (Foundry_Sees), so it never happens')
+elseif not bFoundrySpotTick then
+bFoundrySpotTick = true
+Event_RelativeTimer('foundry_SpotTick', 'b', 0.5)
+end
+else
 for j, a in ipairs(n.members) do Event_ActorToActorProximity(n.cb, 'b', a, 'player0', n.metres, true) end
 end
 end
+end
+end
+-- 0.494: one of a squad sees the player: alive, not subdued, facing them
+-- within its metres (a 120 degree cone), or within 4 m whichever way
+function foundry_SpotTick()
+local bAny = false
+for i, n in ipairs(tFoundryNear) do
+if n.kind == 'spotted' and n.watching and not n.hit and not bFoundryOver then
+bAny = true
+for j, a in ipairs(n.members) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Actor_IsSubdued(a) then
+local d = Foundry_Sees(a, 'player0', n.metres, 120, 4)
+if d then
+foundry_Note('spotted: ' .. a .. ' saw the player at ' .. foundry_Tenths(d) .. ' m')
+foundry_NearHit(i)
+break
+end
+end
+end
+end
+end
+if bAny and not bFoundryOver then Event_RelativeTimer('foundry_SpotTick', 'b', 0.5) else bFoundrySpotTick = false end
 end
 function foundry_NearHit(i)
 local n = tFoundryNear[i]
 if not n or n.hit or bFoundryOver then return end
 n.hit = true
-foundry_Note('player near: ' .. n.key)
-foundry_Reveal('near', n.key)
-foundry_Waves('near', n.key)
-foundry_FailsFrom('near', n.key)
-foundry_Radio('near', n.key)
-foundry_Musics('near', n.key)
-foundry_Weathers('near', n.key)
-foundry_Orders('near', n.key)
-foundry_Actions('near', n.key)
+local k = n.kind or 'near'
+foundry_Note('player ' .. k .. ': ' .. n.key)
+foundry_Reveal(k, n.key)
+foundry_Waves(k, n.key)
+foundry_FailsFrom(k, n.key)
+foundry_Radio(k, n.key)
+foundry_Musics(k, n.key)
+foundry_Weathers(k, n.key)
+foundry_Orders(k, n.key)
+foundry_Actions(k, n.key)
 end
 function foundry_SquadMemberDown(aActor)
 if tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"

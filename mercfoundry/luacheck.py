@@ -431,8 +431,14 @@ def names(source):
 # call them only after checking they exist (`if Foundry_MapText then`).
 PLUGIN_COMMANDS = frozenset({"Foundry_TrafficZone", "Foundry_SetHandling", "Foundry_Range", "Foundry_Sample",
                              "Foundry_Label", "Foundry_MapText", "Foundry_MapTexture", "Foundry_HqMode",
-                             "Foundry_MapTemplate", "Foundry_MapCues", "Foundry_Log", "Foundry_ScriptValues", "Foundry_CentreWheels", "Foundry_KeepUpright", "Foundry_VectorProbe", "Foundry_HideJoint", "Foundry_HideJointUnseated", "Foundry_MapCaptives", "Foundry_MapFines", "Foundry_MapAlliedFines", "Foundry_MapAi", "Foundry_MapAirstrikeReaction", "Foundry_MapCivilianMood", "Foundry_OwnerlessZone", "Foundry_PlayerHit", "Foundry_MapShopLock","Foundry_ShopUrl", "Foundry_FindPlaced", "Foundry_MoveObject", "Foundry_RemoveObject",
+                             "Foundry_MapTemplate", "Foundry_MapCues", "Foundry_Log", "Foundry_ScriptValues", "Foundry_CentreWheels", "Foundry_KeepUpright", "Foundry_VectorProbe", "Foundry_HideJoint", "Foundry_HideJointUnseated", "Foundry_MapCaptives", "Foundry_MapFines", "Foundry_MapAlliedFines", "Foundry_MapAi", "Foundry_MapAirstrikeReaction", "Foundry_MapCivilianMood", "Foundry_OwnerlessZone", "Foundry_PlayerHit", "Foundry_Sees", "Foundry_MapShopLock","Foundry_ShopUrl", "Foundry_FindPlaced", "Foundry_MoveObject", "Foundry_RemoveObject",
                              "Foundry_ActorTemplate", "Foundry_SpawnTemplate", "Foundry_MapShop", "Foundry_MapShopOpen", "Foundry_ShopUnlocked", "Foundry_ShopRestore", "Foundry_FlyLoop", "Foundry_PhysicsProbe", "Foundry_ProjectilePos", "Foundry_FindRounds", "Foundry_IgnoreAttacks", "Foundry_AiAlert", "Foundry_IsEngaging", "Foundry_ActorModel"})
+
+
+# 0.494: the engine's own script functions the retail scripts never call, so
+# known_names can't find them (each checked in the game's function tables:
+# Actor_IsFacing is "IsFacing" at 0x2EDD7C -> 0x1169F0)
+ENGINE_EXTRA = frozenset({"Actor_IsFacing"})
 
 
 def known_names(sources):
@@ -458,7 +464,7 @@ def unknown(source, known):
     # 0.441: a call made only after checking it exists ("if Foundry_Log then Foundry_Log(...)",
     # "if foundry_DeckMeter then ...": another script's, or Foundry Console's) is safe
     guarded = set(re.findall(r"\b(?:else)?if\s+([A-Za-z_][A-Za-z0-9_]*)\s+then\b", source))   # 0.443: elseif too
-    have = set(defined) | set(known) | guarded | set(PLUGIN_COMMANDS)
+    have = set(defined) | set(known) | guarded | set(PLUGIN_COMMANDS) | set(ENGINE_EXTRA)
     out, seen = [], set()
     for n, line in called:
         if n not in have and n not in seen:

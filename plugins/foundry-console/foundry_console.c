@@ -5161,6 +5161,45 @@ static int MERC_PLUGIN_CALL cmd_player_hit(void *ud, uint32_t L)
     return 1;
 }
 
+/* 0.494: Foundry_Sees(watcher, target, metres, cone, close): the distance
+ * when `watcher` faces `target` within `metres` (default 25) and within
+ * `cone` degrees (default 120: 60 either side of the way it faces), or
+ * within `close` metres (default 4) whichever way it faces; nothing
+ * otherwise. Flat (x, z). An actor's forward is the negative of its
+ * matrix's Z row (+0xD0, +0xD8; the port reads the player's so), its
+ * position at +0xE0, +0xE8. No line of sight: walls don't block it. */
+static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t args[2] = {L, 1}, who[2] = {0, 0};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    if (top < 2) return 0;
+    for (int i = 0; i < 2; i++) {
+        args[1] = (uint32_t)(i + 1);
+        if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) who[i] = c.eax;
+        if (!who[i]) return 0;
+    }
+    double v[3] = {25, 120, 4};
+    for (int i = 0; i < 3 && i + 3 <= top; i++) {
+        args[1] = (uint32_t)(i + 3);
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 >= 0) v[i] = c.st0;
+    }
+    float m[12], tp[4];
+    if (!host->read_guest(host->context, who[0] + 0xD0u, m, 0x1C) ||
+        !host->read_guest(host->context, who[1] + 0xE0u, tp, 0xC)) return 0;
+    const double dx = (double)tp[0] - m[4], dz = (double)tp[2] - m[6], d = sqrt(dx * dx + dz * dz);
+    if (!(d <= v[0])) return 0;
+    if (d > v[2]) {
+        const double fx = -(double)m[0], fz = -(double)m[2], fl = sqrt(fx * fx + fz * fz);
+        if (!(fl > 1e-6) || d < 1e-6) return 0;
+        const double cosang = (fx * dx + fz * dz) / (fl * d);
+        if (cosang < cos(v[1] * 0.5 * 3.14159265358979 / 180.0)) return 0;
+    }
+    push_number(L, d);
+    return 1;
+}
+
 static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)
 {
     (void)ud;
@@ -6795,6 +6834,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_MoveObject", cmd_move_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_OwnerlessZone", cmd_ownerless_zone, NULL) ||
         !h->add_lua_command(h->context, "Foundry_PlayerHit", cmd_player_hit, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Sees", cmd_sees, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ActorTemplate", cmd_actor_template, NULL) ||

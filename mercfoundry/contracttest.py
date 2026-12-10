@@ -225,6 +225,7 @@ class ContractGame(Game):
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
+        self.sees = set()           # 0.494: actors that see the player (Foundry_Sees)
         self.calls = []             # (name, args) of the calls the checks look at
         self.stubbed_calls = {}
         self.missing_text = set()
@@ -520,6 +521,7 @@ class ContractGame(Game):
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
             "Foundry_Log": flog,
+            "Foundry_Sees": lambda a=None, *_: ((5.0,) if _s(a) in G.sees else ()),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
                 (_s(a) in G.player_hits[int(since or 0):],)),
@@ -836,6 +838,11 @@ def _visit_moments(g):
     near everyone a "near" moment (or a verify target) waits on."""
     for z in g.player_events(MOMENT_ZONES):
         g.enter("player0", z)
+    # 0.494: everyone a "spotted:" moment watches sees the player
+    near = _tbl(g.mission_globals().get("tFoundryNear")) if g.mission is not None else None
+    for n in _items(near) if near else []:
+        if isinstance(n, LuaTable) and _s(n.get("kind")) == "spotted" and truthy(n.get("watching")):
+            g.sees |= {_s(a) for a in _items(n.get("members"))}
     for e in list(g.events.values()):
         if e["kind"] == "Event_ActorToActorProximity" and e["args"]:
             a = [_s(x) for x in e["args"][:2]]

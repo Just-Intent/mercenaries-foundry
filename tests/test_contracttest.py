@@ -192,6 +192,23 @@ class ContractTestTests(unittest.TestCase):
         self.assertNotIn("post_MissionComplete", g.flags)
         self.assertIn("foundry2 (defend) starts", " ".join(g.notes))
 
+    def test_spotted_moment(self):
+        # 0.494: a squad member seeing the player is a moment (here a radio line)
+        doc = dict(DOC, radio=[{"when": "spotted:25:house:Guards", "text": "They saw you!"}])
+        src = missions.objectives_script("sw_sk30", doc, lambda n: ["tank1"], [], lambda z: [1.0, 2.0, 3.0])
+        self.assertIn("{ kind = 'spotted', key = '25:house:Guards', metres = 25, cb = 'foundry_Near1', "
+                      "members = { 'tank1' } }", src)
+        self.assertIn("local d = Foundry_Sees(a, 'player0', n.metres, 120, 4)", src)
+        scripts, world = build(doc)
+        scripts[name_hash("sw_sk30")] = src
+        rep = self.run_one(scripts, world)
+        steps = " | ".join(rep.steps)
+        self.assertIn("spotted: tank1 saw the player at 5 m", steps)
+        self.assertIn("player spotted: 25:house:Guards", steps)
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_sk30", dict(DOC, radio=[{"when": "spotted:house:Guards", "text": "x"}]),
+                                       lambda n: ["tank1"])
+
     def test_attacked_fail(self):
         # 0.493: the player's hit on one of them fails it; nothing else does
         doc = dict(DOC, fail=[{"type": "attacked", "targets": ["doc"]}])
