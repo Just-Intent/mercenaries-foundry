@@ -4699,11 +4699,19 @@ static int MERC_PLUGIN_CALL cmd_map_airstrike_reaction(void *ud, uint32_t L)
 {
     (void)ud;
     uint32_t args[2] = {L, 1};
-    int on = (int)lua_call(MF_FN_lua_gettop, 1, args) < 1 || lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
-    uint8_t b = on ? 0 : 1;
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    int on = top < 1 || lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
+    int everyone = 0;
+    if (top >= 2) {      /* 0.486: (false, true): every human, not only the player */
+        args[1] = 2;
+        everyone = lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
+        args[1] = 1;
+    }
+    uint8_t b = on ? 0 : everyone ? 2 : 1;
     host->write_guest(host->context, 0x87BF04u, &b, 1);
-    host->log(host->context, on ? "map airstrike reaction: the game's (the player ducks)"
-                                : "map airstrike reaction: off for the player until the next level loads");
+    host->log(host->context, on ? "map airstrike reaction: the game's (everyone ducks)"
+                                : everyone ? "map airstrike reaction: off for every human until the next level loads"
+                                           : "map airstrike reaction: off for the player until the next level loads");
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
 }

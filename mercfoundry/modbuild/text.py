@@ -447,13 +447,16 @@ def _write_map_templates(data, result):
         data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
         result.changes.append(f"maps/{m}.json: {len(swaps)} game templates spawn with the map's own properties there "
                               f"({', '.join(f'{t} as {to}' for t, to in swaps)}), in place with Foundry Console")
-    for attr, key, command, what in (
+    for attr, key, command, what, *args in (
             ("map_no_fines", "collateral_fines", "Foundry_MapFines", "no fine for deaths the player causes there"),
             # 0.443: "allied_fines": false, no fine for killing the Allies
             ("map_no_allied_fines", "allied_fines", "Foundry_MapAlliedFines", "no fine for killing the Allies there"),
             # 0.474: "player": {"airstrike_reaction": false}
             ("map_no_strike_duck", "player", "Foundry_MapAirstrikeReaction",
-             "the player doesn't duck or slow down near airstrikes there")):
+             "the player doesn't duck or slow down near airstrikes there"),
+            # 0.486: "ai": {"airstrike_reaction": false}: no human ducks there
+            ("map_no_ai_strike_duck", "ai", "Foundry_MapAirstrikeReaction",
+             "no one ducks for airstrikes there (the player and every AI)", "TRUE")):
         for m in sorted(getattr(data, attr, ())):
             master = data.find_added(name_hash(m), SCRIPT)
             if master is None:
@@ -465,7 +468,7 @@ def _write_map_templates(data, result):
                 raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"{key}\"")
             at = text.index("\n", at) + 1
             nl = "\r\n" if "\r\n" in text else "\n"
-            call = f"if {command} then{nl}{command}(FALSE){nl}end{nl}"
+            call = f"if {command} then{nl}{command}({', '.join(['FALSE'] + args)}){nl}end{nl}"
             data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
             result.changes.append(f"maps/{m}.json: {what}, with Foundry Console")
     # 0.483: "civilian_deaths" (Foundry_MapCivilianMood)

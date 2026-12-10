@@ -837,8 +837,17 @@ def post_markers(asset_id, doc):
     for i, o in enumerate(doc.get("objectives") or [], 1):
         p = o.get("post") if isinstance(o, dict) else None
         if o.get("type") == "defend" and isinstance(p, list) and len(p) == 3 and not o.get("post_path"):
+            # 0.486: turned toward "watch" (a placed object's yaw is the heading),
+            # as retail's film markers face the action: the journalist's
+            # MoveToActor ..., 3 ends facing the way the marker does
+            # (sw_allies5 sets no yaw), and a yaw of 0 left Gaza's reporter
+            # filming along +z
+            w, yaw = o.get("watch"), 0.0
+            if isinstance(w, list) and len(w) == 3 and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) for v in w):
+                yaw = round(math.degrees(math.atan2(float(w[0]) - float(p[0]), float(w[2]) - float(p[2]))), 1)
             out.append({"from": POST_MARKER_FROM, "name": post_path_name(asset_id, i),
-                        "position": [float(v) for v in p], "yaw": 0})
+                        "position": [float(v) for v in p], "yaw": yaw})
     return out
 
 
@@ -878,7 +887,7 @@ def _post(asset_id, i, o, objectives, zone_centre):
         # the way from the post to it as a heading (0 along +z, 90 along +x),
         # and an actor's yaw for it (180 - heading: missions.player_yaw)
         heading = math.degrees(math.atan2(at[0] - x, at[2] - z))
-        out += f", wyaw = {player_yaw(heading):.1f}"
+        out += f", wyaw = {player_yaw(heading):.1f}, wx = {at[0]:.2f}, wz = {at[2]:.2f}"
     clip = o.get("film_clip", FILM_CLIP)
     if clip is not False:
         if not isinstance(clip, str) or not clip:
@@ -2820,6 +2829,28 @@ foundry_Note(o.name .. ': ' .. a .. ' ' .. foundry_PostM(foundry_PostD2(a, o.pos
   .. (o.ppath and ('PathMove ' .. o.ppath) or ('MoveToActor ' .. o.pmark))
   .. (h and '' or ', order refused') .. (o.pmark and not Utility_DoesActorExist(o.pmark) and ', the marker is missing' or '') .. ')')
 end
+-- 0.486: the yaw that faces "watch" from where they film (an actor: where it is now)
+function foundry_PostYaw(o, j)
+local yaw = o.wyaw
+local p = foundry_PostSpot(o, j)
+if o.wactor and Utility_DoesActorExist(o.wactor) and math and math.atan2 then
+local wx, wy, wz = Actor_GetPosition(o.wactor)
+if wx then yaw = 180 - math.deg(math.atan2(wx - p[1], wz - p[3])) end
+elseif o.wx and o.spot[j] and math and math.atan2 then
+yaw = 180 - math.deg(math.atan2(o.wx - p[1], o.wz - p[3]))
+end
+return yaw
+end
+function foundry_PostYawNote(a, yaw)
+if not yaw then return ' (no "watch")' end
+local cur = Actor_GetYaw and Actor_GetYaw(a)
+return ', yaw ' .. foundry_Deg(cur) .. ' (wanted ' .. foundry_Deg(yaw) .. ')'
+end
+function foundry_Deg(v)
+if not v then return '?' end
+if math and math.floor then return tostring(math.floor(v + 0.5)) end
+return tostring(v)
+end
 function foundry_PostTick(o, aboard)
 if o.back then return true end
 o.at, o.spot, o.orderAt = o.at or {{}}, o.spot or {{}}, o.orderAt or {{}}
@@ -2879,15 +2910,27 @@ if o.at[j] ~= 'film' then
 o.at[j] = 'film'
 Ai_CommandClearAll(a)
 Ai_CommandQueue(a, 'Wait', 'hiPri')
-local yaw = o.wyaw
-local p = foundry_PostSpot(o, j)
-if o.wactor and Utility_DoesActorExist(o.wactor) and math and math.atan2 then
-local wx, wy, wz = Actor_GetPosition(o.wactor)
-if wx then yaw = 180 - math.deg(math.atan2(wx - p[1], wz - p[3])) end
-end
+local yaw = foundry_PostYaw(o, j)
 if yaw then Actor_SetYaw(a, yaw) end
 if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
-foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming'))
+foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
+             .. foundry_PostYawNote(a, yaw))
+else
+-- 0.486: still facing what they film (the AI may turn them to the player
+-- or a threat): turned back when more than 15 degrees off, each second
+local yaw = foundry_PostYaw(o, j)
+local cur = yaw and Actor_GetYaw and Actor_GetYaw(a)
+if cur and math and math.mod and math.abs then
+local off = math.abs(math.mod(cur - yaw + 540, 360) - 180)
+if off > 15 then
+Actor_SetYaw(a, yaw)
+o.turns = (o.turns or 0) + 1
+if o.turns <= 20 then
+foundry_Note(o.name .. ': ' .. a .. ' turned back to film (yaw ' .. foundry_Deg(cur) .. ', wanted '
+             .. foundry_Deg(yaw) .. ')')
+end
+end
+end
 end
 else
 away = true

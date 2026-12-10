@@ -1325,17 +1325,17 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], lambda z: None)
         self.assertEqual(luacheck.check(src), [])
         self.assertIn("post = { 10.00, 0.00, 20.00 }, pmark = 'foundry_post_sw_sk30_2', pspeed = 1, wyaw = 90.0, "
-                      "clip = 'all_american_ub_law_upright_aim_idle', veh = 'car', backin = true", src)
+                      "wx = 20.00, wz = 20.00, clip = 'all_american_ub_law_upright_aim_idle', veh = 'car', backin = true", src)
         # 0.479: the post is a copy of retail's journalist's filming spot, run to with MoveToActor
         self.assertEqual(missions.post_markers("sw_sk30", doc),
                          [{"from": "allies5_dropoff1_film", "name": "foundry_post_sw_sk30_2",
-                           "position": [10.0, 0.0, 20.0], "yaw": 0}])
+                           "position": [10.0, 0.0, 20.0], "yaw": 90.0}])   # 0.486: facing "watch"
         self.assertIn("Ai_CommandQueue(a, 'MoveToActor', o.pmark, o.pspeed, 3, 'hiPri')", src)
         # facing +z is yaw 180 (180 - heading); a zone's centre; an actor at run time; no clip; own path
         o = dict(doc["objectives"][1], watch=[10, 0, 50], film_clip=False, back_in=False, post_path="p_mine")
         src = missions.objectives_script("sw_sk30", dict(doc, objectives=[doc["objectives"][0], o]), lambda n: [], [],
                                          lambda z: None)
-        self.assertIn("ppath = 'p_mine', pspeed = 1, wyaw = 180.0, veh = 'car' }", src)
+        self.assertIn("ppath = 'p_mine', pspeed = 1, wyaw = 180.0, wx = 10.00, wz = 50.00, veh = 'car' }", src)
         self.assertEqual(missions.post_markers("sw_sk30", dict(doc, objectives=[o])), [])
         o = dict(doc["objectives"][1], watch="lz", vehicle="van")
         src = missions.objectives_script("sw_sk30", dict(doc, objectives=[o]), lambda n: [], [], lambda z: [10.0, 0, 0])

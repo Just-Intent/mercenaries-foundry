@@ -694,9 +694,16 @@ def _apply_maps(data, folder, result):
         # go), with Foundry Console (Foundry_MapAi)
         ai = mdoc.get("ai")
         if ai is not None:
-            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies", "hibernation"}:
+            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies", "hibernation", "airstrike_reaction"}:
                 raise ValueError(f"{where}: \"ai\" is {{\"budget_ms\": 1 to 50, \"bodies\": 0 to 1000, "
-                                 f"\"hibernation\": metres}}")
+                                 f"\"hibernation\": metres, \"airstrike_reaction\": false}}")
+            # 0.486: "airstrike_reaction": false, no one ducks for airstrikes there
+            # (Foundry_MapAirstrikeReaction(FALSE, TRUE): every human, the player too)
+            if ai.get("airstrike_reaction", True) not in (True, False):
+                raise ValueError(f"{where}: \"ai\" \"airstrike_reaction\" is false (no one ducks) or true (the game's)")
+            if ai.get("airstrike_reaction") is False:
+                data.map_no_ai_strike_duck = getattr(data, "map_no_ai_strike_duck", set())
+                data.map_no_ai_strike_duck.add(name.lower())
             # 0.473: "hibernation": every layer's squads on this map (layers.py)
             from .. import encounters as _enc
             _enc._hibernation({"hibernation": ai.get("hibernation")}, {}, f"{where}: \"ai\"")
@@ -1044,7 +1051,8 @@ def _apply_maps(data, folder, result):
                     or name.lower() in getattr(data, "map_ai", {}) \
                     or name.lower() in getattr(data, "map_civilian_mood", {}) \
                     or mdoc.get("music") \
-                    or name.lower() in getattr(data, "map_no_strike_duck", set()):
+                    or name.lower() in getattr(data, "map_no_strike_duck", set()) \
+                    or name.lower() in getattr(data, "map_no_ai_strike_duck", set()):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
                                     gates=getattr(data, "layer_gates", {}), tunnels=tunnels, back=back,

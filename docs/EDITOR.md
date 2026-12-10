@@ -1026,9 +1026,17 @@ changing the game's anywhere else (these are files, not editor tools yet):
   `Foundry_OwnerlessZone(x, z)` just before `Mission_SpawnAirstrike(template,
   x, y, z, yaw)`. For 45 s, damage without an attacker (explosions) within
   150 m of x, z is nobody's: the game no longer guesses who did it (0x141E0,
-  which charged the player), so no grudge, kill mood or fine. Optional
+  which charged the player), so no grudge, kill mood or fine. From 0.486 the
+  victim's position decides (0.483 read a field explosions don't fill, so it
+  never matched), and explosion damage is nobody's there even when it names
+  an attacker; the log's "damage in ownerless zone" lines show each. Optional
   arguments: `Foundry_OwnerlessZone(x, z, radius, seconds)`. Up to 7 zones at
   once; the player's own explosions inside one in that time are nobody's too.
+- **No one ducks for airstrikes** (0.486): `maps/<name>.json` `"ai":
+  {"airstrike_reaction": false}`: no human there plays the airstrike duck
+  (the player and every AI; Foundry Console:
+  `Foundry_MapAirstrikeReaction(false, true)`, logs "airstrike reaction
+  skipped" lines).
 - **AI time and the dead** (0.472): `maps/<name>.json` `"ai": {"budget_ms":
   12, "bodies": 60}`: the AI scheduler's time a frame (the game's 5 ms: past
   it AIs think less often) and how many dead stay, on screen or off (the
