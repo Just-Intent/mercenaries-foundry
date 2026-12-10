@@ -1059,6 +1059,21 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                     row += f", far = {float(far):g}, fartext = {_lua_str(far_key(asset_id, i))}"
                     if fail_s:
                         row += f", farfail = {float(fail_s):g}, farlost = {_lua_str(far_key(asset_id, i) + '.lost')}"
+                cu = o.get("catch_up")
+                if cu is not None and cu is not False:
+                    # 0.485: the engine's Follow lets them fall behind; one too far
+                    # back runs to the player (MoveToActor), then follows again
+                    if cu is True:
+                        cu = {}
+                    if not isinstance(cu, dict) or set(cu) - {"beyond", "speed", "every"}:
+                        raise ValueError(f"objective {i}: \"catch_up\" is true or {{\"beyond\": metres, "
+                                         f"\"speed\": 0 to 1, \"every\": seconds}}")
+                    beyond, speed, every = cu.get("beyond", 10), cu.get("speed", 1), cu.get("every", 3)
+                    for k, v, top in (("beyond", beyond, 500), ("speed", speed, 1), ("every", every, 60)):
+                        if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 < v <= top:
+                            raise ValueError(f"objective {i}: \"catch_up\" \"{k}\" is above 0, up to {top}"
+                                             + (" (1: a run)" if k == "speed" else ""))
+                    row += f", cbeyond = {float(beyond):g}, cspeed = {float(speed):g}, cevery = {float(every):g}"
             row = f"{{ {row} }}"
         elif kind == "kill":
             # how many of some kinds of thing die (by model: Event_OdfHitPointsLessThan, as retail's
@@ -2244,6 +2259,7 @@ if not o.inZone[Utility_GetActorAsInt(a)] and Utility_DoesActorExist(a) and Acto
 and foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end
 end
 if o.far then foundry_FarCheck(o) end
+if o.cbeyond then foundry_CatchUp(o) end
 end
 end
 if waiting and not bFoundryOver then bFoundryEscortTick = true Event_RelativeTimer('foundry_EscortTick', 'b', 1.0) end
@@ -3792,6 +3808,54 @@ end
 elseif o.farSince then
 o.farSince = nil
 foundry_Note(o.name .. ': back with them')
+end
+end
+-- Escort "catch_up" (0.485): one still on the way, alive and on foot, more
+-- than cbeyond metres from the player runs to them (MoveToActor at cspeed),
+-- asked again after cevery seconds without getting 2 m closer; back within
+-- half of that (4 m at least) they follow again (the Follow default).
+function foundry_CatchUp(o)
+if not o.cu then o.cu = {} end
+local now = Mission_GetTime()
+for j, a in ipairs(o.targets) do
+local k = Utility_GetActorAsInt(a)
+local c = o.cu[k]
+if not o.inZone[k] and Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Ai_IsPassenger(a) then
+local d = Utility_GetDistanceBetweenActors(a, 'player0')
+if d then
+local sD = tostring(math and math.floor and math.floor(d) or d)
+if c then
+local near = o.cbeyond * 0.5
+if near < 4 then near = 4 end
+if d <= near then
+o.cu[k] = nil
+Ai_CommandClearAll(a)
+Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
+foundry_Note(o.name .. ': ' .. tostring(a) .. ' caught up (' .. sD .. ' m), following')
+elseif now - c.t >= o.cevery then
+if d > c.d - 2 then
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'MoveToActor', 'player0', o.cspeed, 3, 'hiPri')
+c.n = c.n + 1
+if c.n <= 20 then foundry_Note(o.name .. ': ' .. tostring(a) .. ' still ' .. sD .. ' m behind, asked again') end
+end
+c.t, c.d = now, d
+end
+elseif d > o.cbeyond then
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'MoveToActor', 'player0', o.cspeed, 3, 'hiPri')
+o.cu[k] = { t = now, d = d, n = 1 }
+foundry_Note(o.name .. ': ' .. tostring(a) .. ' ' .. sD .. ' m behind, catching up')
+end
+end
+elseif c then
+o.cu[k] = nil
+-- aboard now (in the zone or dead: nothing): following again for when they get out
+if not o.inZone[k] and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+Ai_CommandClearAll(a)
+Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
+end
+end
 end
 end
 -- Defend "bar" (0.438): their health, as retail's bar.

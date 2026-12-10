@@ -392,6 +392,11 @@ New objectives and options:
 - Escort's `"too_far": 80`: further than that many metres from the farthest of them still on the way shows
   `"far_text"`; with `"far_fail": 20`, that many seconds away fails it (`"far_lost"`, default "You left them
   behind.").
+- Escort's `"catch_up": {"beyond": 10, "speed": 1, "every": 3}` (0.485; `true` for those defaults): the
+  engine's Follow lets them fall behind, so one still on the way, alive and on foot, more than `"beyond"`
+  metres from the player runs to them (`MoveToActor` at `"speed"`, 1 a run), asked again every `"every"`
+  seconds while not getting 2 m closer; within half of `"beyond"` (4 m at least) they follow again. Each order
+  is a mission-log note ("catching up", "asked again", "caught up").
 - Defend's `"bar": true` (or a label, default "Health"): their hit points as retail's bar (`[bar%02d]`).
 - Fast's `"scaled": true`: the bonus paid is scaled by the share of its time left (retail's sw_allies5).
 - 0.440: `"either": true` on a main objective: it and the main objective before it start together, and the first

@@ -269,6 +269,18 @@ class ContractTestTests(unittest.TestCase):
                      "the vehicle stands at the post, tank1 gets out again", "foundry2 done"):
             self.assertIn(line, steps)
 
+    def test_escort_catch_up(self):
+        # 0.485: one far behind runs to the player, then follows again
+        doc = {"objectives": [{"type": "escort", "text": "Bring him", "targets": ["doc"], "zone": "lz",
+                               "catch_up": {"beyond": 10}}]}
+        scripts, world = build(doc)
+        with unittest.mock.patch.object(ct.ContractGame, "ESCORT_FAR", True):
+            rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("doc 30 m behind, catching up", "doc caught up (2 m), following", "COMPLETE"):
+            self.assertIn(line, steps)
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

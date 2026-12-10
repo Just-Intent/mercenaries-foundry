@@ -1262,6 +1262,21 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertEqual(strings["sw.sk30.obj.foundry1.far"], missions.FAR_TEXT)
         self.assertEqual(strings["sw.sk30.obj.foundry2.bar"], "[yellow]Health:[n][bar%02d]")
 
+    def test_escort_catch_up(self):
+        """0.485: "catch_up" on an escort: its row, the tick's call, and bad values refused."""
+        from mercfoundry import luacheck
+        src = self.script(objectives=[{"type": "escort", "text": "e", "targets": ["v"], "zone": "lz",
+                                       "catch_up": {"beyond": 12, "speed": 0.8}}])
+        self.assertIn("cbeyond = 12, cspeed = 0.8, cevery = 3", src)
+        self.assertIn("if o.cbeyond then foundry_CatchUp(o) end", src)
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("cbeyond = 10, cspeed = 1, cevery = 3", self.script(objectives=[
+            {"type": "escort", "text": "e", "targets": ["v"], "zone": "lz", "catch_up": True}]))
+        for bad in ({"beyond": 0}, {"speed": 2}, {"far": 3}, "yes"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "catch_up"):
+                self.script(objectives=[{"type": "escort", "text": "e", "targets": ["v"], "zone": "lz",
+                                         "catch_up": bad}])
+
     def test_clear_squad(self):
         """0.471: a squad's survivors removed quietly, none near or in front of the player."""
         from mercfoundry import luacheck

@@ -221,6 +221,7 @@ class ContractGame(Game):
         self.zones = {}             # actor -> {zones it's in}
         self.near = set()           # actors the player is near
         self.positions = {}         # 0.475: actor -> (x, y, z), where a command took them
+        self.near_player = set()    # 0.485: brought to the player (ESCORT_FAR)
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.calls = []             # (name, args) of the calls the checks look at
@@ -513,6 +514,8 @@ class ContractGame(Game):
             "Player_AdjustMoney": adjust_money,
             "Actor_Remove": remove, "Mission_Spawn": spawn,
             "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
+            "Utility_GetDistanceBetweenActors": lambda a=None, b=None, *_: (
+                ((2.0 if _s(a) in G.near_player else 30.0),) if G.ESCORT_FAR else ()),
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
             "Foundry_Log": flog,
@@ -649,6 +652,9 @@ class ContractGame(Game):
     STALL_MOVES = False
     HONK_AT_FILM = False
     DRIVE_OFF_AT_FILM = False   # 0.481: the vehicle leaves once they film, back 20 s later
+    # 0.485, for tests: everyone starts 30 m from the player until a MoveToActor
+    # to the player brings them to 2 m (an escort's "catch_up")
+    ESCORT_FAR = False
 
     def ai_command(self, lua, args):
         args = list(args)
@@ -663,6 +669,9 @@ class ContractGame(Game):
             self.next_handle += 1
         if cmd == "exit":
             at(1.0, lambda: self.get_out(who))
+        elif cmd == "movetoactor" and len(args) > 2 and _s(args[2]).lower() == "player0" and self.ESCORT_FAR:
+            self.calls.append(("catch up", (who,)))
+            at(self.AI_MOVE_SECONDS, lambda: self.near_player.add(who))
         elif cmd in ("pathmove", "movetoactor") and len(args) > 2:
             # 0.479: a defend post's marker (MoveToActor) or its own path
             path = _s(args[2]).lower()
