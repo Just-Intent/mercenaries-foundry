@@ -1043,7 +1043,9 @@ changing the game's anywhere else (these are files, not editor tools yet):
   {"airstrike_reaction": false}`: no human there plays the airstrike duck
   (the player and every AI; Foundry Console:
   `Foundry_MapAirstrikeReaction(false, true)`, logs "airstrike reaction
-  skipped" lines).
+  skipped" lines). From 0.489 it (and `"player": {"airstrike_reaction":
+  false}`) also stops the strikes' slow motion: the game clock no longer
+  drops to half speed near one ("slow motion skipped" lines).
 - **AI time and the dead** (0.472): `maps/<name>.json` `"ai": {"budget_ms":
   12, "bodies": 60}`: the AI scheduler's time a frame (the game's 5 ms: past
   it AIs think less often) and how many dead stay, on screen or off (the
