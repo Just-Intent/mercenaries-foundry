@@ -144,6 +144,7 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
     # scripts it runs
     _load_copied_model_textures(data, result)
     _usable_chairs(data, result)
+    _map_cue_subtitles(data, result)
     _write_map_text(data, result)
     _write_map_templates(data, result)
     _write_map_cues(data, result)
@@ -212,7 +213,7 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
 
 # names from the build's other parts (imported last: the parts use each other)
 from ._base import (_Data, ARCHIVES, check_requires, project_name, SCRIPT)  # noqa: E402
-from .text import (_write_like_lists, _write_map_cues, _write_map_templates, _write_map_text, _write_shops)  # noqa: E402
+from .text import (_map_cue_subtitles, _write_like_lists, _write_map_cues, _write_map_templates, _write_map_text, _write_shops)  # noqa: E402
 from .scripts import (_check_lua, _check_new_scripts)  # noqa: E402
 from .objects import (_map_doc, _write_locked)  # noqa: E402
 from .contracts import (_apply_contracts, _apply_deck_mails, _apply_hq_sequence, _apply_map_layers,

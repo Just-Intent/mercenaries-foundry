@@ -482,6 +482,33 @@ class MapVoicesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "as <bank>.<cue>"):
             modbuild.map_voice_pairs("m", {"aso.541403aso": "gz"}, _Lib(), self.NEW)
 
+    def test_subtitles_follow_and_like_maps_inherit(self):
+        # 0.477: vo.<game cue> shows the map's cue's text there; a "like" map
+        # (and a contract's play map) plays its other's voices too
+        from types import SimpleNamespace
+        from unittest import mock
+        from mercfoundry.modbuild import text as T
+        data = SimpleNamespace(map_voices={"gaza": ("maps/gaza.json", {"aso.541403aso": "aso.other"})},
+                               sound_library=_Lib(), sound_new={"aso": {"other": ("other", b"", "m", "f")}},
+                               new_maps={"gaza", "gaza_tunnels"}, map_likes={"gaza_tunnels": "gaza"},
+                               map_text={"gaza_tunnels": {}})
+        got = {}
+        strings = {"vo.aso.541403aso": "Retail line", "vo.aso.other": "Gaza line"}
+        with mock.patch.object(T, "game_strings", lambda d: strings), \
+                mock.patch.object(T, "_map_strings", lambda d, m, e, w: got.setdefault(m, {}).update(e) or len(e)):
+            pairs = T._map_cue_pairs(data)
+            self.assertEqual(pairs["gaza_tunnels"][1], [("aso.541403aso", "aso.other")])
+            T._map_cue_subtitles(data, SimpleNamespace(changes=[]))
+        self.assertEqual(got["gaza"], {"vo.aso.541403aso": "Gaza line"})
+        self.assertEqual(got["gaza_tunnels"], {"vo.aso.541403aso": "Gaza line"})
+        # the map's own text for it wins
+        data.map_text = {"gaza": {"vo.aso.541403aso": ("vo.aso.541403aso", "x")}}
+        got.clear()
+        with mock.patch.object(T, "game_strings", lambda d: strings), \
+                mock.patch.object(T, "_map_strings", lambda d, m, e, w: got.setdefault(m, {}).update(e) or len(e)):
+            T._map_cue_subtitles(data, SimpleNamespace(changes=[]))
+        self.assertNotIn("gaza", got)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -350,22 +350,59 @@ def map_voice_pairs(where, voices, lib, new_cues):
     return pairs
 
 
+def _map_cue_pairs(data):
+    """{map: (where, [(game cue, cue played instead)])}: each new map's
+    "voices", and (0.477) a "like" map's or a contract's play map's other's
+    (its own winning), as map text does (_text_parents)."""
+    maps = getattr(data, "map_voices", {})
+    if not maps:
+        return {}
+    lib = getattr(data, "sound_library", None)
+    if lib is None:
+        from .. import sounds
+        lib = sounds._library(data)
+    new_cues = {b: {k: v[0] for k, v in cues.items()} for b, cues in getattr(data, "sound_new", {}).items()}
+    out = {m: (where, map_voice_pairs(where, voices, lib, new_cues)) for m, (where, voices) in maps.items()}
+    for child, parent in _text_parents(data).items():
+        if parent in out:
+            where, pairs = out.get(child, (out[parent][0], []))
+            mine = {a.lower() for a, _ in pairs}
+            out[child] = (where, pairs + [(a, b) for a, b in out[parent][1] if a.lower() not in mine])
+    return out
+
+
+def _map_cue_subtitles(data, result):
+    """0.477: a cue a map's "voices" plays instead shows its own subtitle
+    there: the game shows vo.<the cue asked for> (Gaza's Fiona saying her own
+    line under retail's "Agent Mitchell Buford isn't going to be happy about
+    this"), so vo.<the game's cue> becomes vo.<the map's cue>'s text on that
+    map, unless the map's text already sets it. Before _write_map_text."""
+    pairs = _map_cue_pairs(data)
+    if not pairs:
+        return
+    have = game_strings(data)
+    lower = {k.lower(): k for k in have}
+    for m, (where, cues) in sorted(pairs.items()):
+        if m not in getattr(data, "new_maps", set()):
+            continue
+        done = {k for k in (getattr(data, "map_text", {}).get(m) or {})}
+        edits = {}
+        for a, b in cues:
+            src = lower.get(f"vo.{b}".lower())
+            if src and f"vo.{a}".lower() not in done:
+                edits[f"vo.{a}"] = have[src]
+        if edits:
+            _map_strings(data, m, edits, where)
+            result.changes.append(f"{where}: {len(edits)} of its voices' subtitles shown in place of the game's on {m}")
+
+
 def _write_map_cues(data, result):
     """After every step: a new map with "voices" has its master script's
     ScriptInit give Foundry Console the cues to play in place of the game's
     while it's loaded (Foundry_MapCues; forgotten on the next level load;
     without Foundry Console the game's own)."""
     from .. import missions
-    maps = getattr(data, "map_voices", {})
-    if not maps:
-        return
-    lib = getattr(data, "sound_library", None)
-    if lib is None:
-        from .. import sounds
-        lib = sounds._library(data)
-    new_cues = {b: {k: v[0] for k, v in cues.items()} for b, cues in getattr(data, "sound_new", {}).items()}
-    for m, (where, voices) in sorted(maps.items()):
-        pairs = map_voice_pairs(where, voices, lib, new_cues)
+    for m, (where, pairs) in sorted(_map_cue_pairs(data).items()):
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:
             raise ValueError(f"{where}: no master script for its \"voices\"")

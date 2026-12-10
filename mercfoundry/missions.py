@@ -2173,12 +2173,25 @@ mission_RemoveObjective(o.name)
 end
 function foundry_Died(aActor)
 if tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"
-local w = tFoundryWatch[Utility_GetActorAsInt(aActor)]
-if not w then return end
+local id = Utility_GetActorAsInt(aActor)
+local w = tFoundryWatch[id]
+if w then
 if w.kind == 'escort' then foundry_EscortLost(w, aActor)
 elseif w.kind == 'defend' then foundry_DefendLost(w)
-elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) end
-elseif not w.off then foundry_FailCond(w) end
+elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) return end
+elseif not w.off then foundry_FailCond(w) return end
+end
+-- 0.477: a "dies" fail condition on them too: the watch holds one thing per
+-- actor, and an objective on the same person (a board, once done) took its
+-- place, so their death no longer failed the contract (Gaza's sw_china21 officer)
+if bFoundryOver then return end
+for i, f in ipairs(tFoundryFail) do
+if f.kind == 'dies' and f ~= w and f.armed and not f.off then
+for j, a in ipairs(f.targets) do
+if Utility_GetActorAsInt(a) == id then foundry_FailCond(f) return end
+end
+end
+end
 end
 function foundry_TimeUp(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT then return end

@@ -260,7 +260,7 @@ class MissionTests(unittest.TestCase):
             missions.objectives_script("sw_allies11", dict(doc, objectives=[dict(doc["objectives"][1], label="yes")]),
                                        lambda squad: [], (), lambda z: [1, 2, 3])
         self.assertIn("Event_ActorInBoundary('foundry_Delivered', 'b', o.vehicle, o.zone, true)", lua)
-        self.assertIn("elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) end", lua)
+        self.assertIn("elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) return end", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["sw.allies11.obj.foundry2.lost"], "The vehicle was destroyed.")

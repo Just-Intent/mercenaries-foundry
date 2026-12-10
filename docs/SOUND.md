@@ -66,7 +66,28 @@ greetings `chat_fgrt`, `ngrt`, `ugrt`, `hgrt` read as friendly, neutral,
 unfriendly, hostile).
 
 A map can have voices of its own: `"voices"` in its map file plays the mod's
-recordings in place of the game's cues there (EDITOR.md).
+recordings in place of the game's cues there (EDITOR.md). From 0.477 the
+subtitle follows: the game shows `vo.<the cue it asked for>`, so on that map
+`vo.<game cue>` shows the text of `vo.<your cue>` (give it in `text/*.json`),
+unless the map's own text sets `vo.<game cue>`. A map with `"like"` (and a new
+map a contract plays on) plays its other map's voices too, its own winning.
+
+Lines the game's own scripts say on any map, whatever the contract (retail
+`mission.lua`): when a contract's faction turns hostile the contract is
+cancelled with Fiona's line for that faction and a reason under "CONTRACT
+CANCELLED". A new map with other factions wants its own:
+
+| Faction | Fiona (cue) | Her line | Reason (text key) | Its text |
+|---|---|---|---|---|
+| allies | `fio.xfio122` | Colonel Garrett isn't going to be happy about this. | (none) | |
+| china | `fio.xfio123` | Colonel Zhou Peng isn't going to be happy about this. | `vo.fio.xfio108` | The Chinese are now hostile towards you. |
+| sk | `fio.xfio124` | Agent Mitchell Buford isn't going to be happy about this. | `vo.fio.xfio109` | The South Koreans are now hostile towards you. |
+| mafia | `fio.xfio125` | Sergei isn't going to be happy about this. | `vo.fio.xfio110` | The Russians are now hostile towards you. |
+| mafia (a contract numbered nw_mafia4 to 6) | `fio.xfio126` | Josef isn't going to be happy about this. | `vo.fio.xfio110` | |
+
+The reasons take `text/*.json` `{"map": ..., "strings": {...}}`; Fiona's lines
+the map's `"voices"` (`{"fio.xfio124": "fio.<yours>"}`), whose subtitles then
+follow. A contract with `"keep_if_hostile"` isn't cancelled at all.
 
 ## Replacing and adding sounds in a mod
 

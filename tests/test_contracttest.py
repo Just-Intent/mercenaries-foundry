@@ -191,6 +191,17 @@ class ContractTestTests(unittest.TestCase):
         self.assertNotIn("post_MissionComplete", g.flags)
         self.assertIn("foundry2 (defend) starts", " ".join(g.notes))
 
+    def test_dies_fail_on_someone_boarded(self):
+        # 0.477: a board objective on the same person took the "dies" fail's
+        # place in the watch: once aboard, their death didn't fail the contract
+        doc = {"objectives": [{"type": "board", "text": "In", "targets": ["doc"]},
+                              {"type": "goto", "text": "Go", "zone": "lz"}],
+               "fail": [{"type": "dies", "targets": ["doc"]}],
+               "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "tank1"}]}
+        scripts, world = build(doc)
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+
     def test_defend_post_runs_films_and_comes_back(self):
         # 0.475 (Gaza's Eyewitness reporter): out of the vehicle, a run to the
         # post, the clock only while filming there, then back into the vehicle
