@@ -1384,6 +1384,16 @@ class AmbienceTests(unittest.TestCase):
 
 
 class MapScriptTests(unittest.TestCase):
+    def test_map_music_set(self):
+        # 0.484: "music" starts the map's music set first thing, before a contract's start
+        from mercfoundry import luacheck
+        text = modbuild.map_script("isle", {"from": "blank", "music": "ace_general"}, [], contacts=True)
+        self.assertEqual(luacheck.check(text), [])
+        self.assertLess(text.index("Audio_PlayFactionMusic('ace_general')"), text.index("foundry_isle_Mission()"))
+        self.assertNotIn("Audio_PlayFactionMusic", modbuild.map_script("isle", {"from": "blank", "music": False}, []))
+        with self.assertRaisesRegex(ValueError, "\"music\""):
+            modbuild.map_script("isle", {"from": "blank", "music": "a b"}, [])
+
     def test_medevac_by_act(self):
         # 0.481: the first medevac whose "after"/"until" holds; the default moves loc_playerstart
         from mercfoundry import luacheck

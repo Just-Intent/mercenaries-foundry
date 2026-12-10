@@ -1015,6 +1015,13 @@ changing the game's anywhere else (these are files, not editor tools yet):
   grid: each victim's template carries `mood_allies`, `mood_sk`, `mood_mafia`
   and `mood_china` (x 0.01, read by 0x128E0). Other kills are the game's; a
   `"like"` map takes it too (Foundry Console: `Foundry_MapCivilianMood`).
+- **The map's music** (0.484): `maps/<name>.json` `"music": "ace_general"`:
+  the map's music set, started first thing as every retail level does (SW's
+  global.lua plays the faction's or `"none"`, the ace maps `"ace_general"`;
+  `"ace_spades"`, a faction's name). A new map without it never starts its
+  music, and a contract's own `"music"` tracks may be silent there. It's
+  started before a contract's, so their `"start"` tracks play over it. A
+  `"like"` map takes it too; `false` for none.
 - **World airstrikes nobody called** (0.483): call
   `Foundry_OwnerlessZone(x, z)` just before `Mission_SpawnAirstrike(template,
   x, y, z, yaw)`. For 45 s, damage without an attacker (explosions) within

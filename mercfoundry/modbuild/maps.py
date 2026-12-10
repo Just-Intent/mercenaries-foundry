@@ -348,6 +348,21 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
              "bHudOutput = false",
              "Ui_EnableHud(TRUE)   -- the HUD on (a visit to an HQ room, a load or a death left it off)",
              "Utility_ReadLevelFile('\\\\TEMPLATE\\\\template_vehicles_ch2')   -- vehicle templates, as blank's"]
+    # 0.484: "music": the map's music set, started first thing as every retail
+    # level does (SW's global.lua by faction or 'none', the ace maps'
+    # StartAmbientMusic 'ace_general'); a new map never started any, and a
+    # contract's own tracks were silent there (Gaza's Tunnel Rat). Before the
+    # contract's start, so its "start" tracks play over it.
+    music = doc.get("music")
+    if music is not None:
+        if music is False:
+            pass
+        elif not isinstance(music, str) or not music or not music.replace("_", "").isalnum():
+            raise ValueError(f"maps/{name}.json: \"music\" is a music set (\"none\", \"ace_general\", "
+                             f"\"ace_spades\", a faction such as \"allies\"), or false")
+        else:
+            lines.insert(lines.index("Debug_EnableCallStack(false)"),
+                         f"Audio_PlayFactionMusic({_lua_str(music)})   -- the map's music set (\"music\")")
     # layers gated on a contract (encounters "until" / "after"): loaded only
     # while it holds; free roam here looks again (foundry_<map>_Gates)
     gates = gates or {}
@@ -1028,6 +1043,7 @@ def _apply_maps(data, folder, result):
                     or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") \
                     or name.lower() in getattr(data, "map_ai", {}) \
                     or name.lower() in getattr(data, "map_civilian_mood", {}) \
+                    or mdoc.get("music") \
                     or name.lower() in getattr(data, "map_no_strike_duck", set()):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
