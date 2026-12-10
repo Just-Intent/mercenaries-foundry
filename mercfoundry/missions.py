@@ -2761,57 +2761,105 @@ end
 -- 0.475: a defend "post": out of the vehicle, each runs to the post (PathMove
 -- on o.ppath), holds there (Wait) facing what they film with the filming
 -- clip; one knocked or led off is sent back. True while any isn't there.
-function foundry_PostAt(a, o)
+-- 0.480: where target j films: the post, or where they stalled
+function foundry_PostSpot(o, j)
+return (o.spot and o.spot[j]) or o.post
+end
+function foundry_PostD2(a, p)
 local x, y, z = Actor_GetPosition(a)
-if not x then return false end
-local dx, dz = x - o.post[1], z - o.post[3]
-return dx * dx + dz * dz < 16
+if not x then return nil end
+return (x - p[1]) * (x - p[1]) + (z - p[3]) * (z - p[3])
+end
+function foundry_PostAt(a, o, j)
+local d2 = foundry_PostD2(a, foundry_PostSpot(o, j))
+return d2 ~= nil and d2 < 16
+end
+function foundry_PostM(d2)
+if d2 and math and math.sqrt then return math.floor(math.sqrt(d2)) end
+return '?'
+end
+function foundry_PostRun(o, j, a, again)
+Ai_CommandClearAll(a)
+local h
+if o.ppath then h = Ai_CommandQueue(a, 'PathMove', o.ppath, o.pspeed, 'oneway', 'closestnode', 'hiPri')
+else h = Ai_CommandQueue(a, 'MoveToActor', o.pmark, o.pspeed, 3, 'hiPri') end
+o.orderAt[j] = Mission_GetTime()
+foundry_Note(o.name .. ': ' .. a .. ' ' .. foundry_PostM(foundry_PostD2(a, o.post)) .. ' m from the post, '
+  .. (again and 'not getting closer, ordered again' or 'running to it') .. ' ('
+  .. (o.ppath and ('PathMove ' .. o.ppath) or ('MoveToActor ' .. o.pmark))
+  .. (h and '' or ', order refused') .. (o.pmark and not Utility_DoesActorExist(o.pmark) and ', the marker is missing' or '') .. ')')
 end
 function foundry_PostTick(o, aboard)
 if o.back then return true end
-o.at = o.at or {{}}
+o.at, o.spot, o.orderAt = o.at or {{}}, o.spot or {{}}, o.orderAt or {{}}
+o.runAt, o.best, o.bestAt, o.still = o.runAt or {{}}, o.best or {{}}, o.bestAt or {{}}, o.still or {{}}
+local now = Mission_GetTime()
 local away = false
 for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 if Ai_IsPassenger(a) then
 away = true
-if not o.at[j] then o.at[j] = 'exit' Ai_CommandClearAll(a) Ai_CommandQueue(a, 'Exit', 'hiPri') end
-elseif foundry_PostAt(a, o) then
+if not o.at[j] then
+o.at[j] = 'exit' Ai_CommandClearAll(a) Ai_CommandQueue(a, 'Exit', 'hiPri')
+elseif o.at[j] == 'run' or o.at[j] == 'film' then
+-- 0.480: back in on their own (the player's horn): the clock stops and they
+-- ride along; out again once the vehicle stands near the post for 10 s
+if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+o.at[j], o.still[j] = 'ride', nil
+foundry_Note(o.name .. ': ' .. a .. ' got back in (the horn?): clock stopped; out again once the vehicle stands near the post 10 s')
+elseif o.at[j] == 'ride' then
+local v = o.veh or (Utility_GetActorsVehicle and Utility_GetActorsVehicle(a))
+local d2 = v and Utility_DoesActorExist(v) and foundry_PostD2(v, o.post)
+local x, y, z
+if v and Utility_DoesActorExist(v) then x, y, z = Actor_GetPosition(v) end
+local s = o.still[j]
+if d2 and d2 < 900 and x and s and (x - s[1]) * (x - s[1]) + (z - s[3]) * (z - s[3]) < 4 then
+if now - s[4] >= 10 then
+o.at[j], o.still[j] = 'exit', nil
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Exit', 'hiPri')
+foundry_Note(o.name .. ': the vehicle stands at the post, ' .. a .. ' gets out again')
+end
+elseif x then
+o.still[j] = {{ x, y, z, now }}
+end
+end
+elseif foundry_PostAt(a, o, j) then
 if o.at[j] ~= 'film' then
 o.at[j] = 'film'
 Ai_CommandClearAll(a)
 Ai_CommandQueue(a, 'Wait', 'hiPri')
 local yaw = o.wyaw
+local p = foundry_PostSpot(o, j)
 if o.wactor and Utility_DoesActorExist(o.wactor) and math and math.atan2 then
 local wx, wy, wz = Actor_GetPosition(o.wactor)
-if wx then yaw = 180 - math.deg(math.atan2(wx - o.post[1], wz - o.post[3])) end
+if wx then yaw = 180 - math.deg(math.atan2(wx - p[1], wz - p[3])) end
 end
 if yaw then Actor_SetYaw(a, yaw) end
 if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
-foundry_Note(o.name .. ': ' .. a .. ' at the post, filming')
+foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming'))
 end
 else
 away = true
-o.runAt = o.runAt or {{}}
-if o.at[j] ~= 'run' or Mission_GetTime() - (o.runAt[j] or 0) > 8 then
--- out of the vehicle (or knocked off the post): run there; 0.479: asked
--- again every 8 s until they're there (a refused or finished order leaves
--- them to their default, by the car), saying how far they are
+local d2 = foundry_PostD2(a, o.post)
+if o.at[j] ~= 'run' then
+-- out of the vehicle (or knocked off): run to the post
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
-local again = o.at[j] == 'run'
-o.at[j] = 'run'
-o.runAt[j] = Mission_GetTime()
-Ai_CommandClearAll(a)
-if Ai_EnableHornResponse then Ai_EnableHornResponse(a, false) end
-local h
-if o.ppath then h = Ai_CommandQueue(a, 'PathMove', o.ppath, o.pspeed, 'oneway', 'closestnode', 'hiPri')
-else h = Ai_CommandQueue(a, 'MoveToActor', o.pmark, o.pspeed, 3, 'hiPri') end
+o.at[j], o.spot[j] = 'run', nil
+o.runAt[j], o.best[j], o.bestAt[j] = now, d2, now
+foundry_PostRun(o, j, a, false)
+else
+if d2 and (not o.best[j] or d2 < o.best[j] - 2) then o.best[j], o.bestAt[j] = d2, now end
+if now - o.runAt[j] > 20 then
+-- 0.480: not there in 20 s: films where they stand (the clock runs)
 local x, y, z = Actor_GetPosition(a)
-local far = '?'
-if x and math and math.sqrt then far = math.floor(math.sqrt((x - o.post[1]) * (x - o.post[1]) + (z - o.post[3]) * (z - o.post[3]))) end
-foundry_Note(o.name .. ': ' .. a .. (again and ' still ' or ' ') .. far .. ' m from the post, '
-  .. (again and 'ordered again' or 'running to it') .. ' (' .. (o.ppath and ('PathMove ' .. o.ppath) or ('MoveToActor ' .. o.pmark))
-  .. (h and '' or ', order refused') .. (o.pmark and not Utility_DoesActorExist(o.pmark) and ', the marker is missing' or '') .. ')')
+if x then
+o.spot[j] = {{ x, y, z }}
+foundry_Note(o.name .. ': ' .. a .. ' stalled ' .. foundry_PostM(d2) .. ' m from the post after 20 s')
+end
+elseif now - o.bestAt[j] > 5 and now - o.orderAt[j] > 5 then
+foundry_PostRun(o, j, a, true)
+end
 end
 end
 end
@@ -2826,7 +2874,6 @@ for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 if o.clip then Actor_StopAnimation(a) end
 Ai_CommandClearAll(a)
-if Ai_EnableHornResponse then Ai_EnableHornResponse(a, true) end
 if o.veh and Utility_DoesActorExist(o.veh) then Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri') end
 end
 end
@@ -4492,12 +4539,15 @@ if dx * dx + dz * dz > 6400 then {P}HqTrace('vehicle too far to park') return en
 Actor_SetPosition(car, h.park[1], h.park[2], h.park[3])
 Actor_SetYaw(car, h.park[4])
 local t = nil
-if Foundry_ActorTemplate then t = Foundry_ActorTemplate(car) end
--- a layer's own vehicle: the map's template that draws its model
-if not t and Foundry_ActorModel then
+-- 0.480: the map's own template that draws its model first: a vehicle a
+-- layer placed under a name of its own (a contract's sw_allies20_technical,
+-- a copy of template_gaza_nk_jeepmgun) is a template loaded only with that
+-- layer, which no later level load can spawn
+if Foundry_ActorModel then
 local m = Foundry_ActorModel(car)
 if m then t = {P}HqParkModels[m] end
 end
+if not t and Foundry_ActorTemplate then t = Foundry_ActorTemplate(car) end
 if t and {P}HqIn then
 Utility_WriteStringToScribbleMemory('foundry_hq_park_' .. {P}HqIn, t)
 -- this level's vehicle stands for the memory until the player takes it
@@ -4520,6 +4570,7 @@ end
 -- template still to spawn, or the vehicle standing for the memory; the
 -- memory goes once the player drives off in that vehicle or it is gone.
 {P}HqParkWant = {{}}
+{P}HqParkFails = {{}}
 function {P}HqParkedSoon()
 for f, h in {P}Hq do
 local t = h.park and Utility_ReadStringFromScribbleMemory('foundry_hq_park_' .. f)
@@ -4592,6 +4643,15 @@ local name = {P}HqParkSpawn(f, w)
 if name then
 {P}HqParkWant[f] = {{ a = name, drop = 1 }}
 Event_RelativeTimer('{P}HqParkDrop', 'b', 9.0)
+else
+-- 0.480: a template no level loads (a save from before 0.480 kept a
+-- layer's own copy): forgotten after 10 tries (a layer can load late)
+{P}HqParkFails[f] = ({P}HqParkFails[f] or 0) + 1
+if {P}HqParkFails[f] >= 10 then
+{P}HqTrace('the parked vehicle (' .. w .. ') cannot be spawned: forgotten')
+{P}HqUnpark(f)
+{P}HqParkWant[f] = nil
+end
 end
 end
 more = 1

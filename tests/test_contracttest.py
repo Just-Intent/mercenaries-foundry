@@ -6,6 +6,7 @@ something the build doesn't have or calls a function the game lacks shows
 up without the retail archives."""
 
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from mercfoundry import contracttest as ct, missions
@@ -223,6 +224,39 @@ class ContractTestTests(unittest.TestCase):
         world.actors.discard("foundry_post_sw_sk30_2")
         rep = self.run_one(scripts, world)
         self.assertTrue(any("post marker 'foundry_post_sw_sk30_2'" in p for p in rep.problems), rep.problems)
+
+    def _post_doc(self):
+        doc = {"objectives": [{"type": "board", "text": "In", "targets": ["tank1"]},
+                              {"type": "defend", "text": "Film", "targets": ["tank1"], "seconds": 30,
+                               "on_foot": True, "post": [50, 0, 50], "watch": [50, 0, 90], "vehicle": "tank2"}]}
+        scripts, world = build(doc)
+        world.strings["sw.sk30.obj.foundry2.foot"] = "Let him out"
+        world.actors.add("foundry_post_sw_sk30_2")
+        return scripts, world
+
+    def test_defend_post_stalled_films_where_he_stands(self):
+        # 0.480: a move that goes nowhere is asked again, then after 20 s he films there
+        scripts, world = self._post_doc()
+        with unittest.mock.patch.object(ct.ContractGame, "STALL_MOVES", True):
+            rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("not getting closer, ordered again", "tank1 stalled", "tank1 filming where he stands",
+                     "at the post, filming, clock running", "foundry2 done"):
+            self.assertIn(line, steps)
+
+    def test_defend_post_honk_rides_along_then_out_again(self):
+        # 0.480: back in on the horn mid-post: the clock stops; out again once
+        # the vehicle stands at the post, and the objective still finishes
+        scripts, world = self._post_doc()
+        with unittest.mock.patch.object(ct.ContractGame, "HONK_AT_FILM", True):
+            rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("tank1 got back in (the horn?)", "the vehicle stands at the post, tank1 gets out again",
+                     "filming done, back to the vehicle", "foundry2 done"):
+            self.assertIn(line, steps)
+        self.assertLess(steps.index("got back in"), steps.index("gets out again"))
 
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down

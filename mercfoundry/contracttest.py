@@ -643,6 +643,11 @@ class ContractGame(Game):
     # them out, PathMove to a defend "post"'s path takes them to the post,
     # Operate as a passenger seats them
     AI_MOVE_SECONDS = 3.0
+    # 0.480, for tests: a defend post's move goes nowhere (a stalled run), and
+    # the player honks once a target starts filming (they board, the vehicle
+    # standing at the post)
+    STALL_MOVES = False
+    HONK_AT_FILM = False
 
     def ai_command(self, lua, args):
         args = list(args)
@@ -664,8 +669,25 @@ class ContractGame(Game):
             for o in _items(self.mission_globals().get("tFoundryObjectives")):
                 if (_s(o.get(key)) or "").lower() == path and o.get("post") is not None:
                     post = tuple(float(v) for v in _items(o.get("post")))
+                    if self.STALL_MOVES:
+                        self.calls.append(("post stalled", (who, path)))
+                        break
                     at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
                     self.calls.append(("post", (who, path)))
+                    break
+        elif cmd == "wait" and self.HONK_AT_FILM and not getattr(self, "honked", False):
+            for o in _items(self.mission_globals().get("tFoundryObjectives")):
+                if o.get("post") is not None and who in [_s(x) for x in _items(o.get("targets"))]:
+                    self.honked = True
+                    post = tuple(float(v) for v in _items(o.get("post")))
+                    if o.get("veh") is not None:
+                        self.positions[_s(o.get("veh"))] = post
+
+                    def honk():
+                        if who not in self.dead:
+                            self.passengers.add(who)
+                            self.positions.pop(who, None)
+                    at(1.0, honk)
                     break
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
             def board():
