@@ -383,7 +383,7 @@ export function createMissions(ctx) {
           bits.push(`<span title="What they film from the post: a spot, or a zone or actor named below">Watch ${at(o.watch)}
             <button data-i="${i}" data-a="watch">${Array.isArray(o.watch) ? 'Move here' : 'Set here'}</button>
             ${fieldText(i, 'watch_name', Array.isArray(o.watch) ? '' : o.watch, 'or a zone / actor', 'A zone (its centre) or an actor, instead of a spot')}</span>`);
-          bits.push(fieldNum(i, 'post_speed', o.post_speed, 'Run speed', '3', 'PathMove speed to the post, 0 to 4', 1));
+          bits.push(fieldNum(i, 'post_speed', o.post_speed, 'Run speed', '1', 'move speed to the post, above 0 to 1 (1: a run)', 0.1));
           bits.push(fieldText(i, 'film_clip', o.film_clip, 'Filming clip (the press camera aim)', 'The clip looped at the post'));
           bits.push(fieldText(i, 'post_path', o.post_path, 'Route path (optional)', 'A path in the mission\'s layer ending at the post, instead of straight there'));
           bits.push(fieldText(i, 'vehicle', o.vehicle, 'Back to vehicle (the deliver\'s)', 'The vehicle they get back into as a passenger'));

@@ -502,11 +502,12 @@ def _apply_encounters(data, folder, result):
                 f"and \"unnamed_members\": true for its squads' people")
         current_map[0] = (doc.get("map") or "").lower()
         if layer.lower() in mission_docs:
-            # 0.475: a defend objective's "post" as a point: its short path here
+            # 0.479: a defend objective's "post" as a point: its marker here
+            # (retail's journalist's filming spot, run to with MoveToActor)
             from .. import missions as _ms
-            posts = _ms.post_paths(layer.lower(), mission_docs[layer.lower()])
+            posts = _ms.post_markers(layer.lower(), mission_docs[layer.lower()])
             if posts:
-                doc = dict(doc, paths={**(doc.get("paths") or {}), **posts})
+                doc = dict(doc, objects=list(doc.get("objects") or []) + posts)
         if layer.lower() in mission_docs and mission_docs[layer.lower()].get("waves"):
             # a mission's squads that appear later go in layers of their own
             from .. import missions as _ms

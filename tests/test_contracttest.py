@@ -210,19 +210,19 @@ class ContractTestTests(unittest.TestCase):
                                "on_foot": True, "post": [50, 0, 50], "watch": [50, 0, 90], "vehicle": "tank2"}]}
         scripts, world = build(doc)
         world.strings["sw.sk30.obj.foundry2.foot"] = "Let him out"
-        world.paths.add("foundry_post_sw_sk30_2")
+        world.actors.add("foundry_post_sw_sk30_2")
         rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for line in ("foundry2: tank1 running to the post", "foundry2: tank1 at the post",
+        for line in ("m from the post, running to it (MoveToActor foundry_post_sw_sk30_2)", "foundry2: tank1 at the post, filming",
                      "foundry2: at the post, filming, clock running", "foundry2: filming done, back to the vehicle",
                      "foundry2: back in the vehicle", "foundry2 done"):
             self.assertIn(line, steps)
         self.assertLess(steps.index("at the post, filming"), steps.index("filming done"))
         # its path missing from the build's layers: said
-        world.paths.discard("foundry_post_sw_sk30_2")
+        world.actors.discard("foundry_post_sw_sk30_2")
         rep = self.run_one(scripts, world)
-        self.assertTrue(any("post path 'foundry_post_sw_sk30_2'" in p for p in rep.problems), rep.problems)
+        self.assertTrue(any("post marker 'foundry_post_sw_sk30_2'" in p for p in rep.problems), rep.problems)
 
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down

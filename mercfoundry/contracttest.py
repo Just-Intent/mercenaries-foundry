@@ -657,10 +657,12 @@ class ContractGame(Game):
             self.next_handle += 1
         if cmd == "exit":
             at(1.0, lambda: self.get_out(who))
-        elif cmd == "pathmove" and len(args) > 2:
+        elif cmd in ("pathmove", "movetoactor") and len(args) > 2:
+            # 0.479: a defend post's marker (MoveToActor) or its own path
             path = _s(args[2]).lower()
+            key = "ppath" if cmd == "pathmove" else "pmark"
             for o in _items(self.mission_globals().get("tFoundryObjectives")):
-                if (_s(o.get("ppath")) or "").lower() == path and o.get("post") is not None:
+                if (_s(o.get(key)) or "").lower() == path and o.get("post") is not None:
                     post = tuple(float(v) for v in _items(o.get("post")))
                     at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
                     self.calls.append(("post", (who, path)))
@@ -1025,6 +1027,8 @@ def _names(globals_, world):
             # 0.475: a defend "post": its path, the vehicle back, what it films
             actor(_s(o.get("veh")), what + " vehicle to go back to")
             actor(_s(o.get("wactor")), what + " \"watch\"")
+            if o.get("pmark") is not None:
+                actor(_s(o.get("pmark")), what + "'s post marker")
             pp = _s(o.get("ppath"))
             if pp and world.known and pp.lower() not in world.paths:
                 out.add(f"{what}'s post path {pp!r} isn't in the build's layers (the mission's own layer, "

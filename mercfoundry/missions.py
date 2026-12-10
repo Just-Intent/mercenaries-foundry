@@ -814,7 +814,11 @@ def people_warnings(doc, squad_members):
 # 0.475: a defend "post": the camera's aim (the press's filming pose, the
 # press table's ub_upright_aim_stand), looped there while the clock runs
 FILM_CLIP = "all_american_ub_law_upright_aim_idle"
-POST_SPEED = 3          # PathMove's speed (0 to 4): urgent
+POST_SPEED = 1.0
+# 0.479: what a post is, in the mission's own layer: a copy of retail's
+# allies5 journalist's filming spot (an invisible location marker the
+# journalist runs to with MoveToActor)
+POST_MARKER_FROM = "allies5_dropoff1_film"          # PathMove's speed (0 to 4): urgent
 
 
 def post_path_name(asset_id, i):
@@ -823,16 +827,18 @@ def post_path_name(asset_id, i):
     return f"foundry_post_{asset_id.lower()}_{i}"
 
 
-def post_paths(asset_id, doc):
-    """{name: path spec} for the mission's own layer: each defend "post" given
-    as a point without its own "post_path", a short path ending there (the
-    target runs it with PathMove, oneway)."""
-    out = {}
+def post_markers(asset_id, doc):
+    """[object spec] for the mission's own layer (0.479): each defend "post"
+    without its own "post_path", a copy of retail's journalist's filming spot
+    (an invisible location marker) named post_path_name, that the target runs
+    to with MoveToActor as retail's sw_allies5 journalist does. (0.475 used a
+    two-point path and PathMove, and Gaza's reporter just stood by the car.)"""
+    out = []
     for i, o in enumerate(doc.get("objectives") or [], 1):
         p = o.get("post") if isinstance(o, dict) else None
         if o.get("type") == "defend" and isinstance(p, list) and len(p) == 3 and not o.get("post_path"):
-            x, y, z = (float(v) for v in p)
-            out[post_path_name(asset_id, i)] = {"points": [[x, y, z], [x, y, z + 0.5]]}
+            out.append({"from": POST_MARKER_FROM, "name": post_path_name(asset_id, i),
+                        "position": [float(v) for v in p], "yaw": 0})
     return out
 
 
@@ -846,13 +852,16 @@ def _post(asset_id, i, o, objectives, zone_centre):
     if not (isinstance(p, list) and len(p) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p)):
         raise ValueError(f"objective {i}: \"post\" is [x, y, z], where they film from")
     x, y, z = (float(v) for v in p)
-    path = o.get("post_path") or post_path_name(asset_id, i)
-    if not isinstance(path, str) or not path:
+    path = o.get("post_path")
+    if path is not None and (not isinstance(path, str) or not path):
         raise ValueError(f"objective {i}: \"post_path\" names a path in the mission's layer (its last point the post)")
     speed = o.get("post_speed", POST_SPEED)
-    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 <= speed <= 4:
-        raise ValueError(f"objective {i}: \"post_speed\" is PathMove's 0 to 4 (default {POST_SPEED}, a run)")
-    out = f", post = {{ {x:.2f}, {y:.2f}, {z:.2f} }}, ppath = {_lua_str(path)}, pspeed = {speed:g}"
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 < speed <= 1:
+        raise ValueError(f"objective {i}: \"post_speed\" is the move's speed, above 0 to 1 (default {POST_SPEED:g}, "
+                         f"a run; retail's journalist 1.0)")
+    out = f", post = {{ {x:.2f}, {y:.2f}, {z:.2f} }}, "
+    out += (f"ppath = {_lua_str(path)}" if path else f"pmark = {_lua_str(post_path_name(asset_id, i))}")
+    out += f", pspeed = {speed:g}"
     w = o.get("watch")
     at = None
     if isinstance(w, list):
@@ -2779,17 +2788,30 @@ if wx then yaw = 180 - math.deg(math.atan2(wx - o.post[1], wz - o.post[3])) end
 end
 if yaw then Actor_SetYaw(a, yaw) end
 if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
-foundry_Note(o.name .. ': ' .. a .. ' at the post')
+foundry_Note(o.name .. ': ' .. a .. ' at the post, filming')
 end
 else
 away = true
-if o.at[j] ~= 'run' then
--- out of the vehicle (or knocked off the post): run there
+o.runAt = o.runAt or {{}}
+if o.at[j] ~= 'run' or Mission_GetTime() - (o.runAt[j] or 0) > 8 then
+-- out of the vehicle (or knocked off the post): run there; 0.479: asked
+-- again every 8 s until they're there (a refused or finished order leaves
+-- them to their default, by the car), saying how far they are
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+local again = o.at[j] == 'run'
 o.at[j] = 'run'
+o.runAt[j] = Mission_GetTime()
 Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'PathMove', o.ppath, o.pspeed, 'oneway', 'hiPri')
-foundry_Note(o.name .. ': ' .. a .. ' running to the post')
+if Ai_EnableHornResponse then Ai_EnableHornResponse(a, false) end
+local h
+if o.ppath then h = Ai_CommandQueue(a, 'PathMove', o.ppath, o.pspeed, 'oneway', 'closestnode', 'hiPri')
+else h = Ai_CommandQueue(a, 'MoveToActor', o.pmark, o.pspeed, 3, 'hiPri') end
+local x, y, z = Actor_GetPosition(a)
+local far = '?'
+if x and math and math.sqrt then far = math.floor(math.sqrt((x - o.post[1]) * (x - o.post[1]) + (z - o.post[3]) * (z - o.post[3]))) end
+foundry_Note(o.name .. ': ' .. a .. (again and ' still ' or ' ') .. far .. ' m from the post, '
+  .. (again and 'ordered again' or 'running to it') .. ' (' .. (o.ppath and ('PathMove ' .. o.ppath) or ('MoveToActor ' .. o.pmark))
+  .. (h and '' or ', order refused') .. (o.pmark and not Utility_DoesActorExist(o.pmark) and ', the marker is missing' or '') .. ')')
 end
 end
 end
@@ -2804,6 +2826,7 @@ for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 if o.clip then Actor_StopAnimation(a) end
 Ai_CommandClearAll(a)
+if Ai_EnableHornResponse then Ai_EnableHornResponse(a, true) end
 if o.veh and Utility_DoesActorExist(o.veh) then Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri') end
 end
 end
