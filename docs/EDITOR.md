@@ -1007,6 +1007,21 @@ changing the game's anywhere else (these are files, not editor tools yet):
   player doesn't duck or slow down there (Foundry Console:
   `Foundry_MapAirstrikeReaction`); other people still react, other maps as
   the game has them.
+- **Civilian deaths and moods** (0.483): `maps/<name>.json`
+  `"civilian_deaths": {"allies": 0, "mafia": 0}`: a civilian the player kills
+  changes those factions' moods by the game's amount times this (0: none, 1:
+  the game's; faction slots allies, sk, mafia, china: the game has no
+  civilian-death mood for nk). The game's amount isn't from the relations
+  grid: each victim's template carries `mood_allies`, `mood_sk`, `mood_mafia`
+  and `mood_china` (x 0.01, read by 0x128E0). Other kills are the game's; a
+  `"like"` map takes it too (Foundry Console: `Foundry_MapCivilianMood`).
+- **World airstrikes nobody called** (0.483): call
+  `Foundry_OwnerlessZone(x, z)` just before `Mission_SpawnAirstrike(template,
+  x, y, z, yaw)`. For 45 s, damage without an attacker (explosions) within
+  150 m of x, z is nobody's: the game no longer guesses who did it (0x141E0,
+  which charged the player), so no grudge, kill mood or fine. Optional
+  arguments: `Foundry_OwnerlessZone(x, z, radius, seconds)`. Up to 7 zones at
+  once; the player's own explosions inside one in that time are nobody's too.
 - **AI time and the dead** (0.472): `maps/<name>.json` `"ai": {"budget_ms":
   12, "bodies": 60}`: the AI scheduler's time a frame (the game's 5 ms: past
   it AIs think less often) and how many dead stay, on screen or off (the

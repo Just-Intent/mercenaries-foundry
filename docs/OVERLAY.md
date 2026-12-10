@@ -99,6 +99,16 @@ Script commands it adds, for the Lua box or any script:
   `fb_upright_airstrikereact`, and its slowdown), through the byte at 0x87BF04
   read in the humans' strike handler 0x4DB50. Other people still duck. Used by
   a new map's `"player": {"airstrike_reaction": false}`.
+- `Foundry_MapCivilianMood(allies, sk, mafia, china)` (0.483): until the next
+  level loads, a civilian the player kills changes each faction's mood by the
+  game's amount times that (nil 1), through the byte at 0x87BF05 and floats by
+  faction id at 0x87BF10 (+4 x id: allies 6, sk 3, mafia 4, china 5) read in
+  0x128E0 (recomp_kill_mood, which also logs the first kills' "mood" lines).
+  Used by a new map's `"civilian_deaths"`.
+- `Foundry_OwnerlessZone(x, z, radius?, seconds?)` (0.483): for that long
+  (default 45 s) damage with no attacker within radius (default 150 m) of x, z
+  gets no blame guess in 0x14720 (recomp_ownerless_damage, zones at 0x87BE00,
+  up to 7; "strike" log lines). Cleared on each level load.
 - `Foundry_MapAi(budget_ms, bodies)` (0.472): until the next level loads, the
   AI scheduler's time a frame (retail 5 ms; 0 keeps it; up to 50), through a
   float at 0x87BF08, and with bodies > 0 that many dead kept (the corpse FIFO

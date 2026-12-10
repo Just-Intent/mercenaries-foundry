@@ -164,7 +164,7 @@ def check_spawn_points(medevac, hq_respawn, where):
 # other's, and a contract played there goes back to the other after
 # ("after_mission").
 LIKE_KEYS = ("template_overrides", "hud_textures", "relations", "own_moods", "collateral_fines", "allied_fines",
-             "any_captive", "ai", "player")
+             "any_captive", "ai", "player", "civilian_deaths")
 
 def _map_doc(path):
     """A maps/<name>.json, with "like"'s settings filled in ("_like": that

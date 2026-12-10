@@ -103,6 +103,8 @@ static void sampler_init(void);
 static void sampler_shutdown(void);
 static void maptex_poll(double dt);
 static void maptext_poll(double dt);
+static void ownerless_poll(double dt);
+static int g_ownerless_n;
 static void hq_dump_poll(double dt);
 static void ground_probe_poll(double dt);
 static void heli_trace_poll(double dt);
@@ -1474,6 +1476,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     live_update(u->wall_delta_seconds);
     maptex_poll(u->wall_delta_seconds);
     maptext_poll(u->wall_delta_seconds);
+    ownerless_poll(u->wall_delta_seconds);
     hq_dump_poll(u->wall_delta_seconds);
     if (host->in_gameplay(host->context)) ground_probe_poll(u->wall_delta_seconds);
     if (host->in_gameplay(host->context)) heli_trace_poll(u->wall_delta_seconds);
@@ -4403,6 +4406,10 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF02u, &z, 1); }   /* allied casualty fines back (Foundry_MapAlliedFines) */
     { uint8_t z[12] = {0}; host->write_guest(host->context, 0x87BF03u, z, 2);   /* the AI budget and bodies back (Foundry_MapAi), the player's airstrike duck (Foundry_MapAirstrikeReaction) */
       host->write_guest(host->context, 0x87BF08u, z, 8); }
+    { uint8_t z = 0; uint32_t n = 0;   /* 0.483: civilian kill moods and ownerless strike zones back */
+      host->write_guest(host->context, 0x87BF05u, &z, 1);
+      host->write_guest(host->context, 0x87BE00u, &n, 4);
+      g_ownerless_n = 0; }
     { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
     maptemplate_count = maptemplate_used = 0;
     datapod_restore();
@@ -4697,6 +4704,118 @@ static int MERC_PLUGIN_CALL cmd_map_airstrike_reaction(void *ud, uint32_t L)
     host->write_guest(host->context, 0x87BF04u, &b, 1);
     host->log(host->context, on ? "map airstrike reaction: the game's (the player ducks)"
                                 : "map airstrike reaction: off for the player until the next level loads");
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
+/* Foundry_OwnerlessZone(x, z, radius?, seconds?) (0.483): for that many
+ * seconds (default 45) damage without an attacker (explosions) within radius
+ * metres (default 150) of x, z is nobody's: no blame guess, so no grudge, no
+ * kill mood, no fine for the player (the port's recomp_ownerless_damage in
+ * 0x14720, reading the zones at 0x87BE00). Call it with a world strike:
+ * Foundry_OwnerlessZone(x, z) Mission_SpawnAirstrike(t, x, y, z, yaw). Up to 7
+ * at once (the oldest gives way); all gone on a level load. Returns true. */
+#define OWNERLESS_ZONES 0x87BE00u
+#define OWNERLESS_MAX 7
+static struct { float x, z, r2; double left; } g_ownerless[OWNERLESS_MAX];
+static int g_ownerless_n;
+static void ownerless_write(void)
+{
+    uint8_t buf[4 + 16 * OWNERLESS_MAX] = {0};
+    uint32_t n = (uint32_t)g_ownerless_n;
+    memcpy(buf, &n, 4);
+    for (int i = 0; i < g_ownerless_n; i++) {
+        memcpy(buf + 4 + 16 * i, &g_ownerless[i].x, 4);
+        memcpy(buf + 8 + 16 * i, &g_ownerless[i].z, 4);
+        memcpy(buf + 12 + 16 * i, &g_ownerless[i].r2, 4);
+    }
+    host->write_guest(host->context, OWNERLESS_ZONES, buf, sizeof(buf));
+}
+static void ownerless_poll(double dt)
+{
+    int k = 0, gone = 0;
+    if (!g_ownerless_n || !(dt > 0.0) || dt > 5.0)
+        return;
+    for (int i = 0; i < g_ownerless_n; i++) {
+        g_ownerless[i].left -= dt;
+        if (g_ownerless[i].left > 0.0) g_ownerless[k++] = g_ownerless[i];
+        else gone++;
+    }
+    if (gone) {
+        g_ownerless_n = k;
+        ownerless_write();
+    }
+}
+static int MERC_PLUGIN_CALL cmd_ownerless_zone(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t args[2] = {L, 1};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    double v[4] = {0, 0, 150, 45};
+    for (int i = 0; i < 4 && i < top; i++) {
+        args[1] = (uint32_t)(i + 1);
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) v[i] = c.st0;
+    }
+    if (!(v[2] > 0) || v[2] > 1000) v[2] = 150;
+    if (!(v[3] > 0) || v[3] > 600) v[3] = 45;
+    if (g_ownerless_n == OWNERLESS_MAX) {
+        memmove(&g_ownerless[0], &g_ownerless[1], sizeof(g_ownerless[0]) * (OWNERLESS_MAX - 1));
+        g_ownerless_n--;
+    }
+    g_ownerless[g_ownerless_n].x = (float)v[0];
+    g_ownerless[g_ownerless_n].z = (float)v[1];
+    g_ownerless[g_ownerless_n].r2 = (float)(v[2] * v[2]);
+    g_ownerless[g_ownerless_n].left = v[3];
+    g_ownerless_n++;
+    ownerless_write();
+    {
+        static int said;
+        if (said < 8) {
+            char line[128];
+            said++;
+            snprintf(line, sizeof(line), "ownerless zone: %.0f, %.0f, %.0f m for %.0f s (%d now)", v[0], v[1], v[2], v[3],
+                     g_ownerless_n);
+            host->log(host->context, line);
+        }
+    }
+    args[1] = 1;
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
+/* Foundry_MapCivilianMood(allies, sk, mafia, china) (0.483): until the next
+ * level loads, a civilian the player kills changes each faction's mood by
+ * the game's amount (the victim's mood_* x 0.01, 0x128E0) times this (1: the
+ * game's, 0: none; nil keeps 1), through a byte (0x87BF05) and floats by
+ * faction id (0x87BF10 + 4 id: allies 6, sk 3, mafia 4, china 5) the port
+ * reads (recomp_kill_mood). Other kills are the game's. Returns true. For a
+ * new map's "civilian_deaths". */
+static int MERC_PLUGIN_CALL cmd_map_civilian_mood(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    char line[160];
+    static const uint32_t ids[4] = {6, 3, 4, 5};
+    static const char *names[4] = {"allies", "sk", "mafia", "china"};
+    float scale[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+    uint32_t args[2] = {L, 1};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    for (int i = 0; i < 4 && i < top; i++) {
+        args[1] = (uint32_t)(i + 1);
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 >= 0.0 && c.st0 <= 10.0)
+            scale[ids[i]] = (float)c.st0;
+    }
+    {
+        const uint8_t on = 1;
+        host->write_guest(host->context, 0x87BF10u, scale, sizeof(scale));
+        host->write_guest(host->context, 0x87BF05u, &on, 1);
+    }
+    snprintf(line, sizeof(line), "map civilian mood: ");
+    for (int i = 0; i < 4; i++)
+        snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s%s x%g", i ? ", " : "", names[i], scale[ids[i]]);
+    host->log(host->context, line);
+    args[1] = 1;
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
 }
@@ -6627,6 +6746,8 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_AiAlert", cmd_ai_alert, NULL) ||
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MoveObject", cmd_move_object, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_OwnerlessZone", cmd_ownerless_zone, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ActorTemplate", cmd_actor_template, NULL) ||
         !h->add_lua_command(h->context, "Foundry_SpawnTemplate", cmd_spawn_template, NULL) ||

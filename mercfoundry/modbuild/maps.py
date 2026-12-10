@@ -661,6 +661,18 @@ def _apply_maps(data, folder, result):
         if not allied:
             data.map_no_allied_fines = getattr(data, "map_no_allied_fines", set())
             data.map_no_allied_fines.add(name.lower())
+        # 0.483: "civilian_deaths": {"allies": 0, ...}: a civilian the player
+        # kills changes those factions' moods by the game's amount times this
+        # (0 none, 1 the game's), with Foundry Console (Foundry_MapCivilianMood)
+        civ = mdoc.get("civilian_deaths")
+        if civ is not None:
+            if not isinstance(civ, dict) or not civ or set(civ) - set(CIVILIAN_MOOD_FACTIONS) or not all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 10 for v in civ.values()):
+                raise ValueError(f"{where}: \"civilian_deaths\" is {{faction: scale}} for "
+                                 f"{', '.join(CIVILIAN_MOOD_FACTIONS)} (0: no mood change, 1: the game's; "
+                                 f"the game has no civilian-death mood for nk)")
+            data.map_civilian_mood = getattr(data, "map_civilian_mood", {})
+            data.map_civilian_mood[name.lower()] = tuple(float(civ.get(f, 1)) for f in CIVILIAN_MOOD_FACTIONS)
         # 0.472: "ai": {"budget_ms": 10, "bodies": 40}: the AI scheduler's
         # time a frame (retail 5 ms: past it AIs think less often) and how many
         # dead stay in the world (retail 10, and settled bodies off screen
@@ -1015,6 +1027,7 @@ def _apply_maps(data, folder, result):
                     or hqs or inside or deck or mdoc.get("any_captive") or mdoc.get("relations") \
                     or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") \
                     or name.lower() in getattr(data, "map_ai", {}) \
+                    or name.lower() in getattr(data, "map_civilian_mood", {}) \
                     or name.lower() in getattr(data, "map_no_strike_duck", set()):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
@@ -1171,5 +1184,7 @@ def _trim_map_skies(data, folder, result):
 # names from the build's other parts (imported last: the parts use each other)
 from ._base import (ARCHIVES, SCRIPT, WORLD)  # noqa: E402
 from .text import (_set_strings, SHOP_URL_MAX)  # noqa: E402
+CIVILIAN_MOOD_FACTIONS = ("allies", "sk", "mafia", "china")   # Foundry_MapCivilianMood's order
+
 from .objects import (_after_mission, _map_doc, _move_player_start, _rules, LIKE_KEYS)  # noqa: E402
 from .layers import (_map_templates, _trim_like_loads, _world_index)  # noqa: E402

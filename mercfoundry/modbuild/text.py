@@ -468,6 +468,23 @@ def _write_map_templates(data, result):
             call = f"if {command} then{nl}{command}(FALSE){nl}end{nl}"
             data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
             result.changes.append(f"maps/{m}.json: {what}, with Foundry Console")
+    # 0.483: "civilian_deaths" (Foundry_MapCivilianMood)
+    for m, scales in sorted(getattr(data, "map_civilian_mood", {}).items()):
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for its \"civilian_deaths\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"civilian_deaths\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        call = (f"if Foundry_MapCivilianMood then{nl}Foundry_MapCivilianMood({', '.join(f'{s:g}' for s in scales)}){nl}"
+                f"end{nl}")
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: a civilian killed changes the moods of allies, sk, mafia, china "
+                              f"x{', x'.join(f'{s:g}' for s in scales)}, with Foundry Console")
     for m, (ms, bodies) in sorted(getattr(data, "map_ai", {}).items()):
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:

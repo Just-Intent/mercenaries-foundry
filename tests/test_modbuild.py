@@ -557,6 +557,17 @@ class ModBuildTests(unittest.TestCase):
             self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "player": bad}))
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "\"player\""):
                 modbuild.build(self.project, self.data, self.out)
+        # 0.483: "civilian_deaths": per-faction scales of a civilian kill's mood change
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
+                                                   "civilian_deaths": {"allies": 0, "mafia": 0}}))
+        modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapCivilianMood(0, 1, 0, 1)"))
+        self.assertEqual(luacheck.check(master), [])
+        for bad in ({"nk": 0}, {"allies": -1}, {"allies": True}, {}):
+            self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "civilian_deaths": bad}))
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "civilian_deaths"):
+                modbuild.build(self.project, self.data, self.out)
         # 0.472: "ai": the AI scheduler's time a frame and the dead kept there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
                                                    "ai": {"budget_ms": 12, "bodies": 40}}))
