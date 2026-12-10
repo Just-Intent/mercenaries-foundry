@@ -476,6 +476,14 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   `PlayerStartLocationName` names, which retail's scripts set to
   `loc_playerstart` (on SW the Allied MASH); the build moves the map's copy of
   its source's `loc_playerstart` (blank's is at about -73, 20, -70) there.
+  By act (0.481, file only): a list, `[{"until": "sw_china20", "position",
+  "heading"?}, {"position", "heading"?}]`; the first whose `"after"` (a
+  contract done) and `"until"` (a contract not yet done) hold wins, as the
+  Deck's acts. The last without either moves `loc_playerstart`; the others
+  are locations `loc_medevac-<n>` (n: its place in the list), and the map's
+  script points `PlayerStartLocationName` at the one in play, looked at each
+  second while it names the map's medevac point (a contract's HQ respawn
+  point is left alone). The editor's panel shows only the one-point form.
   **HQ respawn points** (`"hq_respawn": {"<faction>": {"position", "heading"?}}`):
   locations `loc_hq-<faction>-respawn` added to the map's world, where a
   death during a contract from that faction puts the player (retail's scripts

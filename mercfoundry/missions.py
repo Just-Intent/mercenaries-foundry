@@ -5906,6 +5906,47 @@ def _DECK_BEFORE_LOAD(to):
             f"if {to} == 'sw' or {to} == 'nw' then foundry_DeckLeave() else foundry_DeckEnter({to}) end"]
 
 
+def medevac_lua(map_name, acts):
+    """0.481: a new map's medevac point by act (maps json "medevac" as a
+    list): each second, while PlayerStartLocationName is the map's medevac
+    point (loc_playerstart, which retail's scripts write after a contract, or
+    one of its loc_medevac-<n>), it becomes the first whose "after" is done
+    and "until" isn't (foundry_done_<id>), else loc_playerstart. A contract's
+    HQ respawn point is left alone."""
+    P = f"foundry_{map_name}_"
+    rows = "".join("{ loc = %s, after = %s, till = %s },\n" % (_lua(n), _lua(a) if a else "nil", _lua(u) if u else "nil")
+                   for n, _, a, u in acts)
+    return f"""-- {map_name}'s medevac point by act (Mercenaries Foundry)
+{P}tMedevac = {{
+{rows}}}
+function {P}MedevacPick()
+for i, m in ipairs({P}tMedevac) do
+if (not m.after or Utility_ReadNumberFromScribbleMemory('foundry_done_' .. m.after))
+and not (m.till and Utility_ReadNumberFromScribbleMemory('foundry_done_' .. m.till)) then return m.loc end
+end
+return 'loc_playerstart'
+end
+function {P}Medevac()
+local cur = Utility_ReadStringFromScribbleMemory('PlayerStartLocationName')
+local ours = not cur or cur == 'loc_playerstart'
+for i, m in ipairs({P}tMedevac) do if cur == m.loc then ours = true end end
+local pick = {P}MedevacPick()
+if ours and cur ~= pick then
+Utility_WriteStringToScribbleMemory('PlayerStartLocationName', pick)
+if Foundry_Log then Foundry_Log('map {map_name}: medevac point ' .. pick) end
+end
+if not {P}bMedevacTimer then
+{P}bMedevacTimer = true
+Event_RelativeTimer({_lua(P + 'MedevacTick')}, 'b', 1.0)
+end
+end
+function {P}MedevacTick()
+{P}bMedevacTimer = false
+{P}Medevac()
+end
+"""
+
+
 def map_mission_lua(map_name, free_roam=(), back=None):
     """Lua for a mod's new map's master script: free roam there with the mod's
     contracts (foundry_contracts: its placed givers), and a mission played

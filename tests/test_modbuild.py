@@ -1373,6 +1373,32 @@ class AmbienceTests(unittest.TestCase):
 
 
 class MapScriptTests(unittest.TestCase):
+    def test_medevac_by_act(self):
+        # 0.481: the first medevac whose "after"/"until" holds; the default moves loc_playerstart
+        from mercfoundry import luacheck
+        from mercfoundry.modbuild import objects
+        med = [{"until": "sw_china20", "position": [1, 2, 3], "heading": 85.8},
+               {"position": [4, 5, 6]}]
+        default, acts = objects.medevac_acts(med, "maps/isle.json")
+        self.assertEqual(default["position"], [4, 5, 6])
+        self.assertEqual([(n, a, u) for n, _, a, u in acts], [("loc_medevac-1", None, "sw_china20")])
+        text = modbuild.map_script("isle", {"from": "blank", "medevac": med}, [])
+        self.assertEqual(luacheck.check(text), [])
+        self.assertIn("foundry_isle_Medevac()", text)
+        self.assertIn("{ loc = 'loc_medevac-1', after = nil, till = 'sw_china20' },", text)
+        self.assertIn("Utility_WriteStringToScribbleMemory('PlayerStartLocationName', pick)", text)
+        # the world: loc_playerstart at the default, loc_medevac-1 beside it
+        doc = {"format": world.FORMAT, "name": "isle", "strings": [], "chunks": [
+            {"tag": "NAME"}, {"tag": "TNAM", "hex": "00"}, {"tag": "INFO", "rest": "0000000000000000"}, {"tag": "TABL"},
+            {"tag": "inst", "model": "global_location", "template": "loc_playerstart", "properties": [],
+             "position": [0, 0, 0], "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "chunks": ["INFO", "XFRM", "PROP"]}]}
+        out = world.to_json(modbuild._move_player_start(world.from_json(doc), med, "maps/isle.json"))
+        insts = {c["template"]: c["position"] for c in out["chunks"] if c.get("tag") == "inst"}
+        self.assertEqual(insts["loc_playerstart"], [4.0, 5.0, 6.0])
+        self.assertEqual(insts["loc_medevac-1"], [1.0, 2.0, 3.0])
+        with self.assertRaises(ValueError):
+            objects.medevac_acts([{"until": 3, "position": [1, 2, 3]}], "m")
+
     def test_mission_map_like_another(self):
         # 0.395: an ace's mission map ("like" the main map): the main map's
         # settings, templates, moods and texts; a contract there goes back after

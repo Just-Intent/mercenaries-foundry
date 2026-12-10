@@ -102,6 +102,37 @@ def _turn(rotation, degrees):
     c, s = math.cos(a), math.sin(a)
     return [[r[0] * c + r[2] * s, r[1], -r[0] * s + r[2] * c] for r in rotation]
 
+MEDEVAC_LOC = "loc_medevac-"
+
+
+def medevac_acts(medevac, where):
+    """0.481: maps json "medevac" as {"position", "heading"?} or, by act, a
+    list of them with "after"/"until" (a contract id: from its completion /
+    until it), the first whose condition holds wins (as the Deck's acts).
+    Returns (the default spot: loc_playerstart, moved there; [(location name,
+    spot, after, until)] for the others, loc_medevac-<n>). The default is the
+    last entry without a condition (else the last)."""
+    if not medevac:
+        return None, []
+    if isinstance(medevac, dict):
+        return medevac, []
+    if not isinstance(medevac, list) or not all(isinstance(m, dict) for m in medevac):
+        raise ValueError(f"{where}: \"medevac\" is {{\"position\", \"heading\"?}} or a list of them with "
+                         f"\"after\"/\"until\" (a contract id)")
+    for k, m in enumerate(medevac, 1):
+        for key in ("after", "until"):
+            if m.get(key) is not None and not (isinstance(m[key], str) and m[key]):
+                raise ValueError(f"{where}: \"medevac\" {k}: \"{key}\" is a contract id")
+    plain = [k for k, m in enumerate(medevac) if not m.get("after") and not m.get("until")]
+    d = plain[-1] if plain else len(medevac) - 1
+    acts = []
+    for k, m in enumerate(medevac):
+        if k != d:
+            acts.append((f"{MEDEVAC_LOC}{k + 1}", m, (m.get("after") or "").lower() or None,
+                         (m.get("until") or "").lower() or None))
+    return medevac[d], acts
+
+
 def check_spawn_points(medevac, hq_respawn, where):
     """maps json "medevac" and "hq_respawn" checked (the editor checks with
     this too); returns hq_respawn ({} if none)."""
@@ -112,8 +143,11 @@ def check_spawn_points(medevac, hq_respawn, where):
                 or len(spot["position"]) != 3:
             raise ValueError(f"{where}: {what} is {{\"position\": [x, y, z], \"heading\"?: degrees}}")
         return spot
-    if medevac:
-        checked(medevac, "\"medevac\"")
+    default, acts = medevac_acts(medevac, where)
+    if default:
+        checked(default, "\"medevac\"")
+    for name, spot, _, _ in acts:
+        checked(spot, f"\"medevac\" ({name})")
     hq_respawn = hq_respawn or {}
     if not isinstance(hq_respawn, dict):
         raise ValueError(f"{where}: \"hq_respawn\" is {{faction: {{\"position\", \"heading\"?}}}}")
@@ -184,7 +218,8 @@ def _after_mission(where, name, doc):
         at = spot(v)
         if at:
             by[str(f).lower()] = at
-    default = spot(am) or spot((pdoc or {}).get("medevac")) or spot((pdoc or {}).get("start"))
+    default = spot(am) or spot(medevac_acts((pdoc or {}).get("medevac"), where)[0]) \
+        or spot((pdoc or {}).get("start"))
     if am.get("position"):
         by = {}                      # one place for every contract
     if not default and not by:
@@ -229,15 +264,18 @@ def _move_player_start(body, medevac, where, hq_respawn=None):
         inst["position"] = [float(v) for v in spot["position"]]
         inst["rotation"] = [[math.cos(a), 0.0, -math.sin(a)], [0.0, 1.0, 0.0], [math.sin(a), 0.0, math.cos(a)]]
     template = copy.deepcopy(found[0])
+    medevac, acts = medevac_acts(medevac, where)
     if medevac:
         for inst in found:
             place(inst, medevac)
     names = {str(c.get("template") or "").lower() for c in doc["chunks"] if c.get("tag") == "inst"}
     last = max(i for i, c in enumerate(doc["chunks"]) if c.get("tag") == "inst")
-    for f, spot in hq_respawn.items():
-        name = f"loc_hq-{f}-respawn"
+    extra = [(f"loc_hq-{f}-respawn", spot, f) for f, spot in hq_respawn.items()]
+    extra += [(name, spot, None) for name, spot, _, _ in acts]
+    for name, spot, f in extra:
         if name in names:
-            raise ValueError(f"{where}: \"hq_respawn\" {f}: the map already has {name}")
+            raise ValueError(f"{where}: " + (f"\"hq_respawn\" {f}" if f else "\"medevac\"")
+                             + f": the map already has {name}")
         inst = copy.deepcopy(template)
         inst["template"] = name
         place(inst, spot)

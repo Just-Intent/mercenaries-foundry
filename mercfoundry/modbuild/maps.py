@@ -431,8 +431,16 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
         # its factions' moods (again by the timers below: a contract's start
         # runs gameflow, which sets the game's by chapter)
         lines.append(f"foundry_{name.lower()}_Relations()")
+    from .objects import medevac_acts
+    _, med_acts = medevac_acts(doc.get("medevac"), f"maps/{name}.json")
+    if med_acts:
+        # 0.481: the medevac point by act, looked at each second
+        lines.append(f"foundry_{name.lower()}_Medevac()")
     lines += [f"Event_RelativeTimer('{hud_on}', 'b', 1.0)", f"Event_RelativeTimer('{hud_on}', 'b', 3.0)"]
     text = "\n".join(lines + ["end", ""])
+    if med_acts:
+        from ..missions import medevac_lua
+        text += medevac_lua(name.lower(), med_acts)
     if back_in:
         from ..missions import back_in_lua
         text += back_in_lua(f"foundry_{name.lower()}_")
