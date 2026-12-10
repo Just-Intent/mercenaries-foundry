@@ -840,9 +840,14 @@ def _visit_moments(g):
         g.enter("player0", z)
     # 0.494: everyone a "spotted:" moment watches sees the player
     near = _tbl(g.mission_globals().get("tFoundryNear")) if g.mission is not None else None
+    waiting = set()     # 0.495: members of a near/spotted moment not yet come: kept alive until it has
     for n in _items(near) if near else []:
-        if isinstance(n, LuaTable) and _s(n.get("kind")) == "spotted" and truthy(n.get("watching")):
+        if not isinstance(n, LuaTable):
+            continue
+        if _s(n.get("kind")) == "spotted" and truthy(n.get("watching")):
             g.sees |= {_s(a) for a in _items(n.get("members"))}
+        if not truthy(n.get("hit")):
+            waiting |= {_s(a) for a in _items(n.get("members"))}
     for e in list(g.events.values()):
         if e["kind"] == "Event_ActorToActorProximity" and e["args"]:
             a = [_s(x) for x in e["args"][:2]]
@@ -867,7 +872,10 @@ def _visit_moments(g):
             g.detected.add(name)
         # 0.440: something destroyed, someone turning hostile, the player boarding, someone entering a zone
         elif kind == "destroyed":
-            if name not in g.dead:
+            # 0.495: not one a "spotted:" or "near:" moment still waits on
+            # (sw_china20: guards killed for a "destroyed:" bonus loss before
+            # any of them could see the player); a later pass kills them
+            if name not in g.dead and name not in waiting:
                 g.kill(name)
         elif kind == "hostile":
             g.pulses.append(("hostile", name))

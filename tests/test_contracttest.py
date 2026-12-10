@@ -205,6 +205,15 @@ class ContractTestTests(unittest.TestCase):
         steps = " | ".join(rep.steps)
         self.assertIn("spotted: tank1 saw the player at 5 m", steps)
         self.assertIn("player spotted: 25:house:Guards", steps)
+        # 0.495: a "destroyed:" moment on the same guard doesn't kill him before he can see the player
+        doc2 = dict(DOC, radio=[{"when": "spotted:25:house:Guards", "text": "They saw you!"},
+                                {"when": "destroyed:tank1", "text": "Down"}])
+        scripts, world = build(doc2)
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc2, lambda n: ["tank1"], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        self.assertIn("spotted: tank1 saw the player at 5 m", " | ".join(rep.steps))
         with self.assertRaises(ValueError):
             missions.objectives_script("sw_sk30", dict(DOC, radio=[{"when": "spotted:house:Guards", "text": "x"}]),
                                        lambda n: ["tank1"])
