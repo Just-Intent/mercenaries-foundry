@@ -1262,6 +1262,20 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertEqual(strings["sw.sk30.obj.foundry1.far"], missions.FAR_TEXT)
         self.assertEqual(strings["sw.sk30.obj.foundry2.bar"], "[yellow]Health:[n][bar%02d]")
 
+    def test_mission_strikes_are_nobodys(self):
+        """0.487: a strike order and an airstrike action open an ownerless zone first, and warn near defend targets."""
+        from mercfoundry import luacheck
+        src = self.script(orders=[{"when": "start", "do": "strike", "targets": ["t1"]}],
+                          actions=[{"when": "start", "do": "airstrike", "at": [1, 2, 3],
+                                    "template": "template_sam_artillery"}])
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("foundry_StrikeZone(x, z, 60, 15, true, 'strike on ' .. tostring(a))", src)
+        self.assertLess(src.index("foundry_StrikeZone(x, z, 60, 15, true"), src.index("Actor_KillWithMortar(a)"))
+        self.assertLess(src.index("foundry_StrikeZone(x, z, 150, 45, false, 'airstrike')"),
+                        src.index("Mission_SpawnAirstrike(a.template"))
+        self.assertIn("Foundry_OwnerlessZone(x, z, r, s, all)", src)
+        self.assertIn("function foundry_StrikeNear(x, z, what)", src)
+
     def test_escort_catch_up(self):
         """0.485: "catch_up" on an escort: its row, the tick's call, and bad values refused."""
         from mercfoundry import luacheck

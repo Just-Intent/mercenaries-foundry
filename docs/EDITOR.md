@@ -1029,7 +1029,14 @@ changing the game's anywhere else (these are files, not editor tools yet):
   which charged the player), so no grudge, kill mood or fine. From 0.486 the
   victim's position decides (0.483 read a field explosions don't fill, so it
   never matched), and explosion damage is nobody's there even when it names
-  an attacker; the log's "damage in ownerless zone" lines show each. Optional
+  an attacker; the log's "damage in ownerless zone" lines show each. A fifth
+  argument `true` makes all damage there nobody's. From 0.487 a contract's own
+  `"strike"` orders (60 m, 15 s, all damage, before each mortar) and
+  `"airstrike"` actions (150 m, 45 s) open one themselves, and a strike
+  landing within 60 m of someone a defend objective keeps alive leaves a
+  WARNING in the mission log. Every change of a faction's mood toward the
+  player is in the preview log ("mood: allies toward prokat: a to b, cause
+  ..."; for a kill, the victim, the attacker and the zones live). Optional
   arguments: `Foundry_OwnerlessZone(x, z, radius, seconds)`. Up to 7 zones at
   once; the player's own explosions inside one in that time are nobody's too.
 - **No one ducks for airstrikes** (0.486): `maps/<name>.json` `"ai":

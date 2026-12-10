@@ -4725,7 +4725,7 @@ static int MERC_PLUGIN_CALL cmd_map_airstrike_reaction(void *ud, uint32_t L)
  * at once (the oldest gives way); all gone on a level load. Returns true. */
 #define OWNERLESS_ZONES 0x87BE00u
 #define OWNERLESS_MAX 7
-static struct { float x, z, r2; double left; } g_ownerless[OWNERLESS_MAX];
+static struct { float x, z, r2; uint32_t all; double left; } g_ownerless[OWNERLESS_MAX];
 static int g_ownerless_n;
 static void ownerless_write(void)
 {
@@ -4736,6 +4736,7 @@ static void ownerless_write(void)
         memcpy(buf + 4 + 16 * i, &g_ownerless[i].x, 4);
         memcpy(buf + 8 + 16 * i, &g_ownerless[i].z, 4);
         memcpy(buf + 12 + 16 * i, &g_ownerless[i].r2, 4);
+        memcpy(buf + 16 + 16 * i, &g_ownerless[i].all, 4);
     }
     host->write_guest(host->context, OWNERLESS_ZONES, buf, sizeof(buf));
 }
@@ -4767,6 +4768,11 @@ static int MERC_PLUGIN_CALL cmd_ownerless_zone(void *ud, uint32_t L)
     }
     if (!(v[2] > 0) || v[2] > 1000) v[2] = 150;
     if (!(v[3] > 0) || v[3] > 600) v[3] = 45;
+    uint32_t all = 0;      /* 0.487: (x, z, r, s, true): all damage there, not only explosions' */
+    if (top >= 5) {
+        args[1] = 5;
+        all = lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
+    }
     if (g_ownerless_n == OWNERLESS_MAX) {
         memmove(&g_ownerless[0], &g_ownerless[1], sizeof(g_ownerless[0]) * (OWNERLESS_MAX - 1));
         g_ownerless_n--;
@@ -4775,15 +4781,16 @@ static int MERC_PLUGIN_CALL cmd_ownerless_zone(void *ud, uint32_t L)
     g_ownerless[g_ownerless_n].z = (float)v[1];
     g_ownerless[g_ownerless_n].r2 = (float)(v[2] * v[2]);
     g_ownerless[g_ownerless_n].left = v[3];
+    g_ownerless[g_ownerless_n].all = all;
     g_ownerless_n++;
     ownerless_write();
     {
         static int said;
-        if (said < 8) {
+        if (said < 200) {
             char line[128];
             said++;
-            snprintf(line, sizeof(line), "ownerless zone: %.0f, %.0f, %.0f m for %.0f s (%d now)", v[0], v[1], v[2], v[3],
-                     g_ownerless_n);
+            snprintf(line, sizeof(line), "ownerless zone: %.0f, %.0f, %.0f m for %.0f s%s (%d now)", v[0], v[1], v[2],
+                     v[3], all ? ", all damage" : "", g_ownerless_n);
             host->log(host->context, line);
         }
     }

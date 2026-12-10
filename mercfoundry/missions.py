@@ -2091,11 +2091,48 @@ if bAny then Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) else bFoundryAt
 end
 -- A strike (0.394): each target blown up in turn, "spacing" seconds apart
 -- (retail's Actor_KillWithMortar: the explosion, then it's destroyed).
+-- 0.487: a strike the mission calls is nobody's (Foundry_OwnerlessZone: no
+-- blame, grudge, kill mood or fine for the player there)
+function foundry_StrikeZone(x, z, r, s, all, what)
+if Foundry_OwnerlessZone then
+Foundry_OwnerlessZone(x, z, r, s, all)
+local fx, fz = x, z
+if math and math.floor then fx, fz = math.floor(x + 0.5), math.floor(z + 0.5) end
+foundry_Note(what .. ': ownerless zone at ' .. fx .. ', ' .. fz .. ', ' .. r .. ' m for ' .. s .. ' s')
+else
+foundry_Note(what .. ': no Foundry Console, so the player may be blamed for it')
+end
+end
+-- 0.487: a warning in the log when it lands within 60 m of someone a defend
+-- objective under way keeps alive
+function foundry_StrikeNear(x, z, what)
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'defend' and not o.done and o.targets then
+for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+local ax, ay, az = Actor_GetPosition(a)
+if ax and (ax - x) * (ax - x) + (az - z) * (az - z) < 3600 then
+foundry_Note('WARNING: ' .. what .. ' lands within 60 m of ' .. tostring(a) .. ', whom ' .. o.name .. ' keeps alive')
+end
+end
+end
+end
+end
+end
 function foundry_StrikeStep(o)
 o.i = o.i + 1
 local a = o.members[o.i]
 if not a then return end
-if Utility_DoesActorExist(a) then Actor_KillWithMortar(a) end
+if Utility_DoesActorExist(a) then
+-- 0.487: nobody's fault (Gaza: a contract's strike cost the player IDF mood
+-- and cancelled a contract): all damage within 60 m for 15 s
+local x, y, z = Actor_GetPosition(a)
+if x then
+foundry_StrikeZone(x, z, 60, 15, true, 'strike on ' .. tostring(a))
+foundry_StrikeNear(x, z, 'strike on ' .. tostring(a))
+end
+Actor_KillWithMortar(a)
+end
 if o.members[o.i + 1] then
 if o.spacing > 0 then Event_RelativeTimer(o.scb, 'b', o.spacing) else foundry_StrikeStep(o) end
 end
@@ -3542,7 +3579,11 @@ for j, b in ipairs(a.targets) do Building_AlarmSetAlarmActive(b) end
 elseif a.act == 'airstrike' or a.act == 'flyby' then
 local x, y, z = foundry_At(a)
 if not x then return end
-if a.act == 'airstrike' then Mission_SpawnAirstrike(a.template, x, y, z, a.yaw)
+if a.act == 'airstrike' then
+-- 0.487: nobody's fault: explosions within 150 m for 45 s
+foundry_StrikeZone(x, z, 150, 45, false, 'airstrike')
+foundry_StrikeNear(x, z, 'airstrike')
+Mission_SpawnAirstrike(a.template, x, y, z, a.yaw)
 else Mission_SpawnAirplaneFlyby(a.plane, x, y + a.height, z, a.yaw) end
 elseif a.act == 'traffic' then
 for j, sZone in ipairs(a.zones) do
