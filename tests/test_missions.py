@@ -114,7 +114,7 @@ class MissionTests(unittest.TestCase):
         started = missions.objectives_script("sw_allies11", {**doc, "start": {"position": [10, 20.5, -30], "heading": 90}},
                                              lambda squad: ["Nk1"])
         self.assertIn("Actor_SetPosition('player0', 10.00, 20.50, -30.00)", started)
-        self.assertIn("Actor_SetYaw('player0', 270.0)   -- heading 90", started)   # the player turns the other way (missions.player_yaw)
+        self.assertIn("Actor_SetYaw('player0', 90.0)   -- heading 90", started)   # the player's yaw: 180 - heading (missions.player_yaw)
         for bad in ([], [{"type": "fly"}], [{"type": "goto"}], [{"type": "destroy"}],
                     [{"type": "goto", "zone": "z", "bonus": 5000}]):        # only a bonus objective: nothing to complete
             with self.assertRaises(ValueError):
@@ -434,7 +434,7 @@ class MissionTests(unittest.TestCase):
         lua = missions.contracts_script([c, spot])
         self.assertEqual(luacheck.check(lua), [])
         self.assertIn("back = 'loc_hq-allies-respawn'", lua)
-        self.assertIn("back = { 1.00, 2.00, 3.00, 270.0 }", lua)      # the player's yaw for heading 90
+        self.assertIn("back = { 1.00, 2.00, 3.00, 90.0 }", lua)      # the player's yaw for heading 90
         ret = lua[lua.index("function foundry_ReturnFromContract()"):]
         self.assertIn("Event_RelativeTimer('foundry_BackOut', 'b', 5.0)", ret)
         self.assertIn("Mission_SetupPlayerRespawn(b)", lua)
@@ -1341,9 +1341,9 @@ class TravelTests(unittest.TestCase):
         self.assertEqual((a["blip"], b["blip"]), ("GoS", "GoN"))
         lua = missions.tunnels_lua("foundry_isle_Tunnel", rows)
         self.assertEqual(luacheck.check(lua), [])
-        # end 1 takes the player to end 2's place, facing its heading (player yaw = heading + 180)
+        # end 1 takes the player to end 2's place, facing its heading (player yaw = 180 - heading)
         self.assertIn("question = 'To the coast?', after = 'sw_allies21', marker = TRUE, blip = 'GoS', "
-                      "tx = 6.00, ty = 12.00, tz = -900.00, th = 270.0", lua)
+                      "tx = 6.00, ty = 12.00, tz = -900.00, th = 90.0", lua)
         self.assertIn("tx = 0.00, ty = 10.30, tz = 102.00, th = 180.0", lua)
         self.assertIn("Utility_ReadNumberFromScribbleMemory('foundry_done_' .. t.after)", lua)
         self.assertIn("function foundry_isle_TunnelAsk2()", lua)

@@ -48,7 +48,7 @@ class DeckTests(unittest.TestCase):
         self.assertIsNone(deck.unlock_mail(deck.parse("deck/clubs.json", DOC, {"newmap"})))
         lua = deck.script([d], {("newmap", "clubs"): ("foundry_deck_newmap_clubs_unlock", 5)})
         self.assertEqual(luacheck.check(lua), [])
-        self.assertIn("unlock = { clubs = { id = 'foundry_deck_newmap_clubs_unlock', posted = 7, mark = 80, vo = 'fio.xfio085' } }", lua)
+        self.assertIn("unlock = { clubs = { id = 'foundry_deck_newmap_clubs_unlock', posted = 7, mark = 80, vo = 'fio.xfio085', till = false } }", lua)
         # posted from the meter (a number card or a face card's contract) and on coming to the map
         meter = lua[lua.index("function foundry_DeckMeter(suit)"):]
         self.assertIn("foundry_DeckUnlock(m, suit, intel, TRUE)", meter[:meter.index("\nfunction foundry_DeckUnlock(")])
@@ -272,6 +272,31 @@ class DeckTests(unittest.TestCase):
         # and foundry_ReturnFromContract looks again when a contract ends
         self.assertIn("if done and sFoundryOnMap and foundry_DeckMails then foundry_DeckMails(sFoundryOnMap) end",
                       missions.contracts_script([]))
+
+    def test_unlock_mail_not_resent_after_until(self):
+        # 0.474: once the suit's "until" contract is done (it may delete the
+        # mail, as Tunnel Rat does the clubs'), coming to the map doesn't post it again
+        from mercfoundry import luarun
+        mail = {"subject": "The Shadow", "body": "His file is open."}
+        d = deck.parse("deck/clubs.json", dict(DOC, unlock_mail=mail, until="sw_allies21"), {"newmap"})
+        lua = deck.script([d], {("newmap", "clubs"): ("foundry_deck_newmap_clubs_unlock", 5)})
+        self.assertIn("till = 'sw_allies21' } }", lua)
+        self.assertEqual(luacheck.check(lua), [])
+        mem, posted = {"iCurrentIntelclubs": 90}, []
+        it = luarun.Interpreter()
+        g = it.globals
+        g["Utility_ReadNumberFromScribbleMemory"] = lambda k, *_: [mem.get(k) if not isinstance(mem.get(k), str) else None]
+        g["Utility_ReadStringFromScribbleMemory"] = lambda k, *_: [mem.get(k) if isinstance(mem.get(k), str) else None]
+        g["Utility_WriteNumberToScribbleMemory"] = lambda k, v, *_: mem.__setitem__(k, v) or []
+        g["Mail_Post"] = lambda m, *_: posted.append(m) or []
+        g["Event_RelativeTimer"] = lambda f, b, t, *_: [1]
+        it.run(lua, "deck")
+        it.call("foundry_DeckMails", "newmap")
+        self.assertEqual(posted, ["foundry_deck_newmap_clubs_unlock"])
+        mem["foundry_done_sw_allies21"] = 1
+        posted.clear()
+        it.call("foundry_DeckMails", "newmap")
+        self.assertEqual(posted, [])
 
     def test_map_and_free_roam_hooks(self):
         text = modbuild.map_script("newmap", {}, [], deck=True)

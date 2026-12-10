@@ -293,10 +293,13 @@ def player_yaw(heading):
     """Actor_SetYaw's degrees for a mod's heading. A heading (mission "start",
     travel "arrive_heading", an interior's room) is the way the player faces,
     0 along +z, as placed objects' yaw and the editor's markers. Actor_SetYaw
-    passes degrees * pi/180 to the actor's own SetYaw (vtable +0x68), which
-    for the player is the other way round: in the 0.199 playtest Actor_SetYaw
-    180 faced +z. So the player is turned to heading + 180."""
-    return (float(heading or 0) + 180.0) % 360.0
+    passes degrees * pi/180 to the actor's own SetYaw (vtable +0x68), and an
+    actor's yaw is 180 - the placed yaw: a prop placed at yaw Y reads
+    Actor_GetYaw 180 - Y (0.242-0.245 HQ dumps; Actor_SetYaw 180 faced +z in
+    the 0.199 playtest). So the player is turned to 180 - heading.
+    (0.474: before, heading + 180, which is right only at 0 and 180: heading
+    90 faced west in Gaza's Tunnel Rat playtest, 2026-12-10.)"""
+    return (180.0 - float(heading or 0)) % 360.0
 
 
 def _lua_str(s):
@@ -3965,13 +3968,15 @@ def chair_placement(chair):
     x, y, z = chair["position"]
     # The player's frame, in a prop's yaw. Measured (0.242-0.245 hq dumps): a
     # prop placed at yaw Y reads Actor_GetYaw 180 - Y (90 read 90, 0 read
-    # 180), and the player turned with Actor_SetYaw(heading + 180) reads
-    # heading + 180. Retail's chair reads the player's yaw: Y = -heading.
-    frame = (-chair["heading"]) % 360.0
+    # 180), and the player turned with Actor_SetYaw(180 - heading) reads
+    # 180 - heading. Retail's chair reads the player's yaw: Y = heading.
+    # (0.474: before, the player was turned to heading + 180 and the chair to
+    # -heading, both facing -heading: right only at 0 and 180.)
+    frame = chair["heading"] % 360.0
     if chair["style"] == "allies":
         # measured in retail's allies HQ briefing (0.244's hq dump): the chair
         # and the player at one spot, with the same yaw (the player's
-        # Actor_SetYaw: heading + 180). Drawn by SEATED_ALLIES_CHAIR, the rig
+        # Actor_SetYaw: 180 - heading). Drawn by SEATED_ALLIES_CHAIR, the rig
         # with its seat where its sitting clip holds it
         return CHAIR_TEMPLATES["allies"], [x, y, z], frame
     h = math.radians(chair["heading"])

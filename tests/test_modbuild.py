@@ -242,7 +242,7 @@ class ModBuildTests(unittest.TestCase):
                       (self.out / "DATAxbox" / "TEST" / "island.ini").read_bytes().decode("latin-1"))
         source = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
         self.assertIn("Utility_ReadLevelFile('isle_camp')\nActor_SetPosition('player0', 10.00, 5.00, -20.00)\n"
-                      "Actor_SetYaw('player0', 270.0)\nUi_PrintHudMessage('Welcome to the island')\n"
+                      "Actor_SetYaw('player0', 90.0)\nUi_PrintHudMessage('Welcome to the island')\n"
                       # the HUD on again a moment after the start, however it started
                       "Event_RelativeTimer('foundry_island_HudOn', 'b', 1.0)\n"
                       "Event_RelativeTimer('foundry_island_HudOn', 'b', 3.0)\nend\n"
@@ -546,6 +546,17 @@ class ModBuildTests(unittest.TestCase):
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "allied_fines": "no"}))
         with self.assertRaisesRegex(ValueError, "allied_fines"):
             modbuild.build(self.project, self.data, self.out)
+        # 0.474: "player": {"airstrike_reaction": false}: no duck near airstrikes there
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
+                                                   "player": {"airstrike_reaction": False}}))
+        modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapAirstrikeReaction(FALSE)"))
+        self.assertEqual(luacheck.check(master), [])
+        for bad in ({"airstrike_reaction": "no"}, {"duck": False}, False):
+            self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "player": bad}))
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "\"player\""):
+                modbuild.build(self.project, self.data, self.out)
         # 0.472: "ai": the AI scheduler's time a frame and the dead kept there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
                                                    "ai": {"budget_ms": 12, "bodies": 40}}))
@@ -1568,7 +1579,7 @@ class MapScriptTests(unittest.TestCase):
         doc["interiors"]["allies"]["parking"] = {"position": [10, 2, 30], "heading": 90}
         one = missions.interiors("maps/newmap.json", "newmap", doc)["allies"]
         lua = missions.interiors_lua("p_", {"allies": one})
-        self.assertIn("park = { 10.00, 2.00, 30.00, 270.0 }", lua)
+        self.assertIn("park = { 10.00, 2.00, 30.00, 90.0 }", lua)
         self.assertIn("Event_AiInVehicle('p_HqCarIn', 'b', 'player0', TRUE)", lua)
         self.assertIn("p_HqPark(h)\np_HqHold()", lua)
         # 0.452: back 1 s into a load, then set down if it hangs over its spot

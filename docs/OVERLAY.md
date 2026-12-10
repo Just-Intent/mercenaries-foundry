@@ -94,6 +94,11 @@ Script commands it adds, for the Lua box or any script:
   fine for killing the Allies (the economy event 0x14BC0's allied casualty:
   its notice and its money), through the byte at 0x87BF02. Used by a new
   map's `"allied_fines": false`. Moods, relations and bounties stay.
+- `Foundry_MapAirstrikeReaction(false)` (0.474): until the next level loads,
+  the player doesn't react to airstrikes (the bunker buster's duck,
+  `fb_upright_airstrikereact`, and its slowdown), through the byte at 0x87BF04
+  read in the humans' strike handler 0x4DB50. Other people still duck. Used by
+  a new map's `"player": {"airstrike_reaction": false}`.
 - `Foundry_MapAi(budget_ms, bodies)` (0.472): until the next level loads, the
   AI scheduler's time a frame (retail 5 ms; 0 keeps it; up to 50), through a
   float at 0x87BF08, and with bodies > 0 that many dead kept (the corpse FIFO

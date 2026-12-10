@@ -991,6 +991,11 @@ changing the game's anywhere else (these are files, not editor tools yet):
   Foundry Console: `Foundry_MapAlliedFines`). Their moods and relations
   change as the game has them, and bounties stay. `"collateral_fines":
   false` is the same for civilians and the press.
+- **No airstrike duck** (0.474): `maps/<name>.json` `"player":
+  {"airstrike_reaction": false}`: near a bunker buster or other airstrike the
+  player doesn't duck or slow down there (Foundry Console:
+  `Foundry_MapAirstrikeReaction`); other people still react, other maps as
+  the game has them.
 - **AI time and the dead** (0.472): `maps/<name>.json` `"ai": {"budget_ms":
   12, "bodies": 60}`: the AI scheduler's time a frame (the game's 5 ms: past
   it AIs think less often) and how many dead stay, on screen or off (the

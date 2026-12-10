@@ -305,9 +305,10 @@ def script(decks, mails=None, intel=None):
             for d in ds for c in d["cards"] if c["rank"] <= 10 and c["actor"])
         suits = ", ".join(_lua(d["suit"]) for d in ds)
         unlock = ", ".join(
-            "%s = { id = %s, posted = %d, mark = %d, vo = %s }" % (
+            "%s = { id = %s, posted = %d, mark = %d, vo = %s, till = %s }" % (
                 d["suit"], _lua(mails[(m, d["suit"])][0]), mails[(m, d["suit"])][1] + 2, d["unlock_mail"]["mark"],
-                _lua(d["unlock_mail"]["vo"]) if d["unlock_mail"]["vo"] else "false")
+                _lua(d["unlock_mail"]["vo"]) if d["unlock_mail"]["vo"] else "false",
+                _lua(d["until"]) if d.get("until") else "false")
             for d in ds if d.get("unlock_mail") and (m, d["suit"]) in mails)
         # each suit's act, in retail's suit order: what the PDA's page and bar
         # follow there ('chapter', foundry_DeckChapter; 0.337)
@@ -494,7 +495,12 @@ function foundry_DeckMails(m)
 local d = tFoundryDecks[m]
 if not d then return end
 for i, suit in ipairs(d.suits) do
+-- 0.474: not once the suit's act is over ("until" done): a contract may
+-- delete the mail then (Tunnel Rat the clubs'), and it came back each arrival
+local u = d.unlock[suit]
+if not (u and u.till and Utility_ReadNumberFromScribbleMemory('foundry_done_' .. u.till)) then
 foundry_DeckUnlock(m, suit, Utility_ReadNumberFromScribbleMemory('iCurrentIntel' .. suit) or 0, FALSE)
+end
 end
 -- and the intel mails of cards still at large (0.393)
 for i, c in ipairs(d.cards) do

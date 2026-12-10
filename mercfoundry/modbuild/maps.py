@@ -673,6 +673,16 @@ def _apply_maps(data, folder, result):
             if ms or bodies:
                 data.map_ai = getattr(data, "map_ai", {})
                 data.map_ai[name.lower()] = (float(ms), int(bodies))
+        # 0.474: "player": {"airstrike_reaction": false}: the player doesn't
+        # duck (or slow down) near airstrikes there (Foundry_MapAirstrikeReaction)
+        player = mdoc.get("player")
+        if player is not None:
+            if not isinstance(player, dict) or set(player) - {"airstrike_reaction"} or \
+                    player.get("airstrike_reaction", True) not in (True, False):
+                raise ValueError(f"{where}: \"player\" is {{\"airstrike_reaction\": false}} (the game's: true)")
+            if player.get("airstrike_reaction") is False:
+                data.map_no_strike_duck = getattr(data, "map_no_strike_duck", set())
+                data.map_no_strike_duck.add(name.lower())
         # 0.456: "voices": the map's own recordings in place of the game's
         # speech while it's loaded (Foundry_MapCues, after every step:
         # _write_map_cues): {<bank>: <prefix>} plays the mod's new cue
@@ -996,7 +1006,8 @@ def _apply_maps(data, folder, result):
                     or tunnels or name.lower() in getattr(data, "map_backs_in", set()) or mdoc.get("_like") \
                     or hqs or inside or deck or mdoc.get("any_captive") or mdoc.get("relations") \
                     or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") \
-                    or name.lower() in getattr(data, "map_ai", {}):
+                    or name.lower() in getattr(data, "map_ai", {}) \
+                    or name.lower() in getattr(data, "map_no_strike_duck", set()):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
                                     gates=getattr(data, "layer_gates", {}), tunnels=tunnels, back=back,

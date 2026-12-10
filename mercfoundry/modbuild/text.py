@@ -413,7 +413,10 @@ def _write_map_templates(data, result):
     for attr, key, command, what in (
             ("map_no_fines", "collateral_fines", "Foundry_MapFines", "no fine for deaths the player causes there"),
             # 0.443: "allied_fines": false, no fine for killing the Allies
-            ("map_no_allied_fines", "allied_fines", "Foundry_MapAlliedFines", "no fine for killing the Allies there")):
+            ("map_no_allied_fines", "allied_fines", "Foundry_MapAlliedFines", "no fine for killing the Allies there"),
+            # 0.474: "player": {"airstrike_reaction": false}
+            ("map_no_strike_duck", "player", "Foundry_MapAirstrikeReaction",
+             "the player doesn't duck or slow down near airstrikes there")):
         for m in sorted(getattr(data, attr, ())):
             master = data.find_added(name_hash(m), SCRIPT)
             if master is None:
