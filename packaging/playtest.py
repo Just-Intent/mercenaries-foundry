@@ -258,6 +258,47 @@ def _add_tree(z, src: Path, arc: str, skip=()):
 PACKAGE_LIST = ".foundry-package.json"      # mercfoundry.sync.PACKAGE_LIST
 
 
+CONSOLE_MOD = "Foundry Console"
+CONSOLE_SRC = ROOT / "plugins" / "foundry-console"
+CONSOLE_OUT = ROOT / "plugins" / "out" / "foundry-console"
+
+
+def plugin_problems(release: Path, mods, commands=None):
+    """0.478: why the Foundry Console a package would carry isn't this
+    checkout's (0.472 and 0.474 went into mods\\ itself, not mods\\Foundry
+    Console\\, and the Gaza playtest shipped a Dec 6 plugin without
+    Foundry_MapAirstrikeReaction: the map's calls, guarded, did nothing).
+    commands: the plugin's Lua commands the toolkit calls (luacheck)."""
+    out = []
+    mods_dir = release / "mods"
+    stray = sorted(f.name for f in mods_dir.glob("*.dll")) if mods_dir.is_dir() else []
+    if stray:
+        out.append(f"plugin DLLs loose in {mods_dir} (not in a mod's folder, so the game doesn't load them; "
+                   f"an install that missed its folder?): {', '.join(stray)}. Install with "
+                   f"plugins\\build.cmd plugins\\foundry-console \"{mods_dir / CONSOLE_MOD}\"")
+    if CONSOLE_MOD not in mods:
+        return out
+    dll = mods_dir / CONSOLE_MOD / "foundry_console.dll"
+    if not dll.is_file():
+        return out + [f"{CONSOLE_MOD} has no foundry_console.dll"]
+    have = dll.read_bytes()
+    built = CONSOLE_OUT / "foundry_console.dll"
+    srcs = sorted(CONSOLE_SRC.glob("*.c")) if CONSOLE_SRC.is_dir() else []
+    if built.is_file():
+        if any(s.stat().st_mtime > built.stat().st_mtime for s in srcs):
+            out.append(f"{built} is older than its source ({', '.join(s.name for s in srcs)}): rebuild it "
+                       f"(plugins\\build.cmd plugins\\foundry-console \"{mods_dir / CONSOLE_MOD}\")")
+        if built.read_bytes() != have:
+            out.append(f"{dll} isn't the plugin built here ({built}, "
+                       f"{'newer' if built.stat().st_mtime > dll.stat().st_mtime else 'older'}): install it with "
+                       f"plugins\\build.cmd plugins\\foundry-console \"{mods_dir / CONSOLE_MOD}\"")
+    missing = [c for c in (commands or ()) if c.encode() + b"\0" not in have]
+    if missing:
+        out.append(f"{dll} lacks commands the toolkit's scripts call (they'd quietly do nothing): "
+                   + ", ".join(missing))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--release", default=str(RELEASE), help="the port's Release folder")
@@ -265,6 +306,8 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "dist" / "playtest"), help="folder for the zip")
     ap.add_argument("--exe", help="the game exe from an older playtest zip (or an exe file; its .map beside it)")
     ap.add_argument("--tag", help="added to the package's name")
+    ap.add_argument("--stale-plugin-ok", action="store_true",
+                    help="package even if Foundry Console isn't the plugin built from this checkout")
     ap.add_argument("--public", action="store_true",
                     help="a package for anyone: Foundry Console only, nothing of this PC's or the game's")
     args = ap.parse_args()
@@ -285,6 +328,12 @@ def main():
     missing = [m for m in mods if not (release / "mods" / m).is_dir()]
     if missing:
         sys.exit(f"not in {release / 'mods'}: {', '.join(missing)}")
+    from mercfoundry import luacheck
+    bad = plugin_problems(release, mods, luacheck.PLUGIN_COMMANDS)
+    if bad:
+        print("\n".join(f"PLUGIN: {b}" for b in bad), file=sys.stderr)
+        if not args.stale_plugin_ok:
+            sys.exit("refusing to package a stale or misplaced Foundry Console (--stale-plugin-ok to anyway)")
     if args.mods is None and not public and BUILT_MOD in enabled_mods(release):
         loader = [m for m in enabled_mods(release) if m in mods or m == BUILT_MOD]   # same order; the sync re-creates it
     else:
