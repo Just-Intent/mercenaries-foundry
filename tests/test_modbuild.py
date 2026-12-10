@@ -1654,6 +1654,10 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("Event_RelativeTimer('p_HqParked', 'b', 1.0)", lua)
         self.assertIn("Event_RelativeTimer('p_HqParkDrop', 'b', 9.0)", lua)
         self.assertIn("function p_HqParkDrop()", lua)
+        # 0.482: the map's template for its model kept as a fallback, tried when its own isn't loaded
+        self.assertIn("Utility_WriteStringToScribbleMemory('foundry_hq_parkalt_' .. p_HqIn, alt or '')", lua)
+        self.assertIn("if p_HqParkTry(h, name, t) then return name end", lua)
+        self.assertIn("p_HqParkFails[f] >= 10", lua)
         self.assertEqual(luacheck.check(lua), [])
         doc["interiors"]["allies"]["parking"] = [10, 2, 30]
         with self.assertRaises(ValueError):
