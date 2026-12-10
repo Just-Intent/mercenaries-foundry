@@ -2778,6 +2778,21 @@ function foundry_PostM(d2)
 if d2 and math and math.sqrt then return math.floor(math.sqrt(d2)) end
 return '?'
 end
+-- 0.481: the vehicle near the post or where it was parked when they got out
+-- (within 30 m), and how far it has gone from that parking spot (squared)
+function foundry_PostVeh(o)
+if not (o.veh and Utility_DoesActorExist(o.veh)) then return nil end
+local x, y, z = Actor_GetPosition(o.veh)
+if not x then return nil end
+local dp = (x - o.post[1]) * (x - o.post[1]) + (z - o.post[3]) * (z - o.post[3])
+local dk = 0
+if o.vpark then dk = (x - o.vpark[1]) * (x - o.vpark[1]) + (z - o.vpark[3]) * (z - o.vpark[3]) end
+return dp < 900 or dk < 900, dk, x, y, z
+end
+function foundry_PostLeft(o)
+local near, dk = foundry_PostVeh(o)
+return dk ~= nil and dk > 1600
+end
 function foundry_PostRun(o, j, a, again)
 Ai_CommandClearAll(a)
 local h
@@ -2801,19 +2816,18 @@ if Ai_IsPassenger(a) then
 away = true
 if not o.at[j] then
 o.at[j] = 'exit' Ai_CommandClearAll(a) Ai_CommandQueue(a, 'Exit', 'hiPri')
-elseif o.at[j] == 'run' or o.at[j] == 'film' then
+elseif o.at[j] == 'run' or o.at[j] == 'film' or o.at[j] == 'board' then
 -- 0.480: back in on their own (the player's horn): the clock stops and they
 -- ride along; out again once the vehicle stands near the post for 10 s
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+local how = o.at[j] == 'board' and ' back in to go along' or ' got back in (the horn?)'
 o.at[j], o.still[j] = 'ride', nil
-foundry_Note(o.name .. ': ' .. a .. ' got back in (the horn?): clock stopped; out again once the vehicle stands near the post 10 s')
+foundry_Note(o.name .. ': ' .. a .. how
+  .. ': clock stopped; out again once the vehicle stands near the post 10 s')
 elseif o.at[j] == 'ride' then
-local v = o.veh or (Utility_GetActorsVehicle and Utility_GetActorsVehicle(a))
-local d2 = v and Utility_DoesActorExist(v) and foundry_PostD2(v, o.post)
-local x, y, z
-if v and Utility_DoesActorExist(v) then x, y, z = Actor_GetPosition(v) end
+local near, dk, x, y, z = foundry_PostVeh(o)
 local s = o.still[j]
-if d2 and d2 < 900 and x and s and (x - s[1]) * (x - s[1]) + (z - s[3]) * (z - s[3]) < 4 then
+if near and x and s and (x - s[1]) * (x - s[1]) + (z - s[3]) * (z - s[3]) < 4 then
 if now - s[4] >= 10 then
 o.at[j], o.still[j] = 'exit', nil
 Ai_CommandClearAll(a)
@@ -2823,6 +2837,26 @@ end
 elseif x then
 o.still[j] = {{ x, y, z, now }}
 end
+end
+elseif o.at[j] == 'board' or ((o.at[j] == 'run' or o.at[j] == 'film') and o.vpark
+  and foundry_PostLeft(o)) then
+-- 0.481: the player drives off (the vehicle 40 m from where it stood when
+-- they got out): they go back to it as a passenger, the clock stopped; once
+-- it's back near the post they run to the post again
+away = true
+local near = foundry_PostVeh(o)
+if o.at[j] ~= 'board' then
+if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+o.at[j], o.orderAt[j] = 'board', now
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
+foundry_Note(o.name .. ': the vehicle left the post, ' .. a .. ' goes back to it')
+elseif near then
+o.at[j] = nil                    -- back near the post: run to it again (next look)
+elseif now - o.orderAt[j] > 10 then
+o.orderAt[j] = now
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
 end
 elseif foundry_PostAt(a, o, j) then
 if o.at[j] ~= 'film' then
@@ -2845,6 +2879,10 @@ local d2 = foundry_PostD2(a, o.post)
 if o.at[j] ~= 'run' then
 -- out of the vehicle (or knocked off): run to the post
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+if o.at[j] ~= 'film' then
+local _, _, vx, vy, vz = foundry_PostVeh(o)
+if vx then o.vpark = {{ vx, vy, vz }} end
+end
 o.at[j], o.spot[j] = 'run', nil
 o.runAt[j], o.best[j], o.bestAt[j] = now, d2, now
 foundry_PostRun(o, j, a, false)
@@ -4538,18 +4576,21 @@ local dx, dz = cx - gx, cz - gz
 if dx * dx + dz * dz > 6400 then {P}HqTrace('vehicle too far to park') return end
 Actor_SetPosition(car, h.park[1], h.park[2], h.park[3])
 Actor_SetYaw(car, h.park[4])
-local t = nil
--- 0.480: the map's own template that draws its model first: a vehicle a
--- layer placed under a name of its own (a contract's sw_allies20_technical,
--- a copy of template_gaza_nk_jeepmgun) is a template loaded only with that
--- layer, which no later level load can spawn
+local t, alt = nil, nil
+if Foundry_ActorTemplate then t = Foundry_ActorTemplate(car) end
+-- a layer's own vehicle: the map's template that draws its model. 0.482:
+-- also kept as the fallback for a template a later level load may not have
+-- (a vehicle a layer placed under a name of its own, a contract's
+-- sw_allies20_technical: a copy of template_gaza_nk_jeepmgun loaded only
+-- with that layer)
 if Foundry_ActorModel then
 local m = Foundry_ActorModel(car)
-if m then t = {P}HqParkModels[m] end
+if m then alt = {P}HqParkModels[m] end
 end
-if not t and Foundry_ActorTemplate then t = Foundry_ActorTemplate(car) end
+if not t then t, alt = alt, nil end
 if t and {P}HqIn then
 Utility_WriteStringToScribbleMemory('foundry_hq_park_' .. {P}HqIn, t)
+Utility_WriteStringToScribbleMemory('foundry_hq_parkalt_' .. {P}HqIn, alt or '')
 -- this level's vehicle stands for the memory until the player takes it
 {P}HqParkWant[{P}HqIn] = {{ a = car }}
 {P}HqParkPollOn()
@@ -4558,6 +4599,7 @@ end
 end
 function {P}HqUnpark(f)
 Utility_WriteStringToScribbleMemory('foundry_hq_park_' .. f, '')
+Utility_WriteStringToScribbleMemory('foundry_hq_parkalt_' .. f, '')
 end
 -- Each level load (free roam or a contract): a vehicle kept by {P}HqPark
 -- comes back at its HQ's parking spot (0.380) once the player is within
@@ -4610,6 +4652,13 @@ function {P}HqParkSpawn(f, t)
 local h = {P}Hq[f]
 local name = 'foundry_hq_parked_' .. f
 if Utility_DoesActorExist(name) then return name end
+if {P}HqParkTry(h, name, t) then return name end
+-- 0.482: the map's template for its model when its own isn't loaded
+local alt = Utility_ReadStringFromScribbleMemory('foundry_hq_parkalt_' .. f)
+if alt and alt ~= '' and alt ~= t and {P}HqParkTry(h, name, alt) then return name end
+return nil
+end
+function {P}HqParkTry(h, name, t)
 -- (a template already _empty, or a 0x<hash>, makes a name not loaded,
 -- which Foundry_SpawnTemplate turns down)
 local e = t .. '_empty'

@@ -645,9 +645,10 @@ class ContractGame(Game):
     AI_MOVE_SECONDS = 3.0
     # 0.480, for tests: a defend post's move goes nowhere (a stalled run), and
     # the player honks once a target starts filming (they board, the vehicle
-    # standing at the post)
+    # standing where it was parked)
     STALL_MOVES = False
     HONK_AT_FILM = False
+    DRIVE_OFF_AT_FILM = False   # 0.481: the vehicle leaves once they film, back 20 s later
 
     def ai_command(self, lua, args):
         args = list(args)
@@ -675,13 +676,20 @@ class ContractGame(Game):
                     at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
                     self.calls.append(("post", (who, path)))
                     break
+        elif cmd == "wait" and self.DRIVE_OFF_AT_FILM and not getattr(self, "honked", False):
+            for o in _items(self.mission_globals().get("tFoundryObjectives")):
+                if o.get("post") is not None and o.get("veh") is not None and \
+                        who in [_s(x) for x in _items(o.get("targets"))]:
+                    self.honked = True
+                    post = tuple(float(v) for v in _items(o.get("post")))
+                    veh = _s(o.get("veh"))
+                    self.positions[veh] = (post[0] + 200.0, post[1], post[2])
+                    at(20.0, lambda: self.positions.__setitem__(veh, post))
+                    break
         elif cmd == "wait" and self.HONK_AT_FILM and not getattr(self, "honked", False):
             for o in _items(self.mission_globals().get("tFoundryObjectives")):
                 if o.get("post") is not None and who in [_s(x) for x in _items(o.get("targets"))]:
-                    self.honked = True
-                    post = tuple(float(v) for v in _items(o.get("post")))
-                    if o.get("veh") is not None:
-                        self.positions[_s(o.get("veh"))] = post
+                    self.honked = True      # (the vehicle stays where it was parked)
 
                     def honk():
                         if who not in self.dead:

@@ -258,6 +258,17 @@ class ContractTestTests(unittest.TestCase):
             self.assertIn(line, steps)
         self.assertLess(steps.index("got back in"), steps.index("gets out again"))
 
+    def test_defend_post_drive_off_takes_him_along(self):
+        # 0.481: the vehicle leaves the post: he boards, rides, and is out again at the post
+        scripts, world = self._post_doc()
+        with unittest.mock.patch.object(ct.ContractGame, "DRIVE_OFF_AT_FILM", True):
+            rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("the vehicle left the post, tank1 goes back to it", "tank1 back in to go along",
+                     "the vehicle stands at the post, tank1 gets out again", "foundry2 done"):
+            self.assertIn(line, steps)
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
