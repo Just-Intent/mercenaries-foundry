@@ -192,7 +192,8 @@ class MissionTests(unittest.TestCase):
         self.assertIn("foundry_Radio('start')", lua)
         self.assertIn("foundry_Radio('done', o.name)", lua)
         # the contract completes after the last voiced line
-        self.assertIn("if iFoundryRadioPending > 0 then bFoundryFinishing = true return end", lua)
+        self.assertNotIn("bFoundryFinishing = true return", lua)   # 0.492: completes at once
+        self.assertIn("they play over the completion", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["vo.fio.S10START"], "Foundry here.")

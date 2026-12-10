@@ -3443,11 +3443,24 @@ end
 end
 end
 
+function foundry_Tenths(v)
+if not v then return '?' end
+if math and math.floor then return tostring(math.floor(v * 10 + 0.5) / 10) end
+return tostring(v)
+end
+
 function foundry_Finish()
 if bFoundryOver then return end
 foundry_DeliverSweep()       -- a captive brought in with the player, before the bonuses settle
 if not bFoundryEndSaid then bFoundryEndSaid = true foundry_Radio('end') foundry_Musics('end') foundry_Weathers('end') end   -- the lines for the end
-if iFoundryRadioPending > 0 then bFoundryFinishing = true return end   -- after the last radio line
+-- 0.492: completed at once (Gaza: several seconds' wait after the last
+-- objective). It used to wait for every queued radio line, its own "end"
+-- lines too (each 3.5 s late in the banter queue, then the line itself);
+-- they now play over the completion screen.
+fFoundryLastDone = fFoundryLastDone or Mission_GetTime()
+if iFoundryRadioPending > 0 then
+foundry_Note(iFoundryRadioPending .. ' radio line(s) still queued: they play over the completion')
+end
 local o = tFoundryFast
 if o and not o.done then          -- finished in time
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
@@ -3461,7 +3474,8 @@ end
 foundry_Done(o)
 end
 bFoundryOver = true
-foundry_Note('COMPLETE, earned ' .. iFoundryEarned .. ' in bonuses')
+foundry_Note('COMPLETE, earned ' .. iFoundryEarned .. ' in bonuses; last objective done at '
+             .. foundry_Tenths(fFoundryLastDone) .. ' s, completed at ' .. foundry_Tenths(Mission_GetTime()) .. ' s')
 foundry_StopTimer()
 for i, o in ipairs(tFoundryBonus) do
 if tFoundryActive[o.name] and not o.done then
