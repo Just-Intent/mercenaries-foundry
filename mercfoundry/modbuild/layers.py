@@ -409,6 +409,22 @@ def _apply_encounters(data, folder, result):
             if isinstance(t, dict) and t.get("as") and t.get("template"):
                 aliases[str(t["as"]).lower()] = (str(t["as"]), str(t["template"]), t.get("set") or {})
 
+    # 0.473: a map's "ai" "hibernation", for every layer on it without its own
+    map_hibernation = {}
+    for mf in sorted((folder / "maps").glob("*.json")) if (folder / "maps").is_dir() else []:
+        try:
+            ai = _map_doc(mf).get("ai")
+        except ValueError:
+            continue
+        if isinstance(ai, dict) and ai.get("hibernation") is not None:
+            map_hibernation[mf.stem.lower()] = ai["hibernation"]
+
+    def with_map_hibernation(d):
+        m = str(d.get("map") or "").lower()
+        if m in map_hibernation and "_map_hibernation" not in d:
+            d = dict(d, _map_hibernation=map_hibernation[m])
+        return d
+
     def source_hit(name):
         """The object to copy: a named one, or for "model:<model>" the first
         unnamed scenery object with that model (preferring this map's layers)."""
@@ -490,6 +506,9 @@ def _apply_encounters(data, folder, result):
             from .. import missions as _ms
             doc, waves = _ms.split_waves(layer.lower(), mission_docs[layer.lower()], doc)
             for wl, wdoc in waves:
+                if "hibernation" in doc and "hibernation" not in wdoc:
+                    wdoc = dict(wdoc, hibernation=doc["hibernation"])
+                wdoc = with_map_hibernation(wdoc)
                 if name_hash(wl) in existing:
                     raise ValueError(f"the game already has a layer named {wl!r} (for a squad that appears later)")
                 for kind, body in encounters.build(wl, wdoc, find_source, source_loads).items():
@@ -497,7 +516,7 @@ def _apply_encounters(data, folder, result):
                 who = (wdoc["encounters"][0]["squads"][0]["name"] if wdoc.get("encounters")
                        else ", ".join(str(o.get("name")) for o in wdoc.get("objects") or []))
                 result.changes.append(f"layer {wl}: {who}, which appears later in mission {layer}")
-        records = encounters.build(layer, doc, find_source, source_loads)
+        records = encounters.build(layer, with_map_hibernation(doc), find_source, source_loads)
         for kind, body in records.items():
             data.new("assets.dsk", name_hash(layer), kind, body)
         if doc.get("traffic"):

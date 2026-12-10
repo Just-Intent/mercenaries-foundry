@@ -659,8 +659,12 @@ def _apply_maps(data, folder, result):
         # go), with Foundry Console (Foundry_MapAi)
         ai = mdoc.get("ai")
         if ai is not None:
-            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies"}:
-                raise ValueError(f"{where}: \"ai\" is {{\"budget_ms\": 1 to 50, \"bodies\": 0 to 1000}}")
+            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies", "hibernation"}:
+                raise ValueError(f"{where}: \"ai\" is {{\"budget_ms\": 1 to 50, \"bodies\": 0 to 1000, "
+                                 f"\"hibernation\": metres}}")
+            # 0.473: "hibernation": every layer's squads on this map (layers.py)
+            from .. import encounters as _enc
+            _enc._hibernation({"hibernation": ai.get("hibernation")}, {}, f"{where}: \"ai\"")
             ms, bodies = ai.get("budget_ms", 0), ai.get("bodies", 0)
             if isinstance(ms, bool) or not isinstance(ms, (int, float)) or not 0 <= ms <= 50:
                 raise ValueError(f"{where}: \"ai\" \"budget_ms\" is milliseconds a frame, 1 to 50 (the game's 5), not {ms!r}")
@@ -991,7 +995,8 @@ def _apply_maps(data, folder, result):
             if mdoc.get("start") or mdoc.get("message") or mdoc.get("weather") or layers or pilots or contacts or extra or chs \
                     or tunnels or name.lower() in getattr(data, "map_backs_in", set()) or mdoc.get("_like") \
                     or hqs or inside or deck or mdoc.get("any_captive") or mdoc.get("relations") \
-                    or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") or mdoc.get("ai"):
+                    or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") \
+                    or name.lower() in getattr(data, "map_ai", {}):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
                                     gates=getattr(data, "layer_gates", {}), tunnels=tunnels, back=back,

@@ -120,13 +120,17 @@ def _hibernation(doc, squad, where):
     player is farther than that (humans: 212 m, RedWorld 0x1EE610), and makes
     it again from its properties on coming back: its orders, alertness and
     ammunition start over. Farther, they stay as they are (the AI's own sleep,
-    0x505C0, still rests them off-screen past 400 m)."""
-    v = squad.get("hibernation", doc.get("hibernation"))
-    if v is None:
+    0x505C0, still rests them off-screen past 400 m).
+    0.473: a squad's wins over its layer's, which wins over its map's ("ai"
+    "hibernation", given to the layer as "_map_hibernation"); 0 or "default"
+    keeps the game's."""
+    v = squad.get("hibernation", doc.get("hibernation", doc.get("_map_hibernation")))
+    if v is None or v == 0 or v == "default":
         return {}
     lo, hi = HIBERNATION_RANGE
     if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
-        raise ValueError(f"{where}: \"hibernation\" is metres, {lo} to {hi} (the game's is 212 for people), not {v!r}")
+        raise ValueError(f"{where}: \"hibernation\" is metres, {lo} to {hi} (the game's is 212 for people; "
+                         f"0 or \"default\" keeps it), not {v!r}")
     return {"hibernationdistance": str(int(v))}
 
 

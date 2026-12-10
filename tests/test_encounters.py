@@ -63,6 +63,18 @@ class EncounterTests(unittest.TestCase):
         for bad in (10, 9000, "far", True):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "hibernation"):
                 self.build(dict(doc, hibernation=bad))
+        # 0.473: the map's default (layers.py passes it as "_map_hibernation");
+        # the layer's and squad's win, and 0 / "default" keep the game's
+        mapped = dict(doc, _map_hibernation=900)
+        del mapped["hibernation"]
+        insts = [c for c in world.to_json(self.build(mapped)[encounters.WORLD])["chunks"] if c.get("tag") == "inst"]
+        dist = {i["template"]: dict(i["properties"]).get("hibernationdistance") for i in insts}
+        self.assertEqual(dist, {"Near1": "900", "Far1": "1500", "G1": "900", "Loose": None})
+        for keep in (0, "default"):
+            insts = [c for c in world.to_json(self.build(dict(mapped, hibernation=keep))[encounters.WORLD])["chunks"]
+                     if c.get("tag") == "inst"]
+            dist = {i["template"]: dict(i["properties"]).get("hibernationdistance") for i in insts}
+            self.assertEqual(dist, {"Near1": None, "Far1": "1500", "G1": None, "Loose": None})
 
     def test_copied_object_leaves_its_encounter(self):
         # a copy of an encounter's actor (a Deck card: encounter clubs3, squad

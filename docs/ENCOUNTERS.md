@@ -360,7 +360,8 @@ The retail game has no limit of 25. What it has:
   makes it again from its properties, so orders, alertness and ammunition start over. A layer's (or one squad's)
   `"hibernation": 600` writes `hibernationdistance` 600 on each squad member (50 to 5000 m): they stay in the
   world, as they are, that far out. Loose `"objects"` keep the game's; give one `"set": {"hibernationdistance":
-  "600"}`. Past 400 m off screen an awake AI still sleeps (0x505C0) but keeps its state.
+  "600"}`. A map's `"ai": {"hibernation": 600}` (0.473) is the default for every layer on that map; a layer's
+  and then a squad's own win, and `0` or `"default"` keeps the game's 212 m (for big crowds). Past 400 m off screen an awake AI still sleeps (0x505C0) but keeps its state.
 - **The 64-slot wheeled-vehicle table** (0x320120): its add would hang at 64; the port (0.472) refuses the 64th
   instead (logged). Vehicles past 30 of the player's own clean-up list (`MaxVehicles`) go as in retail.
 

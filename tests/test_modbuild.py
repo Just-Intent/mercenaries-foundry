@@ -554,7 +554,25 @@ class ModBuildTests(unittest.TestCase):
         self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapAi(12, 40)"))
         self.assertEqual(luacheck.check(master), [])
         self.assertTrue(any("AIs get 12 ms a frame" in c and "40 dead stay" in c for c in result.changes))
-        for bad in ({"budget_ms": 80}, {"bodies": -1}, {"bodies": 2.5}, {"speed": 1}, 5):
+        # 0.473: "ai" "hibernation": every squad member on the map, unless its layer says otherwise
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "ai": {"hibernation": 700}}))
+        (self.project / "encounters").mkdir(exist_ok=True)
+        squad = {"name": "E", "points": {"A": [[0, 0, 0]]}, "squads": [{"name": "S", "points": ["A"], "members": [
+            {"from": "template_tank", "name": "isle_hib_1", "position": [0, 0, 0]}]}]}
+        self.write("encounters/isle_hib.json", json.dumps({"map": "island", "load": "map", "encounters": [squad]}))
+        self.write("encounters/isle_hib2.json", json.dumps({"map": "island", "load": "map", "hibernation": "default",
+                                                            "encounters": [dict(squad, name="F", squads=[dict(
+                                                                squad["squads"][0], members=[dict(
+                                                                    squad["squads"][0]["members"][0], name="isle_hib_2")])])]}))
+        result = modbuild.build(self.project, self.data, self.out)
+        placed = {o["name"]: dict(o["properties"]) for lay in ("isle_hib", "isle_hib2") for o in
+                  world.iter_objects(self.records("assets.dsk")[(name_hash(lay), WORLD)])}
+        self.assertEqual(placed["isle_hib_1"].get("hibernationdistance"), "700")
+        self.assertNotIn("hibernationdistance", placed["isle_hib_2"])
+        self.assertFalse(any("Foundry_MapAi" in c for c in result.changes))
+        for f in ("isle_hib", "isle_hib2"):
+            (self.project / "encounters" / f"{f}.json").unlink()
+        for bad in ({"budget_ms": 80}, {"bodies": -1}, {"bodies": 2.5}, {"speed": 1}, {"hibernation": 9}, 5):
             self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "ai": bad}))
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "\"ai\""):
                 modbuild.build(self.project, self.data, self.out)

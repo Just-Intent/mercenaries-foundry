@@ -996,7 +996,9 @@ changing the game's anywhere else (these are files, not editor tools yet):
   it AIs think less often) and how many dead stay, on screen or off (the
   game's 10), with Foundry Console (`Foundry_MapAi`). A layer's
   `"hibernation"` (metres) keeps its squads in the world that far from the
-  player (the game's 212 m). See ENCOUNTERS.md.
+  player (the game's 212 m); `"ai": {"hibernation": 600}` sets it for every
+  layer on the map (0.473; a layer's or squad's own wins, 0 or "default"
+  keeps the game's). See ENCOUNTERS.md.
 - **Missions name the map's copies:** `maps/<name>.json`
   `"use_copies": true` (Map rules > Template copies: Missions, encounters
   and side contracts use these copies): the map's `missions/`,
