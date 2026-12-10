@@ -612,7 +612,11 @@ class MissionTests(unittest.TestCase):
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["sw.allies11.fail.foundry1"], "The alarm was raised.")
         self.assertEqual(strings["sw.allies11.fail.foundry3"], "The guards saw through you.")
-        for bad in ({"type": "alarm"}, {"type": "spotted", "faction": "nk"}, {"type": "hostile"}):
+        att = missions.objectives_script("sw_allies11", {"objectives": doc["objectives"],
+                                         "fail": [{"type": "attacked", "squad": "Guards"}]}, lambda squad: ["g1"])
+        self.assertIn("{ kind = 'attacked', reason = 'sw.allies11.fail.foundry1', cb = 'foundry_Failed1', targets = { 'g1' } }", att)
+        self.assertIn("f.since = Foundry_PlayerHit() or 0", att)
+        for bad in ({"type": "alarm"}, {"type": "spotted", "faction": "nk"}, {"type": "hostile"}, {"type": "attacked"}):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", {"objectives": doc["objectives"], "fail": [bad]}, lambda squad: [])
 

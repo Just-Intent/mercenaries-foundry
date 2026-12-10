@@ -4409,6 +4409,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     { uint8_t z = 0; uint32_t n = 0;   /* 0.483: civilian kill moods and ownerless strike zones back */
       host->write_guest(host->context, 0x87BF05u, &z, 1);
       host->write_guest(host->context, 0x87BE00u, &n, 4);
+      host->write_guest(host->context, 0x87BE80u, &n, 4);   /* 0.493: the player's hits (Foundry_PlayerHit) */
       g_ownerless_n = 0; }
     { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
     maptemplate_count = maptemplate_used = 0;
@@ -5129,6 +5130,37 @@ static int MERC_PLUGIN_CALL cmd_ignore_attacks(void *ud, uint32_t L)
  * perception values (+0x4D4 ai_perceptionNormal, +0x4D8 Caution, +0x4DC
  * Danger: 0x6BA70 sets them, 0x653E0 reads by the level). Nil for something
  * with no AI. For a script that only wants calm people (a mod's pagers). */
+/* 0.493: Foundry_PlayerHit(actor, since): true when the player (or the
+ * vehicle they're in) hit that actor after hit number `since`; with no
+ * arguments, the number of hits the player has made so far (to start from).
+ * The port notes each hit in a ring at 0x87BE80 (the count, then 15
+ * (victim, count) pairs; cleared on each level load). */
+#define PLAYER_HITS 0x87BE80u
+static int MERC_PLUGIN_CALL cmd_player_hit(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t ring[1 + 30] = {0}, args[2] = {L, 1};
+    if (!host->read_guest(host->context, PLAYER_HITS, ring, sizeof(ring))) return 0;
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    if (top < 1) {
+        push_number(L, (double)ring[0]);
+        return 1;
+    }
+    uint32_t actor = 0, since = 0;
+    if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) actor = c.eax;
+    if (top >= 2) {
+        uint32_t a2[2] = {L, 2};
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, a2, &c) && c.st0 > 0) since = (uint32_t)c.st0;
+    }
+    int hit = 0;
+    for (unsigned i = 0; actor && i < 15u && !hit; i++)
+        if (ring[1 + 2 * i] == actor && ring[2 + 2 * i] > since) hit = 1;
+    uint32_t b[2] = {L, (uint32_t)hit};
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    return 1;
+}
+
 static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)
 {
     (void)ud;
@@ -6762,6 +6794,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MoveObject", cmd_move_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_OwnerlessZone", cmd_ownerless_zone, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_PlayerHit", cmd_player_hit, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ActorTemplate", cmd_actor_template, NULL) ||

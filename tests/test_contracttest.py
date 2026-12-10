@@ -192,6 +192,25 @@ class ContractTestTests(unittest.TestCase):
         self.assertNotIn("post_MissionComplete", g.flags)
         self.assertIn("foundry2 (defend) starts", " ".join(g.notes))
 
+    def test_attacked_fail(self):
+        # 0.493: the player's hit on one of them fails it; nothing else does
+        doc = dict(DOC, fail=[{"type": "attacked", "targets": ["doc"]}])
+        scripts, world = build(doc)
+        rep = self.run_one(scripts, world)
+        self.assertFalse([p for p in rep.problems if "fail condition" in p], rep.problems)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        g.pulses.append(("hostile", "doc"))
+        g.advance(3)
+        self.assertNotIn("FAILED", " ".join(g.notes))
+        g.player_hits.append("tank1")
+        g.advance(3)
+        self.assertNotIn("FAILED", " ".join(g.notes))
+        g.player_hits.append("doc")
+        g.advance(3)
+        self.assertIn("fail condition attacked: the player hit doc", " ".join(g.notes))
+
     def test_dies_fail_on_someone_boarded(self):
         # 0.477: a board objective on the same person took the "dies" fail's
         # place in the watch: once aboard, their death didn't fail the contract

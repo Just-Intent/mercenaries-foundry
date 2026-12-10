@@ -333,7 +333,7 @@ FAR_TEXT = "You're too far from them: go back."
 # A verify objective's marker on its targets (retail's blipType: the card suits
 # are the Deck of 52's).
 VERIFY_BLIPS = ("human", "scope", "blip", "clubs", "diamond", "hearts", "spades")
-FAIL_TYPES = ("dies", "timer", "leave", "alarm", "spotted", "hostile", "escapes", "casualties")
+FAIL_TYPES = ("dies", "timer", "leave", "alarm", "spotted", "hostile", "escapes", "casualties", "attacked")
 # Squad orders (retail's own commands): attack the player, hold, move to one
 # of the encounter's point sets, close in on the player, or walk a path.
 ORDER_TYPES = ("attack", "hold", "move", "close", "path", "follow", "board", "exit", "strike")
@@ -344,6 +344,7 @@ FAIL_TEXT = {"dies": "A target you had to protect was killed.", "timer": "You ra
              "deliver": "The vehicle was destroyed.", "subdue": "The target was killed.",
              "use": "What you had to use was destroyed.", "alarm": "The alarm was raised.",
              "spotted": "You were spotted.", "hostile": "They turned on you.",
+             "attacked": "You attacked them.",
              "defend": "What you had to defend was destroyed.", "escapes": "The target got away.",
              "morale": "The defenders' morale collapsed."}
 MORALE_METER = "Morale"
@@ -1278,11 +1279,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if kind not in FAIL_TYPES:
             raise ValueError(f"fail condition {k}: type is one of {', '.join(FAIL_TYPES)}, not {kind!r}")
         row = f"kind = '{kind}', reason = {_lua_str(fail_key(asset_id, k))}, cb = 'foundry_Failed{k}'"
-        if kind in ("alarm", "hostile"):
+        if kind in ("alarm", "hostile", "attacked"):
             # an alarm (a placed alarm box) sounded, or someone turned hostile to the player
             targets = list(c.get("targets") or []) + (squad_members(c["squad"]) if c.get("squad") else [])
             if not targets:
-                raise ValueError(f"fail condition {k}: \"{kind}\" needs \"targets\"" + (" or \"squad\"" if kind == "hostile" else ""))
+                raise ValueError(f"fail condition {k}: \"{kind}\" needs \"targets\"" + (" or \"squad\"" if kind in ("hostile", "attacked") else ""))
             row += f", targets = {{ {', '.join(_lua_str(t) for t in targets)} }}"
         elif kind == "spotted":
             if c.get("faction") not in FACTIONS:
@@ -2194,6 +2195,16 @@ elseif f.kind == 'alarm' then
 for j, a in ipairs(f.targets) do Event_AlarmUsed(f.cb, 'b', a, true) end
 elseif f.kind == 'hostile' then
 for j, a in ipairs(f.targets) do Event_ActorIsHostileToward(f.cb, 'b', a, 'player0', true) end
+elseif f.kind == 'attacked' then
+-- 0.493: the player (or the vehicle they're in) hit one of them: the port
+-- notes the player's hits (Foundry Console's Foundry_PlayerHit), looked at
+-- twice a second; an attitude change alone (a disguise, a mood) isn't one
+if Foundry_PlayerHit then
+f.since = Foundry_PlayerHit() or 0
+if not bFoundryHitTick then bFoundryHitTick = true Event_RelativeTimer('foundry_HitTick', 'b', 0.5) end
+else
+foundry_Note('fail condition attacked: needs Foundry Console (Foundry_PlayerHit), so it is off')
+end
 elseif f.kind == 'spotted' then
 Event_ActorSpottedTrespassing(f.cb, 'b', 'player0', f.faction, true)
 elseif f.kind == 'escapes' then
@@ -2218,6 +2229,22 @@ if bFoundryMusic then foundry_NormalMusic() end
 foundry_NormalWeather()
 sReasonForFailure = sReason
 mission_MissionFailure()
+end
+function foundry_HitTick()
+local bAny = false
+for i, f in ipairs(tFoundryFail) do
+if f.kind == 'attacked' and f.armed and not f.off and not bFoundryOver then
+bAny = true
+for j, a in ipairs(f.targets) do
+if Utility_DoesActorExist(a) and Foundry_PlayerHit(a, f.since) then
+foundry_Note('fail condition attacked: the player hit ' .. a)
+foundry_FailIf(i)
+break
+end
+end
+end
+end
+if bAny and not bFoundryOver then Event_RelativeTimer('foundry_HitTick', 'b', 0.5) else bFoundryHitTick = false end
 end
 function foundry_FailIf(i)
 local f = tFoundryFail[i]

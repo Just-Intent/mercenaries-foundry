@@ -672,7 +672,7 @@ export function createMissions(ctx) {
             leave: `the player leaves zone ${c.zone || '(none picked)'}`,
             alarm: `an alarm sounds (${(c.targets || []).join(', ') || 'none picked'})`,
             spotted: `${c.faction ? c.faction.toUpperCase() : '(no faction)'} spots the player trespassing`,
-            hostile: `${who} turn hostile`,
+            hostile: `${who} turn hostile`, attacked: `the player attacks ${who}`,
             escapes: `${who} reach zone ${c.zone || '(none picked)'}`}[c.type] || c.type;
   }
   function drawOutline() {
@@ -944,6 +944,7 @@ export function createMissions(ctx) {
   // objective is done ("until": "done:N").
   const FAIL_NAMES = {dies: 'Protect squad (fail if one dies)', timer: 'Time limit', leave: 'Stay in zone (fail on leaving)',
                       alarm: 'Alarm raised', spotted: 'Spotted trespassing', hostile: 'Someone turns hostile',
+                      attacked: 'The player attacks them',
                       escapes: 'Target escapes (fail if they reach a zone)', casualties: 'Too many casualties'};
   function drawFails() {
     const m = st.current;
@@ -956,7 +957,7 @@ export function createMissions(ctx) {
             <button data-f="${k}" data-t="${j}" data-a="untarget" title="Remove">×</button></span>`).join('')}
             <button data-f="${k}" data-a="target" title="Select a named object on the map first">+ Add selected ${c.type === 'alarm' ? 'alarm' : 'object'}</button></span>`;
       const pick = c.type === 'dies' ? squadPick
-        : c.type === 'hostile' ? squadPick + targets
+        : (c.type === 'hostile' || c.type === 'attacked') ? squadPick + targets
         : c.type === 'alarm' ? targets
         : c.type === 'spotted'
           ? `<label>By <select data-k="faction" data-f="${k}"><option value="">(faction)</option>${MOOD_FACTIONS.map((f) =>
@@ -1668,6 +1669,7 @@ export function createMissions(ctx) {
   $('ms-add-alarm').onclick = () => { st.fails.push({type: 'alarm', targets: []}); drawFails(); edited(); };
   $('ms-add-spotted').onclick = () => { st.fails.push({type: 'spotted', faction: ''}); drawFails(); edited(); };
   $('ms-add-hostile').onclick = () => { st.fails.push({type: 'hostile', squad: '', targets: []}); drawFails(); edited(); };
+  $('ms-add-attacked').onclick = () => { st.fails.push({type: 'attacked', squad: '', targets: []}); drawFails(); edited(); };
   $('ms-add-escapes').onclick = () => { st.fails.push({type: 'escapes', squad: '', targets: [], zone: ''}); drawFails(); edited(); };
   $('ms-add-casualties').onclick = () => { st.fails.push({type: 'casualties', kinds: [], most: 3}); drawFails(); edited(); };
 

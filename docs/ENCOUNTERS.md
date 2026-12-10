@@ -272,6 +272,7 @@ The generated script also handles:
   - `{"type": "alarm", "targets": [alarm names]}`: fail when one sounds (`Event_AlarmUsed(..., true)`, as `chemplant` and `nw_allies3`);
   - `{"type": "spotted", "faction": "sk"}`: fail when that faction spots the player trespassing (`Event_ActorSpottedTrespassing`, as `nw_china1`);
   - `{"type": "hostile", "squad": ...}` or `"targets"`: fail when one of them turns hostile to the player (`Event_ActorIsHostileToward(..., 'player0', true)`, as `nw_allies3`'s inspectors);
+  - `{"type": "attacked", "squad": ...}` or `"targets"` (0.493): fail when the player hits one of them: shoots, blasts or rams them, on foot or from the vehicle they're in (one within 10 m of the seated player). Unlike `"hostile"`, a disguise, a mood change or a re-made actor doesn't trip it. The port notes each of the player's hits; Foundry Console's `Foundry_PlayerHit` reads them twice a second (without Foundry Console it is off, and the log says so). Support the player calls in (airstrikes) doesn't count. The log notes "damage: hit N by the player ..." and "fail condition attacked: the player hit X". Editor: + Player attacks them.
   - `{"type": "escapes", "squad": ... or "targets": ..., "zone": ...}`: fail when one of them reaches the zone (`Event_ActorInBoundary(..., true)`). With a destroy objective on them and a `path` order towards the zone, a chase.
 
   These events don't say which condition they're for, so each condition gets its own callback (`foundry_Failed<k>`).

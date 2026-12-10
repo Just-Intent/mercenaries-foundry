@@ -224,6 +224,7 @@ class ContractGame(Game):
         self.near_player = set()    # 0.485: brought to the player (ESCORT_FAR)
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
+        self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
         self.calls = []             # (name, args) of the calls the checks look at
         self.stubbed_calls = {}
         self.missing_text = set()
@@ -519,6 +520,9 @@ class ContractGame(Game):
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
             "Foundry_Log": flog,
+            "Foundry_PlayerHit": lambda a=None, since=None, *_: (
+                (len(G.player_hits),) if a is None else
+                (_s(a) in G.player_hits[int(since or 0):],)),
             # into the calling script's own Lua state (each script has one)
             "Utility_LoadUtilityScript": lambda name=None, *_: (G._run_in(lua, _s(name)), ())[1],
             "TRUE": True, "FALSE": False,
@@ -1197,6 +1201,9 @@ def _fail_run(cid, i, scripts, world, retail, rows, rep):
         g.pulses.append(("alarm", targets[0]))
     elif kind == "hostile":
         g.pulses.append(("hostile", targets[0]))
+    elif kind == "attacked":
+        g.player_hits.append(targets[0])
+        g.advance(1)
     elif kind == "spotted":
         g.pulses.append(("spotted", _s(f.get("faction"))))
     elif kind == "escapes":
