@@ -1047,6 +1047,28 @@ class ModBuildTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dsk.write_modified(arc, self.out / "y.dsk", add=[(rec.key, rec.kind, b"dup")])
 
+class TravelPilotSetTests(unittest.TestCase):
+    def test_travel_and_return_set(self):
+        # 0.476: a travel or return pilot's "set" goes on its copy (a model of the mod's own)
+        from types import SimpleNamespace
+        from mercfoundry.modbuild import contracts
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "maps").mkdir()
+            (root / "maps" / "isle.json").write_text(json.dumps({
+                "travel": [{"map": "sw", "position": [1, 2, 3], "set": {"GeometryFile": "isle_pilot"}}],
+                "return": {"position": [4, 5, 6], "set": {"GeometryFile": "isle_pilot2"}}}))
+            out = contracts._travel_pilots(SimpleNamespace(), root, modbuild.BuildResult()
+                                           if hasattr(modbuild, "BuildResult") else SimpleNamespace(changes=[], warnings=[]))
+            sets = {actor: obj.get("set") for actor, _, obj in out}
+            self.assertEqual(sets["foundry_travel_isle_1"], {"GeometryFile": "isle_pilot"})
+            self.assertEqual(sets["foundry_return_isle"], {"GeometryFile": "isle_pilot2"})
+            (root / "maps" / "isle.json").write_text(json.dumps({
+                "travel": [{"map": "sw", "position": [1, 2, 3], "set": ["GeometryFile"]}]}))
+            with self.assertRaisesRegex(ValueError, "travel 1: \"set\""):
+                contracts._travel_pilots(SimpleNamespace(), root, SimpleNamespace(changes=[], warnings=[]))
+
+
 class SpeakerNameTests(unittest.TestCase):
     def test_speaker_names_are_the_maps_own_text(self):
         from unittest import mock

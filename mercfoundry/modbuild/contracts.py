@@ -25,6 +25,19 @@ def default_arrive(pilot_position):
     x, y, z = (float(v) for v in pilot_position)
     return [round(x + 1.5, 2), round(y + 0.5, 2), round(z, 2)]
 
+def _pilot_set(f, where, spec):
+    """0.476: a travel or return pilot's "set": property overrides on the
+    copy (a model of the mod's own: {"GeometryFile": ...}, which then loads
+    with the pilot's layer), as an encounter object's "set"."""
+    s = spec.get("set")
+    if s is None:
+        return {}
+    if not isinstance(s, dict) or not all(isinstance(k, str) and isinstance(v, (str, int, float)) and
+                                          not isinstance(v, bool) for k, v in s.items()):
+        raise ValueError(f"maps/{f.name}: {where}: \"set\" is {{property: value}}")
+    return {"set": dict(s)}
+
+
 def _travel_pilots(data, folder, result):
     """Travel pilots from the mod's maps/<name>.json: "travel" [{map (sw or
     nw), position, heading, template?}] stand on those maps and take the
@@ -51,7 +64,7 @@ def _travel_pilots(data, folder, result):
                 raise ValueError(f"maps/{f.name}: travel {k}: \"position\" is [x, y, z]")
             actor = f"foundry_travel_{name}_{k}"
             out.append((actor, m, {"from": t.get("template") or TRAVEL_PILOT, "name": actor, "position": pos,
-                                   "yaw": float(t.get("heading") or 0)}))
+                                   "yaw": float(t.get("heading") or 0), **_pilot_set(f, f"travel {k}", t)}))
             data.travel_pilots = getattr(data, "travel_pilots", []) + [{
                 "map": m, "actor": actor, "to": name, "prompt": str(t.get("prompt") or f"Travel to {title}"),
                 "title": title, "question": str(t.get("question") or f"Travel to {title}?")}]
@@ -70,7 +83,7 @@ def _travel_pilots(data, folder, result):
                 raise ValueError(f"maps/{f.name}: return: \"position\" is [x, y, z]")
             actor = f"foundry_return_{name}"
             out.append((actor, name, {"from": back.get("template") or TRAVEL_PILOT, "name": actor, "position": pos,
-                                      "yaw": float(back.get("heading") or 0)}))
+                                      "yaw": float(back.get("heading") or 0), **_pilot_set(f, "return", back)}))
             data.new_map_pilots = getattr(data, "new_map_pilots", {})
             region = {"sw": "the South", "nw": "the North"}[to]
             data.new_map_pilots.setdefault(name, []).append({

@@ -398,7 +398,10 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   the mod's new maps: use it, say yes, and the game saves and goes there, to
   the map's arrival point (`"travel"` in `maps/<name>.json`). On the new
   map, **Pilot back** puts one that takes them back to SW or NW, beside the
-  pilot that brought them (`"return"`).
+  pilot that brought them (`"return"`). Either takes `"set"` (0.476, file
+  only): property overrides on the pilot's copy, e.g. `{"GeometryFile":
+  "mymod_pilot"}` (the model then loads with the pilot's layer, so a model
+  of the mod's own shows on SW too).
   **Missions on a new map**: the Missions panel works there as on SW. A
   mission made there is a SW contract to the game's mission code (it gets a
   number in SW's arc, `sw_<faction><n>`) with `"map": "<new map>"`: its
