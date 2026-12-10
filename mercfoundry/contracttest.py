@@ -192,6 +192,8 @@ class _Interp(Interpreter):
 
     def stub(self, name, args):
         self.game.stubbed_calls.setdefault(name, args)
+        if name in ("Ai_CommandQueue", "Ai_Command"):
+            self.game.ai_command(self, args)       # 0.475: the moves the world models
         if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
             self.game.seq += 1
             return (self.game.seq,)
@@ -218,6 +220,7 @@ class ContractGame(Game):
         self.passengers, self.removed, self.spawned = set(), set(), set()
         self.zones = {}             # actor -> {zones it's in}
         self.near = set()           # actors the player is near
+        self.positions = {}         # 0.475: actor -> (x, y, z), where a command took them
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.calls = []             # (name, args) of the calls the checks look at
@@ -509,6 +512,7 @@ class ContractGame(Game):
             "Mail_Post": mail_post, "Mail_Delete": mail_delete,
             "Player_AdjustMoney": adjust_money,
             "Actor_Remove": remove, "Mission_Spawn": spawn,
+            "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
             "Foundry_Log": flog,
@@ -634,6 +638,39 @@ class ContractGame(Game):
             self.invoke(e["lua"], e["cb"], *e["args"])
         self.time = end
         self.fire_ready()
+
+    # 0.475: what an AI command does in the world, a few seconds on: Exit gets
+    # them out, PathMove to a defend "post"'s path takes them to the post,
+    # Operate as a passenger seats them
+    AI_MOVE_SECONDS = 3.0
+
+    def ai_command(self, lua, args):
+        args = list(args)
+        if len(args) < 2:
+            return
+        who, cmd = _s(args[0]), _s(args[1]).lower()
+
+        def at(secs, fn):
+            self.seq += 1
+            self.events[float(self.next_handle)] = {"kind": "timer", "cb": lambda *_: (fn(), ())[1], "args": (),
+                                                    "lua": lua, "due": self.time + secs, "seq": self.seq}
+            self.next_handle += 1
+        if cmd == "exit":
+            at(1.0, lambda: self.get_out(who))
+        elif cmd == "pathmove" and len(args) > 2:
+            path = _s(args[2]).lower()
+            for o in _items(self.mission_globals().get("tFoundryObjectives")):
+                if (_s(o.get("ppath")) or "").lower() == path and o.get("post") is not None:
+                    post = tuple(float(v) for v in _items(o.get("post")))
+                    at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
+                    self.calls.append(("post", (who, path)))
+                    break
+        elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
+            def board():
+                if who not in self.dead:
+                    self.passengers.add(who)
+                    self.positions.pop(who, None)
+            at(self.AI_MOVE_SECONDS, board)
 
     def enter(self, who, zone):
         self.zones.setdefault(who, set()).add(zone)
@@ -985,6 +1022,13 @@ def _names(globals_, world):
             for t in _items(o.get("targets")):
                 actor(_s(t), what + " target")
             actor(_s(o.get("vehicle")), what + " vehicle")
+            # 0.475: a defend "post": its path, the vehicle back, what it films
+            actor(_s(o.get("veh")), what + " vehicle to go back to")
+            actor(_s(o.get("wactor")), what + " \"watch\"")
+            pp = _s(o.get("ppath"))
+            if pp and world.known and pp.lower() not in world.paths:
+                out.add(f"{what}'s post path {pp!r} isn't in the build's layers (the mission's own layer, "
+                        f"encounters/<id>.json, gets it from \"post\")")
             for k in ("zone", "dzone", "rzone"):
                 zone(_s(o.get(k)), what)
     for i, f in enumerate(_items(globals_.get("tFoundryFail")), 1):

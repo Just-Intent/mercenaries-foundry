@@ -191,6 +191,28 @@ class ContractTestTests(unittest.TestCase):
         self.assertNotIn("post_MissionComplete", g.flags)
         self.assertIn("foundry2 (defend) starts", " ".join(g.notes))
 
+    def test_defend_post_runs_films_and_comes_back(self):
+        # 0.475 (Gaza's Eyewitness reporter): out of the vehicle, a run to the
+        # post, the clock only while filming there, then back into the vehicle
+        doc = {"objectives": [{"type": "board", "text": "In", "targets": ["tank1"]},
+                              {"type": "defend", "text": "Film", "targets": ["tank1"], "seconds": 30,
+                               "on_foot": True, "post": [50, 0, 50], "watch": [50, 0, 90], "vehicle": "tank2"}]}
+        scripts, world = build(doc)
+        world.strings["sw.sk30.obj.foundry2.foot"] = "Let him out"
+        world.paths.add("foundry_post_sw_sk30_2")
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("foundry2: tank1 running to the post", "foundry2: tank1 at the post",
+                     "foundry2: at the post, filming, clock running", "foundry2: filming done, back to the vehicle",
+                     "foundry2: back in the vehicle", "foundry2 done"):
+            self.assertIn(line, steps)
+        self.assertLess(steps.index("at the post, filming"), steps.index("filming done"))
+        # its path missing from the build's layers: said
+        world.paths.discard("foundry_post_sw_sk30_2")
+        rep = self.run_one(scripts, world)
+        self.assertTrue(any("post path 'foundry_post_sw_sk30_2'" in p for p in rep.problems), rep.problems)
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

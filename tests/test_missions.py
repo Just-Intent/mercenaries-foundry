@@ -1301,6 +1301,40 @@ class RetailMechanicsScriptTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.script(actions=[dict(bad, when="start")])
 
+    def test_defend_post(self):
+        # 0.475: a defend "post" (Gaza's Eyewitness): run there, film "watch", back to the vehicle
+        doc = {"objectives": [{"type": "deliver", "text": "Drive", "vehicle": "car", "zone": "z1"},
+                              {"type": "defend", "text": "Film", "targets": ["rep"], "seconds": 45, "on_foot": True,
+                               "post": [10, 0, 20], "watch": [20, 0, 20]}]}
+        from mercfoundry import luacheck
+        src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], lambda z: None)
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("post = { 10.00, 0.00, 20.00 }, ppath = 'foundry_post_sw_sk30_2', pspeed = 3, wyaw = 90.0, "
+                      "clip = 'all_american_ub_law_upright_aim_idle', veh = 'car', backin = true", src)
+        self.assertEqual(missions.post_paths("sw_sk30", doc),
+                         {"foundry_post_sw_sk30_2": {"points": [[10.0, 0.0, 20.0], [10.0, 0.0, 20.5]]}})
+        # facing +z is yaw 180 (180 - heading); a zone's centre; an actor at run time; no clip; own path
+        o = dict(doc["objectives"][1], watch=[10, 0, 50], film_clip=False, back_in=False, post_path="p_mine")
+        src = missions.objectives_script("sw_sk30", dict(doc, objectives=[doc["objectives"][0], o]), lambda n: [], [],
+                                         lambda z: None)
+        self.assertIn("ppath = 'p_mine', pspeed = 3, wyaw = 180.0, veh = 'car' }", src)
+        self.assertEqual(missions.post_paths("sw_sk30", dict(doc, objectives=[o])), {})
+        o = dict(doc["objectives"][1], watch="lz", vehicle="van")
+        src = missions.objectives_script("sw_sk30", dict(doc, objectives=[o]), lambda n: [], [], lambda z: [10.0, 0, 0])
+        self.assertIn("wyaw = 0.0", src)                     # towards -z: heading 180
+        self.assertIn("veh = 'van', backin = true", src)
+        src = missions.objectives_script("sw_sk30", dict(doc, objectives=[dict(o, watch="guy1")]), lambda n: [], [],
+                                         lambda z: None)
+        self.assertIn("wactor = 'guy1'", src)
+        for bad in ({"on_foot": False}, {"post": [1, 2]}, {"post_speed": 9}, {"watch": 5}, {"film_clip": 3},
+                    {"back_in": "yes"}, {"type": "escort", "zone": "z"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                missions.objectives_script("sw_sk30", dict(doc, objectives=[dict(doc["objectives"][1], **bad)]),
+                                           lambda n: [], [], lambda z: None)
+        with self.assertRaisesRegex(ValueError, "back_in"):     # no vehicle to go back to
+            missions.objectives_script("sw_sk30", {"objectives": [dict(doc["objectives"][1], back_in=True)]},
+                                       lambda n: [], [], lambda z: None)
+
     def test_bad_actions_and_moments(self):
         for bad in ({"do": "nuke"}, {"do": "spawner", "targets": ["b"]}, {"do": "spawner", "targets": ["b"], "state": "x"},
                     {"do": "airstrike"}, {"do": "traffic", "zones": ["z"]}, {"do": "pay"},

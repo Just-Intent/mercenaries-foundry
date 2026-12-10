@@ -374,6 +374,22 @@ export function createMissions(ctx) {
       bits.push(fieldBool(i, 'on_foot', o.on_foot, 'On foot', o.type === 'defend'
         ? 'The clock runs only while every one of them is out of vehicles' : 'Someone riding into the zone only counts once on foot'));
       if (o.type === 'defend' && o.on_foot) bits.push(fieldText(i, 'foot_text', o.foot_text, 'Shown while one is aboard (Get them out of the vehicle.)'));
+      // 0.475: a post to film from: run there out of the vehicle, film "watch", back in after
+      if (o.type === 'defend' && o.on_foot) {
+        const at = (v) => Array.isArray(v) ? `<span class="ms-tag">${v.map((n) => Math.round(n)).join(', ')}</span>` : '';
+        bits.push(`<span title="Out of the vehicle they run here and the clock runs only while they're here">Post ${at(o.post)}
+          <button data-i="${i}" data-a="post">${Array.isArray(o.post) ? 'Move here' : 'Set here'}</button>${o.post ? ` <button data-i="${i}" data-a="unpost">Clear</button>` : ''}</span>`);
+        if (o.post) {
+          bits.push(`<span title="What they film from the post: a spot, or a zone or actor named below">Watch ${at(o.watch)}
+            <button data-i="${i}" data-a="watch">${Array.isArray(o.watch) ? 'Move here' : 'Set here'}</button>
+            ${fieldText(i, 'watch_name', Array.isArray(o.watch) ? '' : o.watch, 'or a zone / actor', 'A zone (its centre) or an actor, instead of a spot')}</span>`);
+          bits.push(fieldNum(i, 'post_speed', o.post_speed, 'Run speed', '3', 'PathMove speed to the post, 0 to 4', 1));
+          bits.push(fieldText(i, 'film_clip', o.film_clip, 'Filming clip (the press camera aim)', 'The clip looped at the post'));
+          bits.push(fieldText(i, 'post_path', o.post_path, 'Route path (optional)', 'A path in the mission\'s layer ending at the post, instead of straight there'));
+          bits.push(fieldText(i, 'vehicle', o.vehicle, 'Back to vehicle (the deliver\'s)', 'The vehicle they get back into as a passenger'));
+          bits.push(fieldBool(i, 'back_in', o.back_in !== false, 'Done once back in', 'Unticked: done when the clock runs out, as they head back'));
+        }
+      }
     }
     // 0.438: retail's "too far from the escortee", a health bar, pay for the time left
     if (o.type === 'escort') {
@@ -737,6 +753,15 @@ export function createMissions(ctx) {
     if (i === undefined || !k) return;
     const o = st.objectives[+i];
     const f = e.target.dataset.f;
+    if (k === 'watch_name') {      // 0.475: a zone or actor to film instead of a spot
+      const v = e.target.value.trim();
+      if (v) o.watch = v; else if (!Array.isArray(o.watch)) delete o.watch;
+      queueOutline(); edited(); return;
+    }
+    if (k === 'back_in') {         // ticked is the default (left out); unticked is false
+      if (e.target.checked) delete o.back_in; else o.back_in = false;
+      queueOutline(); edited(); return;
+    }
     if (f) {                       // 0.432: the generic fields (moreFields, moraleFields)
       const v = e.target.value;
       if (f === 'bool') { if (e.target.checked) o[k] = true; else delete o[k]; }
@@ -805,6 +830,16 @@ export function createMissions(ctx) {
       if (!sel.name) return status(`That ${sel.model || 'object'} has no name the game can find: copy or place one to target it`, true);
       if (a === 'target') o[i].targets = [...new Set([...(o[i].targets || []), sel.name])];
       else o[i].vehicle = sel.name;
+      drawObjectives(); edited();
+      return;
+    }
+    if (a === 'post' || a === 'watch') {
+      o[i][a] = ctx.viewCentre().map((v) => Math.round(v * 100) / 100);
+      drawObjectives(); edited();
+      return;
+    }
+    if (a === 'unpost') {
+      for (const k of ['post', 'watch', 'post_speed', 'film_clip', 'post_path', 'back_in']) delete o[i][k];
       drawObjectives(); edited();
       return;
     }

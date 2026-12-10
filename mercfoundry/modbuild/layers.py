@@ -501,6 +501,12 @@ def _apply_encounters(data, folder, result):
                 f"For scenery add \"unnamed\": true to the layer (its objects then have no names in game), "
                 f"and \"unnamed_members\": true for its squads' people")
         current_map[0] = (doc.get("map") or "").lower()
+        if layer.lower() in mission_docs:
+            # 0.475: a defend objective's "post" as a point: its short path here
+            from .. import missions as _ms
+            posts = _ms.post_paths(layer.lower(), mission_docs[layer.lower()])
+            if posts:
+                doc = dict(doc, paths={**(doc.get("paths") or {}), **posts})
         if layer.lower() in mission_docs and mission_docs[layer.lower()].get("waves"):
             # a mission's squads that appear later go in layers of their own
             from .. import missions as _ms

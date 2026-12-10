@@ -790,6 +790,23 @@ class ModBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no_such_model .*don't exist|don't exist.*no_such_model"):
             modbuild.build(self.project, self.data, self.out)
 
+    def test_defend_post_path_in_the_missions_layer(self):
+        # 0.475: a defend "post" point gives the mission's own layer a short path ending there
+        (self.project / "encounters").mkdir(exist_ok=True)
+        (self.project / "missions").mkdir(exist_ok=True)
+        self.write("encounters/sw_sk20.json", json.dumps({"map": "swn", "objects": [
+            {"from": "jeep_template", "name": "sk20_rep", "position": [0, 0, 0]}]}))
+        self.write("missions/sw_sk20.json", json.dumps({"objectives": [
+            {"type": "defend", "text": "Film", "targets": ["sk20_rep"], "seconds": 45, "on_foot": True,
+             "post": [12, 3, 40], "watch": [12, 3, 80], "back_in": False}]}))
+        from mercfoundry.modbuild import _run
+        steps = tuple(s for s in _run.STEPS if s is not _run._apply_missions)   # (the fixture has no mission scripts)
+        with unittest.mock.patch.object(_run, "STEPS", steps):
+            modbuild.build(self.project, self.data, self.out)
+        recs = self.records("assets.dsk")
+        paths = [v for (k, kind), v in recs.items() if k == name_hash("sw_sk20") and b"foundry_post_sw_sk20_1" in v]
+        self.assertTrue(paths, [kind for (k, kind) in recs if k == name_hash("sw_sk20")])
+
     def test_layer_name_limit(self):
         # more names than the game's named-object table can take are refused
         # (a full table hangs it); "unnamed" scenery is fine

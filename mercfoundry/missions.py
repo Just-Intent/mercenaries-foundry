@@ -811,6 +811,89 @@ def people_warnings(doc, squad_members):
     return out
 
 
+# 0.475: a defend "post": the camera's aim (the press's filming pose, the
+# press table's ub_upright_aim_stand), looped there while the clock runs
+FILM_CLIP = "all_american_ub_law_upright_aim_idle"
+POST_SPEED = 3          # PathMove's speed (0 to 4): urgent
+
+
+def post_path_name(asset_id, i):
+    """The path a defend objective's "post" makes in the mission's own layer
+    (not p_ or t_: those are traffic routes)."""
+    return f"foundry_post_{asset_id.lower()}_{i}"
+
+
+def post_paths(asset_id, doc):
+    """{name: path spec} for the mission's own layer: each defend "post" given
+    as a point without its own "post_path", a short path ending there (the
+    target runs it with PathMove, oneway)."""
+    out = {}
+    for i, o in enumerate(doc.get("objectives") or [], 1):
+        p = o.get("post") if isinstance(o, dict) else None
+        if o.get("type") == "defend" and isinstance(p, list) and len(p) == 3 and not o.get("post_path"):
+            x, y, z = (float(v) for v in p)
+            out[post_path_name(asset_id, i)] = {"points": [[x, y, z], [x, y, z + 0.5]]}
+    return out
+
+
+def _post(asset_id, i, o, objectives, zone_centre):
+    """0.475: a defend objective's "post" (Gaza's Eyewitness reporter): the
+    Lua fields that run the target there once out of the vehicle, film
+    "watch" while the clock runs, and take them back to the vehicle."""
+    if not o.get("on_foot"):
+        raise ValueError(f"objective {i}: \"post\" needs \"on_foot\": true (the clock runs while they film there)")
+    p = o["post"]
+    if not (isinstance(p, list) and len(p) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p)):
+        raise ValueError(f"objective {i}: \"post\" is [x, y, z], where they film from")
+    x, y, z = (float(v) for v in p)
+    path = o.get("post_path") or post_path_name(asset_id, i)
+    if not isinstance(path, str) or not path:
+        raise ValueError(f"objective {i}: \"post_path\" names a path in the mission's layer (its last point the post)")
+    speed = o.get("post_speed", POST_SPEED)
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 <= speed <= 4:
+        raise ValueError(f"objective {i}: \"post_speed\" is PathMove's 0 to 4 (default {POST_SPEED}, a run)")
+    out = f", post = {{ {x:.2f}, {y:.2f}, {z:.2f} }}, ppath = {_lua_str(path)}, pspeed = {speed:g}"
+    w = o.get("watch")
+    at = None
+    if isinstance(w, list):
+        if not (len(w) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in w)):
+            raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone or an actor")
+        at = [float(v) for v in w]
+    elif isinstance(w, str) and w:
+        at = zone_centre(w) if zone_centre else None
+        if at is None:
+            out += f", wactor = {_lua_str(w)}"      # an actor: faced from where it is then
+    elif w is not None:
+        raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone or an actor")
+    if at is not None:
+        # the way from the post to it as a heading (0 along +z, 90 along +x),
+        # and an actor's yaw for it (180 - heading: missions.player_yaw)
+        heading = math.degrees(math.atan2(at[0] - x, at[2] - z))
+        out += f", wyaw = {player_yaw(heading):.1f}"
+    clip = o.get("film_clip", FILM_CLIP)
+    if clip is not False:
+        if not isinstance(clip, str) or not clip:
+            raise ValueError(f"objective {i}: \"film_clip\" is a clip's name, or false (none)")
+        out += f", clip = {_lua_str(clip)}"
+    vehicle = o.get("vehicle")
+    if vehicle is None:
+        # the vehicle of the last deliver before it (the one they came in)
+        vehicle = next((p.get("vehicle") for p in reversed(objectives[:i - 1])
+                        if isinstance(p, dict) and p.get("type") == "deliver" and p.get("vehicle")), None)
+    if vehicle is not None and not (isinstance(vehicle, str) and vehicle):
+        raise ValueError(f"objective {i}: \"vehicle\" names the vehicle they go back to")
+    back = o.get("back_in", True)
+    if back not in (True, False):
+        raise ValueError(f"objective {i}: \"back_in\" is true (done once they're seated again) or false")
+    if vehicle:
+        out += f", veh = {_lua_str(vehicle)}"
+        if back:
+            out += ", backin = true"
+    elif o.get("back_in"):
+        raise ValueError(f"objective {i}: \"back_in\" needs a \"vehicle\" (or a deliver objective before it)")
+    return out
+
+
 def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None):
     """A mission script (Lua 5.0) for a mission file's "objectives":
 
@@ -1131,6 +1214,10 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if o["on_foot"]:
                 extra = f", foot = true, foottext = {_lua_str(foot_key(asset_id, i))}" if kind == "defend" else ", foot = true"
                 row = row[:-1].rstrip() + extra + " }"
+        if o.get("post") is not None:
+            if kind != "defend":
+                raise ValueError(f"objective {i}: \"post\" is for defend objectives, not {kind}")
+            row = row[:-1].rstrip() + _post(asset_id, i, o, list(doc.get("objectives") or []), zone_centre) + " }"
         if o.get("label") is not None:
             # 0.427: the objective's text over the people and vehicles it marks
             # (none by default: a long line hung over a reporter's head)
@@ -2602,6 +2689,11 @@ function foundry_DefendDone(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT or bFoundryOver then return end
 for sName, o in pairs(tFoundryActive) do          -- several can run at once: the clock says which
 if o.kind == 'defend' and not o.done and o.hud == hDisplay then
+if o.post and not o.back then
+-- 0.475: back to the vehicle; "back_in" waits for them to be seated
+if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+if foundry_PostBack(o) then return end
+end
 foundry_DefendEnd(o)
 foundry_Done(o)
 return
@@ -2620,26 +2712,116 @@ local aboard = false
 for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) and Ai_IsPassenger(a) then aboard = true end
 end
+-- 0.475 "post": the clock runs only while they're at the post, filming
+local away = aboard
+if o.post then away = foundry_PostTick(o, aboard) end
 if aboard and not o.said then
 o.said = true
 foundry_Note(o.name .. ': one of them is in a vehicle, clock stopped')
 util_ObjMsgPrint{{ sMsg = Utility_GetStringById(o.foottext), sType = 'GENERAL' }}
 end
-if aboard and not o.paused then
+if away and not o.paused then
 o.paused = true
 o.left = o.left - (Mission_GetTime() - o.since)
 if o.left < 1 then o.left = 1 end
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
-elseif not aboard and o.paused then
+elseif not away and o.paused then
 o.paused, o.said = false, false
 o.since = Mission_GetTime()
-foundry_Note(o.name .. ': all on foot, clock running')
+foundry_Note(o.name .. (o.post and ': at the post, filming, clock running' or ': all on foot, clock running'))
 o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.left, nLimit = 0,
                                 fCallback = foundry_DefendDone }} }}
 end
 end
 end
 if waiting and not bFoundryOver then bFoundryFootTick = true Event_RelativeTimer('foundry_FootTick', 'b', 0.5) end
+end
+-- 0.475: a defend "post": out of the vehicle, each runs to the post (PathMove
+-- on o.ppath), holds there (Wait) facing what they film with the filming
+-- clip; one knocked or led off is sent back. True while any isn't there.
+function foundry_PostAt(a, o)
+local x, y, z = Actor_GetPosition(a)
+if not x then return false end
+local dx, dz = x - o.post[1], z - o.post[3]
+return dx * dx + dz * dz < 16
+end
+function foundry_PostTick(o, aboard)
+if o.back then return true end
+o.at = o.at or {{}}
+local away = false
+for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+if Ai_IsPassenger(a) then
+away = true
+if not o.at[j] then o.at[j] = 'exit' Ai_CommandClearAll(a) Ai_CommandQueue(a, 'Exit', 'hiPri') end
+elseif foundry_PostAt(a, o) then
+if o.at[j] ~= 'film' then
+o.at[j] = 'film'
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Wait', 'hiPri')
+local yaw = o.wyaw
+if o.wactor and Utility_DoesActorExist(o.wactor) and math and math.atan2 then
+local wx, wy, wz = Actor_GetPosition(o.wactor)
+if wx then yaw = 180 - math.deg(math.atan2(wx - o.post[1], wz - o.post[3])) end
+end
+if yaw then Actor_SetYaw(a, yaw) end
+if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
+foundry_Note(o.name .. ': ' .. a .. ' at the post')
+end
+else
+away = true
+if o.at[j] ~= 'run' then
+-- out of the vehicle (or knocked off the post): run there
+if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+o.at[j] = 'run'
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'PathMove', o.ppath, o.pspeed, 'oneway', 'hiPri')
+foundry_Note(o.name .. ': ' .. a .. ' running to the post')
+end
+end
+end
+end
+return away
+end
+-- the clock out: back to the vehicle, into the passenger seat; with
+-- "back_in", done once they're all seated (looked at each second)
+function foundry_PostBack(o)
+o.back, o.watching = true, false     -- (the foot clock's look stops: boarding isn't "one of them in a vehicle")
+for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+if o.clip then Actor_StopAnimation(a) end
+Ai_CommandClearAll(a)
+if o.veh and Utility_DoesActorExist(o.veh) then Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri') end
+end
+end
+foundry_Note(o.name .. ': filming done, back to the vehicle')
+if o.backin then o.backAt = Mission_GetTime() Event_RelativeTimer('foundry_PostBackTick', 'b', 1.0) return true end
+end
+function foundry_PostBackTick()
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'defend' and o.backin and o.back and not o.done and not bFoundryOver then
+local all = true
+for j, a in ipairs(o.targets) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Ai_IsPassenger(a) then
+all = false
+-- asked again every 10 s (a seat taken, the vehicle moved)
+if Mission_GetTime() - o.backAt > 10 and o.veh and Utility_DoesActorExist(o.veh) then
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
+end
+end
+end
+if Mission_GetTime() - o.backAt > 10 then o.backAt = Mission_GetTime() end
+if all then
+foundry_Note(o.name .. ': back in the vehicle')
+foundry_DefendEnd(o)
+foundry_Done(o)
+else
+Event_RelativeTimer('foundry_PostBackTick', 'b', 1.0)
+end
+return
+end
+end
 end
 function foundry_DefendEnd(o)
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
