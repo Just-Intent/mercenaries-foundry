@@ -319,7 +319,7 @@ AFTER_MOMENTS = ("dead", "near") + EVENT_MOMENTS
 # Mission_SpawnAirplaneFlyby, Traffic_*, Player_AdjustMoney,
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
-                "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose")
+                "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -626,6 +626,25 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             later_cbs.append(f"function foundry_Dropped{k}() foundry_Dropped(tFoundryActions[{k}]) end")
             row += (f", vehicle = {_lua_str(vehicle)}, path = {_lua_str(path)}, dcb = 'foundry_Dropped{k}', "
                     f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else ""))
+        elif act == "clear":
+            # 0.471: a squad's survivors removed quietly (Actor_Remove): none the
+            # player is near or facing; those are tried again every "retry" seconds
+            squads = a.get("squads") or ([a["squad"]] if a.get("squad") else [])
+            if isinstance(squads, str):
+                squads = [squads]
+            if not squads or not all(isinstance(s, str) and re.fullmatch(r"[^:\s]+:[^:\s]+", s) for s in squads):
+                raise ValueError(f"{what}: \"squad\" (or \"squads\") is <encounter>:<squad>")
+            members = []
+            for s in squads:
+                members += [m for m in squad_members(s) if m not in members]
+            beyond = num(a, "beyond", what, 0, 40, 1000)
+            view = num(a, "view", what, 0, 120, 2000)
+            retry = num(a, "retry", what, 0, 5, 600)
+            later_cbs.append(f"function foundry_Clear{k}() foundry_Clear(tFoundryActions[{k}]) end")
+            row += (f", members = {lua_list(members)}, squads = {{ "
+                    + ", ".join(f"{{ {_lua_str(s.split(':')[0])}, {_lua_str(s.split(':')[1])} }}" for s in squads)
+                    + f" }}, beyond = {float(beyond):g}, view = {float(view) if a.get('unseen', True) is not False else 0.0:g}, "
+                    f"retry = {float(retry):g}, ccb = 'foundry_Clear{k}'")
         elif act == "spawn":
             t = a.get("template")
             if not isinstance(t, str) or not t.lower().startswith("template_"):
@@ -707,6 +726,70 @@ def bonus_fee(doc):
     rewards of the bonus objectives done."""
     flat = int(float((doc.get("ini") or {}).get("BonusFee", 0) or 0))
     return flat + sum(bonus_amount(o) + alive_amount(o) for o in doc.get("objectives") or [])
+
+
+def _max_alive(doc):
+    v = doc.get("max_alive")
+    if v is None:
+        return None
+    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+        raise ValueError(f"\"max_alive\" is how many of the contract's own people may be alive at once (1 or more), not {v!r}")
+    return v
+
+
+def _alive_lua(doc, squad_members):
+    """0.471: with "max_alive", the contract counts its own living people (its
+    layer's squads and its spawns) every 5 s and notes each new peak over it."""
+    most = _max_alive(doc)
+    if most is None:
+        return "function foundry_CountAlive() end   -- no \"max_alive\"\n"
+    own = list(getattr(squad_members, "own", None) or [])
+    return (f"tFoundryOwn = {{ {', '.join(_lua_str(m) for m in own)} }}   -- 0.471: \"max_alive\" counts them\n"
+            f"iFoundryMaxAlive, iFoundryPeak = {most}, 0\n"
+            "function foundry_CountAlive()\n"
+            "if bFoundryOver then return end\n"
+            "local n = 0\n"
+            "for i, m in ipairs(tFoundryOwn) do if Utility_DoesActorExist(m) and Actor_IsAlive(m) then n = n + 1 end end\n"
+            "for i, a in ipairs(tFoundryActions) do\n"
+            "if a.act == 'spawn' then\n"
+            "for j = 1, (iFoundrySpawned or 0) do\n"
+            "local s = a.prefix .. j\n"
+            "if Utility_DoesActorExist(s) and Actor_IsAlive(s) then n = n + 1 end\n"
+            "end\n"
+            "end\n"
+            "end\n"
+            "if n > iFoundryPeak then\n"
+            "iFoundryPeak = n\n"
+            "if n > iFoundryMaxAlive then foundry_Note('alive: ' .. n .. ', over max_alive ' .. iFoundryMaxAlive) end\n"
+            "end\n"
+            "Event_RelativeTimer('foundry_CountAlive', 'b', 5.0)\n"
+            "end\n")
+
+
+def people_warnings(doc, squad_members):
+    """0.471: the build's warnings about a contract's people: more of its own
+    than "max_alive" (before any "clear"), and a "clear" of a squad a main
+    objective needs."""
+    out = []
+    most = _max_alive(doc)
+    own = list(getattr(squad_members, "own", None) or [])
+    spawned = 0
+    for a in doc.get("actions") or []:
+        if a.get("do") == "spawn":
+            spawned += int(a.get("most") or a.get("count") or 1)
+    total = len(own) + spawned
+    clears = [a for a in doc.get("actions") or [] if a.get("do") == "clear"]
+    if most is not None and total > most:
+        out.append(f"up to {total} people of its own ({len(own)} in its squads, {spawned} spawned), "
+                   f"over \"max_alive\" {most}" + (" unless its \"clear\" actions remove survivors in time"
+                                                   if clears else ": a \"clear\" action removes a squad's survivors")
+                   + "; its mission log notes each peak over it")
+    cleared = {str(s).lower() for a in clears for s in (a.get("squads") or [a.get("squad")]) if s}
+    for i, o in enumerate(doc.get("objectives") or [], 1):
+        if str(o.get("squad") or "").lower() in cleared and not bonus_amount(o) and o.get("type") not in ("goto",):
+            out.append(f"objective {i} needs squad {o['squad']}, which a \"clear\" removes: "
+                       f"once cleared, its members can't be found")
+    return out
 
 
 def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None):
@@ -1345,6 +1428,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
+    alive_lua = _alive_lua(doc, squad_members)
     action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
                                                            squad_members, later_cbs, delay_of))
     later_lua_near = []
@@ -1448,7 +1532,7 @@ tFoundryOrders = {{        -- squad orders, given when their moment comes
 tFoundryActions = {{       -- 0.438: things done to the world when their moment comes
 {action_table}
 }}
-tFoundryMoments = {{       -- world moments watched (0.438, 0.440)
+{alive_lua}tFoundryMoments = {{       -- world moments watched (0.438, 0.440)
 {moment_table}
 }}
 tFoundryArriveCb = {{ {", ".join(arrive_cbs)} }}   -- someone whose arrival is a moment -> its callback
@@ -1557,6 +1641,7 @@ foundry_Orders('near', n.key)
 foundry_Actions('near', n.key)
 end
 function foundry_SquadMemberDown(aActor)
+if tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"
 local d = tFoundryDeadOf[Utility_GetActorAsInt(aActor)]
 if not d or d.gone then return end
 d.left = d.left - 1
@@ -1578,6 +1663,7 @@ foundry_Note('started')
 foundry_WatchSquads(nil)
 foundry_WatchNear(nil)
 foundry_SetupFail()
+foundry_CountAlive()      -- 0.471: "max_alive"
 for i, r in ipairs(tFoundryRadio) do
 if r.when == 'zone' then Event_ActorInBoundary('foundry_RadioZone', 'b', 'player0', r.zone, true) end
 end
@@ -1980,6 +2066,7 @@ util_ObjMsgPrint{{ sMsg = o.text, sType = 'BON_OBJ_FAIL', vIdx = 2, sObjective =
 mission_RemoveObjective(o.name)
 end
 function foundry_Died(aActor)
+if tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"
 local w = tFoundryWatch[Utility_GetActorAsInt(aActor)]
 if not w then return end
 if w.kind == 'escort' then foundry_EscortLost(w, aActor)
@@ -2558,6 +2645,7 @@ end
 -- Kill: a thing of a counted kind died (sOdf: its model; n: how many).
 function foundry_KindDown(sOdf, fHp, bFlag, aActor, n)
 if bFoundryOver then return end
+if aActor and tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"
 for sName, o in pairs(tFoundryActive) do
 if o.kind == 'kill' and not o.done then
 for j, k in ipairs(o.kinds) do
@@ -3131,7 +3219,43 @@ if h then Event_AiCommandStatus(a.dcb, 'b', a.vehicle, h, 3) end
 elseif a.act == 'spawn' then
 a.made = 0
 foundry_SpawnStep(a)
+elseif a.act == 'clear' then
+foundry_Clear(a)
 end
+end
+-- 0.471: a squad's survivors removed quietly ("clear"): no death events (the
+-- watchers skip them), none within "beyond" metres of the player, nor in
+-- front of them within "view" metres (Actor_IsFacing); those are tried again
+-- every "retry" seconds until gone or the contract is over.
+tFoundryCleared = tFoundryCleared or {}
+function foundry_Clear(a)
+if bFoundryOver then return end
+local seen, left, gone = {}, 0, 0
+local all = {}
+for j, m in ipairs(a.members) do table.insert(all, m) end
+for j, s in ipairs(a.squads) do
+local t = Squad_GetAllActors and Squad_GetAllActors(s[1], s[2])
+if type(t) == 'table' then for i, m in t do table.insert(all, m) end end
+end
+for j, m in ipairs(all) do
+if Utility_DoesActorExist(m) and Actor_IsAlive(m) then
+local id = Utility_GetActorAsInt(m)
+if not seen[id] then
+seen[id] = true
+local d = Utility_GetDistanceBetweenActors(m, 'player0') or 0
+if d < a.beyond or (a.view > 0 and d < a.view and Actor_IsFacing('player0', m)) then
+left = left + 1
+else
+tFoundryCleared[id] = true
+Objective_Remove(m)
+Actor_Remove(m)
+gone = gone + 1
+end
+end
+end
+end
+foundry_Note('clear: ' .. gone .. ' removed, ' .. left .. ' in view or near')
+if left > 0 and a.retry > 0 then Event_RelativeTimer(a.ccb, 'b', a.retry) end
 end
 -- A drop's vehicle is down: its riders get out (and attack), and it has arrived.
 -- 0.440: a bonus objective lost (a fail condition with "bonus", or a "lose" event);

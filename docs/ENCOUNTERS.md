@@ -324,6 +324,21 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
 - 0.440: `time`: `"seconds"` added to the running time limit and finish-fast clocks (less than 0: taken).
 - 0.440: `complete`: `"objective"` N done now; one not started yet is done as it starts (skip ahead).
 - 0.440: `lose`: bonus `"objective"` N lost now (one not shown yet never will be).
+- 0.471: `clear`: `"squad"` (`<encounter>:<squad>`) or `"squads"`: their living members are removed quietly
+  (Actor_Remove), to keep a long contract's numbers down once the player has gone past them. Anyone within
+  `"beyond"` metres of the player (default 40) stays, and so does anyone in front of the player within `"view"`
+  metres (default 120; Actor_IsFacing, the player's body facing; 0 or `"unseen": false` drops that check). Those
+  who stay are tried again every `"retry"` seconds (default 5; 0: once) until gone or the contract is over.
+  Removed people fire no death events: a `dead:` moment, a fail condition and a kill objective don't count them
+  (so a squad cleared before it's wiped out never makes its `dead:` moment). The build warns when a main
+  objective needs a cleared squad. Members are found by name and by Squad_GetAllActors. The mission log notes
+  each clear ("clear: 6 removed, 2 in view or near"). Pair it with the moment the player reaches the next part
+  (`"zone:<zone>"`, `"near:30:<encounter>:<squad>"`): `{"when": "zone:section3", "do": "clear", "squad":
+  "sw_allies21_enc:Section1"}`.
+
+`"max_alive"` (0.471, a mission key): how many of the contract's own people may be alive at once. The build
+warns when its layer's squads and its spawns add up to more (before any `clear`), and the script counts its own
+living people every 5 s and notes each new peak over it in the mission log ("alive: 31, over max_alive 25").
 
 New moments, for `"when"`, `"reveal"` and `"from"`:
 

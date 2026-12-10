@@ -1262,6 +1262,41 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertEqual(strings["sw.sk30.obj.foundry1.far"], missions.FAR_TEXT)
         self.assertEqual(strings["sw.sk30.obj.foundry2.bar"], "[yellow]Health:[n][bar%02d]")
 
+    def test_clear_squad(self):
+        """0.471: a squad's survivors removed quietly, none near or in front of the player."""
+        from mercfoundry import luacheck
+        src = self.script(actions=[{"when": "zone:lz", "do": "clear", "squad": "e:s", "beyond": 50},
+                                   {"when": "start", "do": "clear", "squads": ["e:s"], "unseen": False, "retry": 0}])
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("act = 'clear', members = { 'm1', 'm2' }, squads = { { 'e', 's' } }, beyond = 50, view = 120, "
+                      "retry = 5, ccb = 'foundry_Clear1'", src)
+        self.assertIn("beyond = 40, view = 0, retry = 0, ccb = 'foundry_Clear2'", src)
+        self.assertIn("function foundry_Clear1() foundry_Clear(tFoundryActions[1]) end", src)
+        self.assertIn("Actor_IsFacing('player0', m)", src)
+        self.assertIn("function foundry_SquadMemberDown(aActor)\nif tFoundryCleared and tFoundryCleared", src)
+        # "max_alive": the contract counts its own living people and notes each peak over it
+        def members(name):
+            return ["m1", "m2"]
+        members.own = ["a1", "a2", "a3"]
+        doc = {"objectives": self.BASE + [{"type": "destroy", "text": "k", "squad": "e:s"}], "max_alive": 2,
+               "actions": [{"when": "start", "do": "clear", "squad": "e:s"},
+                           {"when": "start", "do": "spawn", "template": "template_x", "at": [0, 0, 0], "count": 2}]}
+        src = missions.objectives_script("sw_sk30", doc, members)
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("tFoundryOwn = { 'a1', 'a2', 'a3' }", src)
+        self.assertIn("iFoundryMaxAlive, iFoundryPeak = 2, 0", src)
+        self.assertIn("foundry_SetupFail()\nfoundry_CountAlive()", src)
+        warns = missions.people_warnings(doc, members)
+        self.assertTrue(any("up to 5 people of its own (3 in its squads, 2 spawned), over \"max_alive\" 2" in w
+                            for w in warns), warns)
+        self.assertTrue(any("objective 2 needs squad e:s, which a \"clear\" removes" in w for w in warns), warns)
+        self.assertIn("function foundry_CountAlive() end", self.script(actions=[]))
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_sk30", dict(doc, max_alive=0), members)
+        for bad in ({"do": "clear"}, {"do": "clear", "squad": "s"}, {"do": "clear", "squad": "e:s", "beyond": -1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.script(actions=[dict(bad, when="start")])
+
     def test_bad_actions_and_moments(self):
         for bad in ({"do": "nuke"}, {"do": "spawner", "targets": ["b"]}, {"do": "spawner", "targets": ["b"], "state": "x"},
                     {"do": "airstrike"}, {"do": "traffic", "zones": ["z"]}, {"do": "pay"},

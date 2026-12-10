@@ -227,6 +227,12 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
                                          or objects & {str(x.get("name", "")).lower() for x in ldoc.get("objects") or []}):
             used.add(stem)
 
+    # 0.471: the people of the mission's own layer (its squads' members), which
+    # "max_alive" counts as the contract runs
+    squad_members.own = [mm["name"] for stem, ldoc in layers if stem.lower() == asset_id
+                         for s in [s for e in ldoc.get("encounters", []) for s in e.get("squads", [])]
+                         + list(ldoc.get("game_squads", [])) for mm in s.get("members", []) if mm.get("name")]
+
     def zone_centre(name):
         for _, ldoc in layers:
             zone = (ldoc.get("boundaries") or {}).get(name)
@@ -440,6 +446,7 @@ def _apply_missions(data, folder, result, files=None):
             data.new("assets.dsk", name_hash(asset_id), SCRIPT, script.encode(script.new(asset_id, body)))
             known.add(name_hash(asset_id))
             extras_script = f"script written from {len(doc['objectives'])} objectives, "
+            result.warnings += [f"missions/{f.name}: {w}" for w in missions.people_warnings(doc, squad_members)]
         else:
             extras_script = ""
         if name_hash(asset_id) not in known:

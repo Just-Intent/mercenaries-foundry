@@ -1439,7 +1439,8 @@ export function createMissions(ctx) {
                         spawn: 'Soldiers appear (repeating)', mail: 'Send a mail', popup: 'Tutorial popup',
                         relation: 'Two factions\' relation', mood: 'Faction mood now', invincible: 'Invincible',
                         zones: 'Zones on or off', jammer: 'GPS jammer', shop: 'Shop open or closed',
-                        time: 'Add time to the clock', complete: 'Objective done now (skip ahead)', lose: 'Bonus objective lost'};
+                        time: 'Add time to the clock', complete: 'Objective done now (skip ahead)', lose: 'Bonus objective lost',
+                        clear: 'Remove a squad\'s survivors'};
   const SPAWNER_STATES = {on: 'On', off: 'Off', danger: 'On alert (danger)', normal: 'Calm (normal)', reset: 'Reset'};
   const AIRSTRIKES = ['template_sam_artillery', 'template_sam_artillery3', 'template_sam_cruisemissile', 'template_sam_smartbomb',
                       'template_sam_tankbuster', 'template_sam_airsuperiority'];
@@ -1531,6 +1532,13 @@ export function createMissions(ctx) {
       b.push(`<label>or squad <select data-a="${k}" data-k="squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
         `<option ${s === a.squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
       b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Can be killed again']], 'Can\'t be killed'));
+    } else if (a.do === 'clear') {
+      // 0.471: a squad's survivors removed quietly, none near the player or in front of them
+      b.push(`<label>Squad <select data-a="${k}" data-k="squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
+        `<option ${s === a.squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
+      b.push(aNum(k, 'beyond', a.beyond, 'Not within (m)', '40', 'Anyone nearer the player stays (tried again later)', 5));
+      b.push(aNum(k, 'view', a.view, 'Not in front within (m)', '120', 'Anyone in front of the player this near stays', 10));
+      b.push(aNum(k, 'retry', a.retry, 'Try again every (s)', '5', 'Seconds between tries for those who stayed; 0: once', 1));
     } else if (a.do === 'zones') {
       b.push(aList(k, 'zones', a.zones, 'zones', 'Their events (and moments) on or off: a trigger armed later'));
       b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Off']], 'On'));
