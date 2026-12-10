@@ -812,7 +812,9 @@ def people_warnings(doc, squad_members):
 
 
 # 0.475: a defend "post": the camera's aim (the press's filming pose, the
-# press table's ub_upright_aim_stand), looped there while the clock runs
+# press table's ub_upright_aim_stand and ub_upright_fire: retail's cameraman
+# raises his camera, template_pic_digicam, with it), looped there while the
+# clock runs (0.490: played again every 2 s)
 FILM_CLIP = "all_american_ub_law_upright_aim_idle"
 POST_SPEED = 1.0
 # 0.479: what a post is, in the mission's own layer: a copy of retail's
@@ -2950,9 +2952,22 @@ Ai_CommandQueue(a, 'Wait', 'hiPri')
 local yaw = foundry_PostYaw(o, j)
 if yaw then Actor_SetYaw(a, yaw) end
 if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
+o.clipAt = o.clipAt or {{}}
+o.clipAt[j] = now
 foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
-             .. foundry_PostYawNote(a, yaw))
+             .. foundry_PostYawNote(a, yaw) .. (o.clip and (', clip ' .. o.clip) or ', no clip'))
 else
+-- 0.490: the camera's raise played again every 2 s (an upper-body clip the
+-- AI's own updates replace: retail's press table plays it only while aiming)
+o.clipAt = o.clipAt or {{}}
+if o.clip and now - (o.clipAt[j] or 0) >= 2 then
+o.clipAt[j] = now
+Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP)
+o.replays = (o.replays or 0) + 1
+if o.replays == 1 or o.replays == 10 or o.replays == 50 then
+foundry_Note(o.name .. ': ' .. a .. ' camera raised again (' .. o.replays .. ' times), clip ' .. o.clip)
+end
+end
 -- 0.486: still facing what they film (the AI may turn them to the player
 -- or a threat): turned back when more than 15 degrees off, each second
 local yaw = foundry_PostYaw(o, j)
