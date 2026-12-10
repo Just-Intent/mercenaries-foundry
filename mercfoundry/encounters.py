@@ -110,6 +110,26 @@ def _rotation(yaw_degrees):
     return [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]]
 
 
+HIBERNATION_RANGE = (50, 5000)
+
+
+def _hibernation(doc, squad, where):
+    """0.472: a layer's (or a squad's) "hibernation": metres as each member's
+    hibernationdistance property. The game takes a placed object out of the
+    world (its spore keeps alive, dead or subdued and little else) once the
+    player is farther than that (humans: 212 m, RedWorld 0x1EE610), and makes
+    it again from its properties on coming back: its orders, alertness and
+    ammunition start over. Farther, they stay as they are (the AI's own sleep,
+    0x505C0, still rests them off-screen past 400 m)."""
+    v = squad.get("hibernation", doc.get("hibernation"))
+    if v is None:
+        return {}
+    lo, hi = HIBERNATION_RANGE
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+        raise ValueError(f"{where}: \"hibernation\" is metres, {lo} to {hi} (the game's is 212 for people), not {v!r}")
+    return {"hibernationdistance": str(int(v))}
+
+
 def _member(source, spec, extra=()):
     """An inst chunk (world JSON) copied from a source inst chunk."""
     inst = {k: (list(map(list, v)) if k == "properties" else v) for k, v in source.items()}
@@ -470,7 +490,8 @@ def build(layer, doc, find_source, source_loads=None):
             squads.append(squad_node(sq["name"], sets, int(sq.get("size", len(members)))))
             for m in members:
                 insts.append(_member(find_source(m["from"]), m,
-                                     {"encounter": enc["name"], "squad": sq["name"], "path": "none"}))
+                                     {"encounter": enc["name"], "squad": sq["name"], "path": "none",
+                                      **_hibernation(doc, sq, f"encounter {enc['name']}, squad {sq['name']}")}))
                 _check_named(m)
                 if doc.get("unnamed_members") and not m.get("named"):
                     # 0.467: a squad member without a name, as 1,640 of
@@ -486,7 +507,8 @@ def build(layer, doc, find_source, source_loads=None):
     for sq in doc.get("game_squads", []):
         for m in sq.get("members", []):
             insts.append(_member(find_source(m["from"]), m,
-                                 {"encounter": sq["encounter"], "squad": sq["name"], "path": "none"}))
+                                 {"encounter": sq["encounter"], "squad": sq["name"], "path": "none",
+                                  **_hibernation(doc, sq, f"game squad {sq['name']}")}))
             _check_named(m)
             if doc.get("unnamed_members") and not m.get("named"):
                 insts[-1]["template"] = ""

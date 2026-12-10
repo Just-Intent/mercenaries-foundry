@@ -339,6 +339,33 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
 `"max_alive"` (0.471, a mission key): how many of the contract's own people may be alive at once. The build
 warns when its layer's squads and its spawns add up to more (before any `clear`), and the script counts its own
 living people every 5 s and notes each new peak over it in the mission log ("alive: 31, over max_alive 25").
+From 0.472 it also warns above 100 people alive at once (check the port's `ai:` log lines on the test PC) and above
+4096 (the port's limit on awake AIs).
+
+### How many AIs, and what happens to them away from the player (0.472)
+
+The retail game has no limit of 25. What it has:
+
+- **An active AI list of 256** (0x3219D8, appended by 0x65160 without a check) and **an AI name table of 256**
+  (0x321E90, whose add probes for an empty slot for ever): the 257th AI awake at once wrote past the list and
+  then hung the game. The port (0.472) moves the list to 4096 entries in guest heap, checked on append (an AI past
+  it isn't scheduled, logged), and keeps the name table on the host (8191 names). Nothing for a mod to set.
+- **A time budget of 5 ms a frame** for the AI scheduler (0x67060, [0x30D8E4]). Past it, AIs think less often
+  (their level at AI+0x4B8 drops from 4 to 2 or 1): this, not a count, is what limited retail's crowds. A map sets
+  its own: `maps/<name>.json` `"ai": {"budget_ms": 12}` (1 to 50; Foundry Console's `Foundry_MapAi`).
+- **The dead**: 10 bodies in the corpse FIFO (rs.ini `CorpseCleanUpFifoSize`) and settled bodies removed once off
+  screen (0x562E0). `"ai": {"bodies": 60}` keeps that many and stops the off-screen removal while the map is loaded.
+- **Hibernation**: a placed person farther than 212 m from the player (2D, 1.05 slack) is taken out of the world:
+  its spore keeps alive, dead or subdued, its seat, hostage and verifiable state, and on coming back the game
+  makes it again from its properties, so orders, alertness and ammunition start over. A layer's (or one squad's)
+  `"hibernation": 600` writes `hibernationdistance` 600 on each squad member (50 to 5000 m): they stay in the
+  world, as they are, that far out. Loose `"objects"` keep the game's; give one `"set": {"hibernationdistance":
+  "600"}`. Past 400 m off screen an awake AI still sleeps (0x505C0) but keeps its state.
+- **The 64-slot wheeled-vehicle table** (0x320120): its add would hang at 64; the port (0.472) refuses the 64th
+  instead (logged). Vehicles past 30 of the player's own clean-up list (`MaxVehicles`) go as in retail.
+
+The port logs every 5 s under guest-snapshot: `ai: 143 awake (peak 151), thinking less often 37 (peak 52); AI
+update 6.80 ms a frame (max 9.10), frame 16.9 ms (max 24.0), budget 12.0 ms, 143 named`.
 
 New moments, for `"when"`, `"reveal"` and `"from"`:
 

@@ -653,6 +653,22 @@ def _apply_maps(data, folder, result):
         if not allied:
             data.map_no_allied_fines = getattr(data, "map_no_allied_fines", set())
             data.map_no_allied_fines.add(name.lower())
+        # 0.472: "ai": {"budget_ms": 10, "bodies": 40}: the AI scheduler's
+        # time a frame (retail 5 ms: past it AIs think less often) and how many
+        # dead stay in the world (retail 10, and settled bodies off screen
+        # go), with Foundry Console (Foundry_MapAi)
+        ai = mdoc.get("ai")
+        if ai is not None:
+            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies"}:
+                raise ValueError(f"{where}: \"ai\" is {{\"budget_ms\": 1 to 50, \"bodies\": 0 to 1000}}")
+            ms, bodies = ai.get("budget_ms", 0), ai.get("bodies", 0)
+            if isinstance(ms, bool) or not isinstance(ms, (int, float)) or not 0 <= ms <= 50:
+                raise ValueError(f"{where}: \"ai\" \"budget_ms\" is milliseconds a frame, 1 to 50 (the game's 5), not {ms!r}")
+            if isinstance(bodies, bool) or not isinstance(bodies, int) or not 0 <= bodies <= 1000:
+                raise ValueError(f"{where}: \"ai\" \"bodies\" is how many dead stay, 0 to 1000 (the game's 10), not {bodies!r}")
+            if ms or bodies:
+                data.map_ai = getattr(data, "map_ai", {})
+                data.map_ai[name.lower()] = (float(ms), int(bodies))
         # 0.456: "voices": the map's own recordings in place of the game's
         # speech while it's loaded (Foundry_MapCues, after every step:
         # _write_map_cues): {<bank>: <prefix>} plays the mod's new cue
@@ -975,7 +991,7 @@ def _apply_maps(data, folder, result):
             if mdoc.get("start") or mdoc.get("message") or mdoc.get("weather") or layers or pilots or contacts or extra or chs \
                     or tunnels or name.lower() in getattr(data, "map_backs_in", set()) or mdoc.get("_like") \
                     or hqs or inside or deck or mdoc.get("any_captive") or mdoc.get("relations") \
-                    or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url"):
+                    or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") or mdoc.get("ai"):
                 back = _after_mission(where, name.lower(), mdoc)
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
                                     gates=getattr(data, "layer_gates", {}), tunnels=tunnels, back=back,

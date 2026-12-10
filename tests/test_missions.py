@@ -1291,6 +1291,10 @@ class RetailMechanicsScriptTests(unittest.TestCase):
                             for w in warns), warns)
         self.assertTrue(any("objective 2 needs squad e:s, which a \"clear\" removes" in w for w in warns), warns)
         self.assertIn("function foundry_CountAlive() end", self.script(actions=[]))
+        # 0.472: against the port's raised limits (4096 awake; past ~100, the AI time)
+        self.assertTrue(any("keeps 4096 AIs awake" in w for w in missions.people_warnings(dict(doc, max_alive=5000), members)))
+        self.assertTrue(any("think less often" in w for w in missions.people_warnings(dict(doc, max_alive=150), members)))
+        self.assertFalse(any("AIs awake" in w or "less often" in w for w in missions.people_warnings(doc, members)))
         with self.assertRaises(ValueError):
             missions.objectives_script("sw_sk30", dict(doc, max_alive=0), members)
         for bad in ({"do": "clear"}, {"do": "clear", "squad": "s"}, {"do": "clear", "squad": "e:s", "beyond": -1}):

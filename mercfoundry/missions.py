@@ -728,6 +728,15 @@ def bonus_fee(doc):
     return flat + sum(bonus_amount(o) + alive_amount(o) for o in doc.get("objectives") or [])
 
 
+# 0.472: the port's limits on AI-run people awake at once (recomp_manual.c
+# "AI limits"): the active AI list holds 4096 (retail 256, and the 257th hung
+# the game), the AI name table 8191. The scheduler's time a frame (a map's
+# "ai" "budget_ms", the game's 5) is the practical limit: past it AIs think
+# less often, which the port's log ("ai:") shows.
+AI_AWAKE_LIMIT = 4096
+AI_BUSY = 100     # past this many, check the log's "ai:" lines on the test PC
+
+
 def _max_alive(doc):
     v = doc.get("max_alive")
     if v is None:
@@ -784,6 +793,13 @@ def people_warnings(doc, squad_members):
                    f"over \"max_alive\" {most}" + (" unless its \"clear\" actions remove survivors in time"
                                                    if clears else ": a \"clear\" action removes a squad's survivors")
                    + "; its mission log notes each peak over it")
+    if (most or total) > AI_AWAKE_LIMIT:
+        out.append(f"up to {most or total} people alive at once: the port keeps {AI_AWAKE_LIMIT} AIs awake at most "
+                   f"(more are left unscheduled, logged)")
+    elif (most or total) > AI_BUSY:
+        out.append(f"up to {most or total} people alive at once: once the AIs' time passes the map's \"ai\" "
+                   f"\"budget_ms\" (the game's 5 ms a frame) they think less often; the log's \"ai:\" lines "
+                   f"show how many, how long and the frame time")
     cleared = {str(s).lower() for a in clears for s in (a.get("squads") or [a.get("squad")]) if s}
     for i, o in enumerate(doc.get("objectives") or [], 1):
         if str(o.get("squad") or "").lower() in cleared and not bonus_amount(o) and o.get("type") not in ("goto",):

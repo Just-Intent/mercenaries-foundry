@@ -546,6 +546,18 @@ class ModBuildTests(unittest.TestCase):
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "allied_fines": "no"}))
         with self.assertRaisesRegex(ValueError, "allied_fines"):
             modbuild.build(self.project, self.data, self.out)
+        # 0.472: "ai": the AI scheduler's time a frame and the dead kept there
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
+                                                   "ai": {"budget_ms": 12, "bodies": 40}}))
+        result = modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapAi(12, 40)"))
+        self.assertEqual(luacheck.check(master), [])
+        self.assertTrue(any("AIs get 12 ms a frame" in c and "40 dead stay" in c for c in result.changes))
+        for bad in ({"budget_ms": 80}, {"bodies": -1}, {"bodies": 2.5}, {"speed": 1}, 5):
+            self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "ai": bad}))
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "\"ai\""):
+                modbuild.build(self.project, self.data, self.out)
         # "shop_url": the PDA shop's address bar there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
                                                    "shop_url": "www.island-shop.com/%s"}))

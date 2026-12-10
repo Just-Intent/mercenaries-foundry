@@ -428,6 +428,25 @@ def _write_map_templates(data, result):
             call = f"if {command} then{nl}{command}(FALSE){nl}end{nl}"
             data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
             result.changes.append(f"maps/{m}.json: {what}, with Foundry Console")
+    for m, (ms, bodies) in sorted(getattr(data, "map_ai", {}).items()):
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for its \"ai\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"ai\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        call = f"if Foundry_MapAi then{nl}Foundry_MapAi({ms:g}, {bodies}){nl}end{nl}"
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        what = []
+        if ms:
+            what.append(f"AIs get {ms:g} ms a frame (the game's 5)")
+        if bodies:
+            what.append(f"{bodies} dead stay, on screen or off (the game's 10)")
+        result.changes.append(f"maps/{m}.json: {', '.join(what)}, with Foundry Console")
     for m, url in sorted(getattr(data, "map_shop_url", {}).items()):
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:

@@ -991,6 +991,12 @@ changing the game's anywhere else (these are files, not editor tools yet):
   Foundry Console: `Foundry_MapAlliedFines`). Their moods and relations
   change as the game has them, and bounties stay. `"collateral_fines":
   false` is the same for civilians and the press.
+- **AI time and the dead** (0.472): `maps/<name>.json` `"ai": {"budget_ms":
+  12, "bodies": 60}`: the AI scheduler's time a frame (the game's 5 ms: past
+  it AIs think less often) and how many dead stay, on screen or off (the
+  game's 10), with Foundry Console (`Foundry_MapAi`). A layer's
+  `"hibernation"` (metres) keeps its squads in the world that far from the
+  player (the game's 212 m). See ENCOUNTERS.md.
 - **Missions name the map's copies:** `maps/<name>.json`
   `"use_copies": true` (Map rules > Template copies: Missions, encounters
   and side contracts use these copies): the map's `missions/`,
@@ -1131,7 +1137,7 @@ lower-case letters, digits, `_`):
 `"like": "<main map>"` (another of the mod's new maps) makes a map for its
 contracts only. It shares the main map's `"template_overrides"`,
 `"hud_textures"`, `"relations"`, `"own_moods"` (the same moods, not a set of
-its own), `"collateral_fines"`, `"allied_fines"` and `"any_captive"` (its own settings win),
+its own), `"collateral_fines"`, `"allied_fines"`, `"any_captive"` and `"ai"` (its own settings win),
 loads the main map's template copies (`<main>_templates`) and everything the
 main map's load list loads, and shows its texts (so an ace verified there
 shows the deck's own name and bio). A mission with `"map": "<mission map>"`

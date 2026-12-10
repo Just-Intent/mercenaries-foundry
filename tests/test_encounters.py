@@ -46,6 +46,24 @@ class EncounterTests(unittest.TestCase):
         models = encounters.parse_list(self.build(doc)[encounters.LIST].decode("latin-1"))["model"]
         self.assertEqual(models, ["mymod_card_clubs11", "own_guard"])
 
+    def test_hibernation(self):
+        # 0.472: "hibernation" (a layer's, a squad's over it): metres as each
+        # squad member's hibernationdistance; loose objects keep the game's
+        def squad(name, **kw):
+            return {"name": name, "points": ["A"], **kw, "members": [
+                {"from": "RoadblockRunner", "name": name + "1", "position": [0, 0, 0]}]}
+        doc = {"map": "swn", "hibernation": 600, "encounters": [{"name": "E", "points": {"A": [[0, 0, 0]]},
+               "squads": [squad("Near"), squad("Far", hibernation=1500)]}],
+               "game_squads": [{"encounter": "x", "name": "y", "members": [
+                   {"from": "RoadblockRunner", "name": "G1", "position": [1, 0, 0]}]}],
+               "objects": [{"from": "RoadblockRunner", "name": "Loose", "position": [2, 0, 0]}]}
+        insts = [c for c in world.to_json(self.build(doc)[encounters.WORLD])["chunks"] if c.get("tag") == "inst"]
+        dist = {i["template"]: dict(i["properties"]).get("hibernationdistance") for i in insts}
+        self.assertEqual(dist, {"Near1": "600", "Far1": "1500", "G1": "600", "Loose": None})
+        for bad in (10, 9000, "far", True):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "hibernation"):
+                self.build(dict(doc, hibernation=bad))
+
     def test_copied_object_leaves_its_encounter(self):
         # a copy of an encounter's actor (a Deck card: encounter clubs3, squad
         # Squad1) outside any squad says "none" for both, as retail's loose

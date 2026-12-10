@@ -4401,6 +4401,8 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF00u, &z, 1); }   /* fines back (Foundry_MapFines) */
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF01u, &z, 1); }   /* the store's mood check back (Foundry_MapShopOpen) */
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF02u, &z, 1); }   /* allied casualty fines back (Foundry_MapAlliedFines) */
+    { uint8_t z[12] = {0}; host->write_guest(host->context, 0x87BF03u, z, 1);   /* the AI budget and bodies back (Foundry_MapAi) */
+      host->write_guest(host->context, 0x87BF08u, z, 8); }
     { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
     maptemplate_count = maptemplate_used = 0;
     datapod_restore();
@@ -4676,6 +4678,45 @@ static int MERC_PLUGIN_CALL cmd_map_allied_fines(void *ud, uint32_t L)
     host->write_guest(host->context, 0x87BF02u, &b, 1);
     host->log(host->context, on ? "map allied fines: the game's (killing the Allies costs money)"
                                 : "map allied fines: off until the next level loads");
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
+/* Foundry_MapAi(budget_ms, bodies) (0.472): until the next level loads, the
+ * AI scheduler's time a frame in milliseconds (retail 5: past it AIs think
+ * less often; 0 keeps it), through a float the port reads (0x87BF08); and
+ * bodies > 0 keeps that many dead in the world (the corpse FIFO, rs.ini's 10:
+ * 0x87BF0C) and stops the clean-up of settled bodies off screen (0x87BF03).
+ * Returns true. For a new map's "ai". */
+static int MERC_PLUGIN_CALL cmd_map_ai(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    char line[160];
+    uint32_t args[2] = {L, 1};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    float ms = 0.0f;
+    int bodies = 0;
+    if (top >= 1 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) ms = (float)c.st0;
+    args[1] = 2;
+    if (top >= 2 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) bodies = (int)c.st0;
+    if (!(ms >= 0.0f)) ms = 0.0f;
+    if (ms > 50.0f) ms = 50.0f;
+    if (bodies < 0) bodies = 0;
+    if (bodies > 1000) bodies = 1000;
+    {
+        const float s = ms / 1000.0f;
+        const uint32_t n = (uint32_t)bodies;
+        const uint8_t keep = bodies > 0;
+        host->write_guest(host->context, 0x87BF08u, &s, 4);
+        host->write_guest(host->context, 0x87BF0Cu, &n, 4);
+        host->write_guest(host->context, 0x87BF03u, &keep, 1);
+    }
+    snprintf(line, sizeof(line), "map ai: budget %.1f ms a frame%s, bodies %s",
+             ms > 0 ? ms : 5.0f, ms > 0 ? "" : " (the game's)",
+             bodies > 0 ? "kept" : "the game's (10, cleared off screen)");
+    if (bodies > 0) snprintf(line + strlen(line), sizeof(line) - strlen(line), " (%d)", bodies);
+    host->log(host->context, line);
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
 }
@@ -6561,6 +6602,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_ShopUrl", cmd_shop_url, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapFines", cmd_map_fines, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapAlliedFines", cmd_map_allied_fines, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapAi", cmd_map_ai, NULL) ||
         !h->add_lua_command(h->context, "Foundry_FindPlaced", cmd_find_placed, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiAlert", cmd_ai_alert, NULL) ||
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||

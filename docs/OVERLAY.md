@@ -94,6 +94,11 @@ Script commands it adds, for the Lua box or any script:
   fine for killing the Allies (the economy event 0x14BC0's allied casualty:
   its notice and its money), through the byte at 0x87BF02. Used by a new
   map's `"allied_fines": false`. Moods, relations and bounties stay.
+- `Foundry_MapAi(budget_ms, bodies)` (0.472): until the next level loads, the
+  AI scheduler's time a frame (retail 5 ms; 0 keeps it; up to 50), through a
+  float at 0x87BF08, and with bodies > 0 that many dead kept (the corpse FIFO
+  at 0x87BF0C) and no off-screen clean-up of settled bodies (0x87BF03). Used
+  by a new map's `"ai"`. Returns true.
 - `Foundry_FindPlaced('<model>', n)`: the n-th live object within 150 m of the
   player whose GeometryFile is that model, as handle, x, y, z (nothing if
   none): for objects scripts can't name, such as a placed charge.
