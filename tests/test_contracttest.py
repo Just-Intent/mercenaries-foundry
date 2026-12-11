@@ -248,6 +248,25 @@ class ContractTestTests(unittest.TestCase):
         rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
 
+    def test_path_ordered_vehicle_watched(self):
+        # 0.501: a placed vehicle (its objectType) given a oneway path is kept
+        # awake and watched; a person given the same order isn't; no math.mod
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["tank1", "doc"], "do": "path", "to": "p1", "oneway": True,
+                           "anchor": True}]}
+        scripts, world = build(doc)
+        world.vehicles = {"tank1": "TYPE_VEHICLE_TANK_GENERAL"}
+        world.paths.add("p1")
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("drive: tank1 ordered: path p1 (TYPE_VEHICLE_TANK_GENERAL, PathMove handle", steps)
+        self.assertIn("anchored 45 m at the end); driver none", steps)
+        self.assertNotIn("drive: doc", steps)
+        src = scripts[name_hash("sw_sk30")]
+        tick = src[src.index("function foundry_DriveTick"):src.index("-- Attack (0.430)")]
+        self.assertNotIn("math.mod", tick)
+
     def test_defend_post_runs_films_and_comes_back(self):
         # 0.475 (Gaza's Eyewitness reporter): out of the vehicle, a run to the
         # post, the clock only while filming there, then back into the vehicle

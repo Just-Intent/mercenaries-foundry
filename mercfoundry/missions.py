@@ -2230,7 +2230,10 @@ if st ~= nil then table.insert(bits, 'command status ' .. tostring(st)) end
 for i, b in ipairs(bits) do why = why .. (i > 1 and ', ' or '') .. b end
 if why == '' then why = 'no reason seen (driver in, awake)' end
 end
-if d.ticks <= 3 or going ~= d.going or math.mod(d.ticks, 5) == 0 then
+-- (every 5th look, by a counter: the tester has no modulo)
+d.since = (d.since or 0) + 1
+if d.ticks <= 3 or going ~= d.going or d.since >= 5 then
+d.since = 0
 local sp = Actor_GetVelocity and Actor_GetVelocity(v)
 foundry_Note('drive: ' .. v .. (going and ' driving' or (' NOT moving: ' .. why)) .. ', moved ' .. moved
              .. ' m in 3 s, ' .. foundry_DriveM(x, z, d.x0, d.z0) .. ' m from where it started, speed '

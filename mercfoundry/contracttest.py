@@ -79,6 +79,15 @@ def _s(v):
     return None if v is None else tostr(v)
 
 
+# 0.501: a placed object's objectType as the game's Actor_GetType (people are
+# TYPE_VEHICLE_HUMAN_GENERAL): what the drive watch looks at
+VEHICLE_TYPES = {"helicopter": "TYPE_VEHICLE_HELICOPTER_GENERAL", "tank": "TYPE_VEHICLE_TANK_GENERAL",
+                 "airplane": "TYPE_VEHICLE_AIRPLANE_GENERAL", "jeep": "TYPE_VEHICLE_CAR_GENERAL",
+                 "car": "TYPE_VEHICLE_CAR_GENERAL", "truck": "TYPE_VEHICLE_CAR_GENERAL",
+                 "trucklarge": "TYPE_VEHICLE_CAR_GENERAL", "boat": "TYPE_VEHICLE_CAR_GENERAL",
+                 "emplacedgun": "TYPE_VEHICLE_EMPLACED"}
+
+
 class BuildWorld:
     """What a build's archives hold that a contract names: actors (placed
     objects and squads' members), zones, paths and point sets, layers; its
@@ -90,6 +99,7 @@ class BuildWorld:
         self.mission_ini = ""
         self.emails = {}            # mail id (lower) -> (subject key, body key)
         self.known = False          # the layers were read (else every name exists)
+        self.vehicles = {}          # 0.501: name (lower) -> the game's Actor_GetType, from objectType
 
     @classmethod
     def read(cls, folder):
@@ -102,6 +112,9 @@ class BuildWorld:
             w.layers.add(obj["layer"].lower())
             if obj["name"]:
                 w.actors.add(obj["name"].lower())
+                kind = VEHICLE_TYPES.get(str(dict(obj.get("properties") or []).get("objectType") or "").lower())
+                if kind:
+                    w.vehicles[obj["name"].lower()] = kind
         for arc in arcs:
             with arc.path.open("rb") as f:
                 for r in arc.records:
@@ -527,7 +540,8 @@ class ContractGame(Game):
             # 0.498: vehicles are those the contract names as one (a drop's, an
             # objective's "vehicle"/"veh"); everyone else is a person
             "Actor_GetType": lambda a=None, *_: (
-                "TYPE_VEHICLE_CAR_GENERAL" if _s(a) in G.vehicle_names() else "TYPE_VEHICLE_HUMAN_GENERAL",),
+                G.world.vehicles.get(_s(a).lower())
+                or ("TYPE_VEHICLE_CAR_GENERAL" if _s(a) in G.vehicle_names() else "TYPE_VEHICLE_HUMAN_GENERAL"),),
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (True, 8, 1, 1),
             "Foundry_Sees": lambda a=None, *_: ((5.0,) if _s(a) in G.sees else ()),
