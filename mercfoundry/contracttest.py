@@ -914,6 +914,8 @@ def _visit_moments(g):
             g.pulses.append(("filmed",))
         elif kind == "detected":
             g.detected.add(name)
+        elif kind == "trespass":           # 0.503: that faction spots the player trespassing
+            g.pulses.append(("spotted", name))
         # 0.440: something destroyed, someone turning hostile, the player boarding, someone entering a zone
         elif kind == "destroyed":
             # 0.495: not one a "spotted:" or "near:" moment still waits on

@@ -1033,6 +1033,7 @@ export function createMissions(ctx) {
   // squad (their own picker beside it changes it).
   // 0.438: moments from the world; all but "filmed" name something (typed beside it)
   const WORLD_MOMENTS = [['alarm', 'When an alarm sounds', 'alarm name'], ['detected', 'When a faction detects the player', 'faction (nk, china...)'],
+                         ['trespass', 'When a faction spots the player trespassing on its ground', 'faction (allies, china...)'],
                          ['filmed', 'When the press films the player', ''], ['seen', 'When the player looks at someone', 'actor'],
                          ['arrived', 'When someone reaches a one-way path\'s end (or a drop lands)', 'actor or vehicle'],
                          ['sold', 'When a vehicle of a kind is sold', 'vehicle kind (model)'],
@@ -1051,6 +1052,7 @@ export function createMissions(ctx) {
   function momentOf(v) {
     if (v === 'filmed') return v;
     if (v === 'detected') return 'detected:nk';
+    if (v === 'trespass') return 'trespass:allies';
     if (WORLD_KINDS.has(v)) return `${v}:`;
     const pool = st.current || st.shared || {};
     if (v === 'zone') return `zone:${(pool.zones || [])[0] || ''}`;

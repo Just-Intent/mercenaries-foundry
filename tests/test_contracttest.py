@@ -29,10 +29,11 @@ function mission_Complete3()
 post_MissionComplete()
 local t = Utility_ReadMissionData()
 Player_AdjustMoney(t.fContractFee)
+if pre_MissionCleanup then pre_MissionCleanup() end
 Utility_CloseThisScript()
 end
 function mission_MissionFailure() Desktop_BeginLoseSequence('mission_Lost', 'mission_Lost', sReasonForFailure) end
-function mission_Lost() Utility_CloseThisScript() end
+function mission_Lost() if pre_MissionCleanup then pre_MissionCleanup() end Utility_CloseThisScript() end
 function mission_RemoveObjective(s) end
 function mission_RemoveObjectiveTarget(s, a) end
 """,
@@ -630,6 +631,27 @@ class RetailMechanicsTests(unittest.TestCase):
                   "dropped", "foundry5 will be done as it starts", "foundry5 skipped", "action relation",
                   "action jammer", "COMPLETE"):
             self.assertIn(s, steps)
+
+    def test_restricted_zone_for_the_contract(self):
+        """0.503: a faction zone on for the contract only: off again however it ends,
+        the player's comings and goings and the owner's spotting logged; "trespass:" moment."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "zones", "zones": ["idf_ground"], "faction": "allies"},
+                           {"when": "trespass:allies", "do": "pay", "amount": 1}]}
+        scripts, world = build(doc)
+        world.zones |= {"idf_ground"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("zone idf_ground on", "off again when the contract ends", "moment: trespass allies",
+                  "player spotted trespassing by allies (1)", "action pay", "zone idf_ground off (contract over)"):
+            self.assertIn(s, steps)
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("zones = { 'idf_ground' }, on = true, restore = true, faction = 'allies'", src)
+        doc["actions"][0]["restore"] = False
+        self.assertIn("on = true, faction = 'allies'", build(doc)[0][name_hash("sw_sk30")])
+        with self.assertRaises(ValueError):
+            build(dict(doc, actions=[dict(doc["actions"][0], faction="martians")]))
 
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

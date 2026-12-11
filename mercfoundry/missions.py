@@ -315,7 +315,8 @@ OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "us
 # (Event_ActorInFocus), someone reaches the end of a one-way path or a drop
 # lands (Event_AiCommandStatus), a vehicle of a kind is sold (Event_OdfSold).
 EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
-                 "destroyed", "hostile", "boarded", "entered")      # 0.440: the last four
+                 "destroyed", "hostile", "boarded", "entered",      # 0.440: the last four
+                 "trespass")     # 0.503: a faction spots the player trespassing (Event_ActorSpottedTrespassing)
 # 0.494: "spotted:<metres>:<encounter:squad>", one of a squad sees the player
 # (Foundry Console's Foundry_Sees: facing them within the metres, a 120
 # degree cone, or within 4 m any way), looked at twice a second
@@ -395,10 +396,11 @@ def when_of(text, count, what, own=0):
         return (when, rest)
     if when == "entered" and re.fullmatch(r"[A-Za-z0-9_\-]+:[^:]+(:[^:]+)?", rest):
         return (when, rest)            # 0.440: "<zone>:<actor>" or "<zone>:<encounter>:<squad>"
-    if when == "detected" and re.fullmatch(r"[A-Za-z]+", rest):
+    if when in ("detected", "trespass") and re.fullmatch(r"[A-Za-z]+", rest):
         return (when, rest.lower())
     raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad>, "
-                     f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, filmed, seen:<actor>, "
+                     f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, trespass:<faction>, "
+                     f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, hostile:<actor>, boarded:<vehicle> "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
 
@@ -597,6 +599,19 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
         elif act == "zones":
             # 0.440: zones' events on or off (Boundary_Enable): a trigger armed later
             row += f", zones = {lua_list(names(a, 'zones', what))}, on = {'false' if a.get('on') is False else 'true'}"
+            # 0.503: one switched on goes off again when the contract ends, however
+            # it ends ("restore": false keeps it on); "faction": the zone's owner,
+            # whose spotting the player trespassing is logged
+            restore = a.get("restore", True)
+            if restore not in (True, False):
+                raise ValueError(f"{what}: \"restore\" is true (off again when the contract ends) or false")
+            if restore and a.get("on") is not False:
+                row += ", restore = true"
+            fac = a.get("faction")
+            if fac is not None:
+                if not isinstance(fac, str) or fac.lower() not in ALL_FACTIONS + ("civ",):
+                    raise ValueError(f"{what}: \"faction\" is the zone's owner: {', '.join(ALL_FACTIONS)}")
+                row += f", faction = {_lua_str(fac.lower())}"
         elif act == "jammer":
             # 0.440: the player's GPS jammed (Mission_EnableGlobalGpsJammer); off when the contract ends
             row += f", on = {'false' if a.get('on') is False else 'true'}"
@@ -3785,6 +3800,10 @@ Event_PlayerIsBeingFilmed(m.cb, 'b', true)
 elseif m.kind == 'sold' then
 m.watching = true
 Event_OdfSold(m.cb, 'b', m.name)
+elseif m.kind == 'trespass' then
+-- 0.503: that faction spots the player trespassing (its restricted ground)
+m.watching = true
+Event_ActorSpottedTrespassing(m.cb, 'b', 'player0', m.name, TRUE)
 elseif m.kind == 'detected' then
 m.watching = true
 if not bFoundryDetectTick then bFoundryDetectTick = true Event_RelativeTimer('foundry_DetectTick', 'b', 1.0) end
@@ -3906,7 +3925,21 @@ for j, t in ipairs(a.targets) do
 if Utility_DoesActorExist(t) then Actor_SetInvincible(t, a.on) end
 end
 elseif a.act == 'zones' then
-for j, z in ipairs(a.zones) do Boundary_Enable(z, a.on) end
+for j, z in ipairs(a.zones) do
+Boundary_Enable(z, a.on)
+foundry_ZoneNote(z, a.on and 'on' or 'off', a.on and a.restore)
+-- 0.503: the player going in and out logged while it's on
+if a.on then
+if a.restore then tFoundryZonesOn[z] = true end
+if not tFoundryZoneAt[z] then tFoundryZoneAt[z] = 'out' Event_ActorInBoundary('foundry_ZoneIn', 'b', 'player0', z, true) end
+else
+tFoundryZonesOn[z], tFoundryZoneAt[z] = nil, nil
+end
+end
+if a.on and a.faction and not tFoundryTrespass[a.faction] then
+tFoundryTrespass[a.faction] = 0
+Event_ActorSpottedTrespassing('foundry_ZoneTrespass', 'b', 'player0', a.faction, TRUE)
+end
 elseif a.act == 'jammer' then
 Mission_EnableGlobalGpsJammer(a.on)
 if a.on then bFoundryJammer = true end
@@ -4077,6 +4110,65 @@ end
 bFoundryRelations = false
 end
 if bFoundryJammer then Mission_EnableGlobalGpsJammer(false) bFoundryJammer = false end
+-- 0.503: zones the contract switched on, off again
+for z, on in pairs(tFoundryZonesOn) do
+Boundary_Enable(z, false)
+foundry_ZoneNote(z, 'off (contract over)', false)
+end
+tFoundryZonesOn, tFoundryZoneAt = {}, {}
+end
+-- 0.503: a zone switched on or off: its owner and kind (Boundary_GetProperties)
+-- and whether the game still counts the player inside it (Boundary_GetEnclosingBoundaries)
+tFoundryZonesOn, tFoundryZoneAt, tFoundryTrespass = tFoundryZonesOn or {}, tFoundryZoneAt or {}, tFoundryTrespass or {}
+function foundry_ZoneNote(z, what, restore)
+local p = Boundary_GetProperties and Boundary_GetProperties(z)
+local kind = ''
+if type(p) == 'table' then kind = ' (' .. tostring(p.sType) .. ', ' .. tostring(p.sFaction) .. ')' end
+local inside = 'no'
+local t = Boundary_GetEnclosingBoundaries and Boundary_GetEnclosingBoundaries('player0')
+if type(t) == 'table' then
+for i, b in pairs(t) do
+local bp = Boundary_GetProperties(b)
+if b == z or (type(bp) == 'table' and bp.sName == z) then inside = 'yes' end
+end
+end
+foundry_Note('zone ' .. z .. ' ' .. what .. kind .. (restore and ', off again when the contract ends' or '')
+             .. '; the game counts the player inside it: ' .. inside)
+end
+function foundry_ZoneIn(aActor, z)
+if tFoundryZoneAt[z] ~= 'out' or bFoundryOver then return end
+tFoundryZoneAt[z] = 'in'
+foundry_Note('player entered ' .. tostring(z))
+Event_ActorInBoundary('foundry_ZoneOut', 'b', 'player0', z, false)
+end
+function foundry_ZoneOut(aActor, z)
+if tFoundryZoneAt[z] ~= 'in' or bFoundryOver then return end
+tFoundryZoneAt[z] = 'out'
+foundry_Note('player left ' .. tostring(z))
+Event_ActorInBoundary('foundry_ZoneIn', 'b', 'player0', z, true)
+end
+-- the zone's owner spotting the player trespassing: logged (again 15 s later
+-- at most, ten times); a "trespass:<faction>" moment is its own event
+function foundry_ZoneTrespass(aActor, sFaction)
+if bFoundryOver then return end
+for f, n in pairs(tFoundryTrespass) do
+if n >= 0 and (sFaction == nil or sFaction == f) then
+tFoundryTrespass[f] = n + 1
+foundry_Note('player spotted trespassing by ' .. f .. ' (' .. (n + 1) .. ')')
+if n + 1 < 10 then
+tFoundryTrespass[f] = -(n + 1)
+Event_RelativeTimer('foundry_ZoneTrespassAgain', 'b', 15.0)
+end
+end
+end
+end
+function foundry_ZoneTrespassAgain()
+for f, n in pairs(tFoundryTrespass) do
+if n < 0 then
+tFoundryTrespass[f] = -n
+Event_ActorSpottedTrespassing('foundry_ZoneTrespass', 'b', 'player0', f, TRUE)
+end
+end
 end
 function foundry_Dropped(a)
 if a.landed then return end

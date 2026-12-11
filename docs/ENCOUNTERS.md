@@ -333,6 +333,14 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   nw_mafia1's hideouts.
 - 0.440: `invincible`: `"targets"` or `"squad"` can't be killed (`"on": false`: can again; Actor_SetInvincible).
 - 0.440: `zones`: `"zones"`' events on or off (`"on"`, default true; Boundary_Enable): a zone moment armed later.
+  0.503: one switched on goes off again when the contract ends, however it ends (`"restore": false` keeps it on);
+  `"faction"` names its owner (a faction area, `"type": "faction"`), whose spotting the player trespassing is logged
+  ("player spotted trespassing by allies (n)", again at most every 15 s). The log says "zone <z> on (TYPE_..., owner),
+  off again when the contract ends; the game counts the player inside it: yes|no" (Boundary_GetProperties,
+  Boundary_GetEnclosingBoundaries), "player entered <z>" / "player left <z>", and "zone <z> off (contract over)".
+  Boundary_Enable adds or takes the boundary off the game's update list (its +0x78 node, 0x1EA080 / 0x1FA1D0):
+  that drives its events and a killbox's or radiation's effect; whether a faction area's trespassing goes with it
+  isn't proven, which is what the "counts the player inside it" part of the off line shows in game.
 - 0.440: `jammer`: the player's GPS jammed (`"on"`; Mission_EnableGlobalGpsJammer), off when the contract ends.
 - 0.440: `shop`: the faction's shop `"open"` (default true) or closed (Shop_SetShopLocked).
 - 0.440: `time`: `"seconds"` added to the running time limit and finish-fast clocks (less than 0: taken).
@@ -386,6 +394,8 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
 
 - `"alarm:<alarm>"`: it sounds (Event_AlarmUsed).
 - `"detected:<faction>"`: that faction detects the player (Actor_IsDetectedByFaction, looked at each second).
+- 0.503 `"trespass:<faction>"`: that faction spots the player trespassing on its ground (Event_ActorSpottedTrespassing,
+  as retail's sk4, sk1 and mafia contracts).
 - `"filmed"`: the press films the player (Event_PlayerIsBeingFilmed).
 - `"seen:<actor>"`: the player looks at them (Event_ActorInFocus).
 - `"arrived:<vehicle>"`: a vehicle given a one-way `path` order (or a drop) reaches its end (Event_AiCommandStatus).
