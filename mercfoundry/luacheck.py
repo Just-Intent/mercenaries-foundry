@@ -86,7 +86,7 @@ def tokens(src):
         if not m:
             raise LuaSyntaxError(f"line {line}: unexpected character {src[i]!r}"
                                  + (" (the length operator # came with Lua 5.1; use table.getn)" if src[i] == "#" else "")
-                                 + (" (% came with Lua 5.1; use math.mod)" if src[i] == "%" else ""))
+                                 + (" (% came with Lua 5.1, and the game's Lua has no math library either: subtract)" if src[i] == "%" else ""))
         kind = m.lastgroup
         if kind == "nl":
             line += 1

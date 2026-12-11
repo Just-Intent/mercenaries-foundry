@@ -2196,9 +2196,18 @@ else
 foundry_Note('drive: ' .. v .. ' ' .. why)
 end
 end
+-- 0.502: the game's Lua has no math library (no "math" or "mod" in the
+-- executable): a square root by Newton's steps, plain arithmetic
+function foundry_Root(v)
+if not v or v <= 0 then return 0 end
+local r = v
+if r < 1 then r = 1 end
+for i = 1, 40 do r = (r + v / r) / 2 end
+return r
+end
 function foundry_DriveM(x, z, x0, z0)
-if not (x and x0 and math and math.sqrt) then return '?' end
-return foundry_Tenths(math.sqrt((x - x0) * (x - x0) + (z - z0) * (z - z0)))
+if not (x and x0) then return '?' end
+return foundry_Tenths(foundry_Root((x - x0) * (x - x0) + (z - z0) * (z - z0)))
 end
 function foundry_DriveTick()
 local any = false
@@ -2214,7 +2223,7 @@ else
 d.ticks = d.ticks + 1
 local x, y, z = Actor_GetPosition(v)
 local moved = foundry_DriveM(x, z, d.lx, d.lz)
-local m = (x and d.lx and math and math.sqrt) and math.sqrt((x - d.lx) * (x - d.lx) + (z - d.lz) * (z - d.lz)) or 0
+local m = (x and d.lx) and foundry_Root((x - d.lx) * (x - d.lx) + (z - d.lz) * (z - d.lz)) or 0
 d.lx, d.lz = x, z
 local tDrv = ActorVehicle_GetRiderList(v, true, false, false)
 local drv = nil
@@ -3058,7 +3067,7 @@ local r2 = (not o.hold and o.at and o.at[j] == 'film') and 144 or 16
 return d2 ~= nil and d2 < r2
 end
 function foundry_PostM(d2)
-if d2 and math and math.sqrt then return math.floor(math.sqrt(d2)) end
+if d2 then return foundry_Tenths(foundry_Root(d2)) end
 return '?'
 end
 -- 0.481: the vehicle near the post or where it was parked when they got out
@@ -3220,8 +3229,12 @@ end
 -- or a threat): turned back when more than 15 degrees off, each second
 local yaw = o.hold and foundry_PostYaw(o, j)
 local cur = yaw and Actor_GetYaw and Actor_GetYaw(a)
-if cur and math and math.mod and math.abs then
-local off = math.abs(math.mod(cur - yaw + 540, 360) - 180)
+if cur then
+-- (0.502: by steps of 360, the game's Lua has no math library)
+local off = cur - yaw
+while off > 180 do off = off - 360 end
+while off < -180 do off = off + 360 end
+if off < 0 then off = -off end
 if off > 15 then
 Actor_SetYaw(a, yaw)
 o.turns = (o.turns or 0) + 1
@@ -3694,7 +3707,16 @@ end
 function foundry_Tenths(v)
 if not v then return '?' end
 if math and math.floor then return tostring(math.floor(v * 10 + 0.5) / 10) end
-return tostring(v)
+-- 0.502: no math library in the game's Lua: rounded by halving steps
+local s = 1
+if v < 0 then s, v = -1, -v end
+local n, r, p = v * 10 + 0.5, 0, 1073741824
+if n >= p * 2 then return tostring(s * v) end
+while p >= 1 do
+if r + p <= n then r = r + p end
+p = p / 2
+end
+return tostring(s * r / 10)
 end
 
 function foundry_Finish()
