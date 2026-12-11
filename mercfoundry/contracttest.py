@@ -543,6 +543,8 @@ class ContractGame(Game):
             "Player_AdjustMoney": adjust_money,
             "Actor_Remove": remove, "Mission_Spawn": spawn,
             "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
+            # 0.507: put somewhere (a reporter on his post)
+            "Actor_SetPosition": lambda a=None, x=0.0, y=0.0, z=0.0, *_: (G.positions.__setitem__(_s(a), (float(x), float(y), float(z))), ())[1],
             "Utility_GetDistanceBetweenActors": lambda a=None, b=None, *_: (
                 (G.distance(_s(a), _s(b)),) if G.ESCORT_WALK else
                 ((2.0 if _s(a) in G.near_player else 30.0),) if G.ESCORT_FAR else ()),
@@ -696,6 +698,8 @@ class ContractGame(Game):
     # 0.485, for tests: everyone starts 30 m from the player until a MoveToActor
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
+    # 0.507, for tests: a post's run stops this many metres off the post (x)
+    POST_OFFSET = 0.0
     # 0.506: an escort walked: the player walks 3 m a second away from where
     # the targets were freed, each following 3 m behind; with WENT_BACK the
     # first turns back toward where it was held after 7 s (as a civilian's
@@ -804,6 +808,7 @@ class ContractGame(Game):
                     if self.STALL_MOVES:
                         self.calls.append(("post stalled", (who, path)))
                         break
+                    post = (post[0] + self.POST_OFFSET,) + post[1:]
                     at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
                     self.calls.append(("post", (who, path)))
                     break

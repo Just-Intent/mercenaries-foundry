@@ -977,6 +977,23 @@ def _post(asset_id, i, o, objectives, zone_centre):
         raise ValueError(f"objective {i}: \"film_free\" is true (their own AI films) or false (held: Wait, clip, yaw)")
     if not free:
         out += ", hold = true"
+    # 0.507 "film_anchor" (metres, default 1; false: none): one left to their
+    # own AI is put on the post and anchored there (Ai_Anchor: 0x11E790 sets
+    # the AI's anchor at where they stand, 1 m at least, as the templates'
+    # anchorDistance/anchorStrength do: Gaza's shelterers stay put on 2 and
+    # 1), so the press AI aims the camera but can't walk off; unanchored
+    # (Ai_Unanchor: 2,000 m, the templates' own) before each move away
+    anchor = o.get("film_anchor", 1 if free else False)
+    if anchor is not False:
+        if not free:
+            raise ValueError(f"objective {i}: \"film_anchor\" is for one left to their own AI (\"film_free\": true)")
+        if isinstance(anchor, bool) or not isinstance(anchor, (int, float)) or not 1 <= anchor <= 50:
+            raise ValueError(f"objective {i}: \"film_anchor\" is metres they're held within at the post, 1 to 50 "
+                             f"(the game's least is 1), or false (none)")
+        strength = o.get("film_anchor_strength", 1)
+        if isinstance(strength, bool) or not isinstance(strength, (int, float)) or not 0 < strength <= 1:
+            raise ValueError(f"objective {i}: \"film_anchor_strength\" is above 0, up to 1 (default 1; the game's .45)")
+        out += f", anchor = {float(anchor):g}, astr = {float(strength):g}"
     clip = o.get("film_clip", FILM_CLIP if not free else False)
     if clip is not False:
         if not isinstance(clip, str) or not clip:
@@ -3229,8 +3246,9 @@ return (x - p[1]) * (x - p[1]) + (z - p[3]) * (z - p[3])
 end
 function foundry_PostAt(a, o, j)
 local d2 = foundry_PostD2(a, foundry_PostSpot(o, j))
--- 0.497: one left to their own AI may step about while filming (12 m)
-local r2 = (not o.hold and o.at and o.at[j] == 'film') and 144 or 16
+-- 0.497: one left to their own AI may step about while filming (12 m);
+-- 0.507: an anchored one is put back on the post beyond 4 m
+local r2 = (not o.hold and not o.anchor and o.at and o.at[j] == 'film') and 144 or 16
 return d2 ~= nil and d2 < r2
 end
 function foundry_PostM(d2)
@@ -3289,26 +3307,48 @@ end
 -- it: the AI's attention turned to the "watch" marker (or actor) each
 -- second (Foundry_AiLookAt: 0x65830, as the press AI's stimulus handler
 -- does), and what it is on logged
+-- 0.507: a line each second while filming: how far from the post (or
+-- the spot they film from), the anchor in effect, aiming or not
 function foundry_PostLook(a, o, j)
 local t = o.wmark or o.wactor
+local where = foundry_PostM(foundry_PostD2(a, foundry_PostSpot(o, j))) .. ' m from '
+  .. (o.spot and o.spot[j] and 'where he stalled' or 'the post') .. ', '
+  .. (o.anch and o.anch[j] and ('anchored ' .. o.anchor .. ' m (strength ' .. o.astr .. ')')
+      or (o.hold and 'held (Wait)' or 'no anchor')) .. ', '
 if not t or not Foundry_AiLookAt or not Utility_DoesActorExist(t) then
-if not o.lookSaid then
-o.lookSaid = true
-foundry_Note(o.name .. ': ' .. a .. ' has nothing to aim the camera at'
+foundry_Note(o.name .. ': ' .. a .. ' ' .. where .. 'NOT aiming: nothing to aim the camera at'
              .. (t and (' (' .. t .. ' is not there)') or ' (a "watch" spot or actor gives one)')
              .. (Foundry_AiLookAt and '' or ': needs Foundry Console (Foundry_AiLookAt)'))
-end
 return
 end
 local on, kind, h, want = Foundry_AiLookAt(a, t)
 local d = Utility_GetDistanceBetweenActors and Utility_GetDistanceBetweenActors(a, t)
-o.looks = (o.looks or 0) + 1
-if o.looks <= 10 or on ~= o.lookOn or (math and math.mod and math.mod(o.looks, 15) == 0) then
-foundry_Note(o.name .. ': ' .. a .. (on and ' aiming at ' or ' NOT aiming at ') .. t .. ' (attention type '
+foundry_Note(o.name .. ': ' .. a .. ' ' .. where .. (on and 'aiming at ' or 'NOT aiming at ') .. t .. ' (attention type '
              .. tostring(kind) .. ', handle ' .. tostring(h) .. ', wanted ' .. tostring(want) .. ', distance '
              .. foundry_Tenths(d) .. ' m)')
-end
 o.lookOn = on
+end
+-- 0.507: anchored at the post: put on it (when 1 to 6 m off; not a spot
+-- they stalled at), then Ai_Anchor there (the anchor is where they stand)
+function foundry_PostAnchor(o, j, a)
+if not o.anchor or o.hold then return '' end
+o.anch = o.anch or {{}}
+local p, put = foundry_PostSpot(o, j), ''
+local d2 = foundry_PostD2(a, p)
+if not (o.spot and o.spot[j]) and d2 and d2 > 1 and d2 < 36 then
+Actor_SetPosition(a, p[1], p[2], p[3])
+put = ', put on the post from ' .. foundry_PostM(d2) .. ' m'
+end
+Ai_Anchor(a, o.anchor, o.astr)
+o.anch[j] = true
+return put .. ', anchored ' .. o.anchor .. ' m (strength ' .. o.astr .. ')'
+end
+function foundry_PostUnanchor(o, j, a, why)
+if o.anch and o.anch[j] then
+o.anch[j] = nil
+Ai_Unanchor(a)
+foundry_Note(o.name .. ': ' .. a .. ' unanchored (' .. why .. ')')
+end
 end
 function foundry_PostTick(o, aboard)
 if o.back then return true end
@@ -3326,6 +3366,7 @@ elseif o.at[j] == 'run' or o.at[j] == 'film' or o.at[j] == 'board' then
 -- 0.480: back in on their own (the player's horn): the clock stops and they
 -- ride along; out again once the vehicle stands near the post for 10 s
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+foundry_PostUnanchor(o, j, a, 'got back in')
 local how = o.at[j] == 'board' and ' back in to go along' or ' got back in (the horn?)'
 o.at[j], o.still[j] = 'ride', nil
 foundry_Note(o.name .. ': ' .. a .. how
@@ -3353,6 +3394,7 @@ away = true
 local near = foundry_PostVeh(o)
 if o.at[j] ~= 'board' then
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+foundry_PostUnanchor(o, j, a, 'the vehicle left the post')
 o.at[j], o.orderAt[j] = 'board', now
 Ai_CommandClearAll(a)
 Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
@@ -3370,6 +3412,7 @@ o.at[j] = 'film'
 Ai_CommandClearAll(a)
 -- 0.497: held (Wait) only with "film_free": false; else left to the AI
 if o.hold then Ai_CommandQueue(a, 'Wait', 'hiPri') end
+local put = foundry_PostAnchor(o, j, a)
 local yaw = foundry_PostYaw(o, j)
 if yaw then Actor_SetYaw(a, yaw) end
 if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
@@ -3377,7 +3420,7 @@ o.clipAt = o.clipAt or {{}}
 o.clipAt[j] = now
 foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
              .. foundry_PostYawNote(a, yaw) .. (o.clip and (', clip ' .. o.clip) or ', no clip')
-             .. (o.hold and ', held (Wait)' or ', left to his own AI (no orders)'))
+             .. (o.hold and ', held (Wait)' or ', left to his own AI (no orders)') .. put)
 foundry_PostLook(a, o, j)
 else
 foundry_PostLook(a, o, j)
@@ -3418,6 +3461,7 @@ local d2 = foundry_PostD2(a, o.post)
 if o.at[j] ~= 'run' then
 -- out of the vehicle (or knocked off): run to the post
 if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+foundry_PostUnanchor(o, j, a, 'off the post, ' .. foundry_PostM(d2) .. ' m')
 if o.at[j] ~= 'film' then
 local _, _, vx, vy, vz = foundry_PostVeh(o)
 if vx then o.vpark = {{ vx, vy, vz }} end
@@ -3450,6 +3494,7 @@ o.back, o.watching = true, false     -- (the foot clock's look stops: boarding i
 for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 if o.clip then Actor_StopAnimation(a) end
+foundry_PostUnanchor(o, j, a, 'filming done')
 Ai_CommandClearAll(a)
 if o.veh and Utility_DoesActorExist(o.veh) then Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri') end
 end

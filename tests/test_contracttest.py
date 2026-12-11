@@ -304,6 +304,31 @@ class ContractTestTests(unittest.TestCase):
         world.actors.add("foundry_post_sw_sk30_2")
         return scripts, world
 
+    def test_defend_post_anchors_him_on_the_post(self):
+        # 0.507: left to his own AI (the camera his), put on the post and anchored
+        # there (Ai_Anchor 1 m), a line each second, unanchored before he leaves
+        scripts, world = self._post_doc()
+        world.actors.add("foundry_watch_sw_sk30_2")
+        with unittest.mock.patch.object(ct.ContractGame, "POST_OFFSET", 3.0):
+            rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("left to his own AI (no orders), put on the post from 3 m, anchored 1 m (strength 1)",
+                     "tank1 0 m from the post, anchored 1 m (strength 1), aiming at foundry_watch_sw_sk30_2",
+                     "tank1 unanchored (filming done)", "foundry2 done"):
+            self.assertIn(line, steps)
+        self.assertGreaterEqual(steps.count("m from the post, anchored 1 m"), 25)     # each second of 30
+        self.assertLess(steps.index("unanchored (filming done)"), steps.index("filming done, back to the vehicle"))
+        # the vehicle drives off: unanchored first, then back to it
+        with unittest.mock.patch.object(ct.ContractGame, "DRIVE_OFF_AT_FILM", True):
+            rep = self.run_one(scripts, world)
+        steps = " | ".join(rep.steps)
+        self.assertLess(steps.index("unanchored (the vehicle left the post)"), steps.index("goes back to it"))
+        # held ("film_free": false) has no anchor; an anchor on one held is refused
+        with self.assertRaises(ValueError):
+            build({"objectives": [{"type": "defend", "text": "F", "targets": ["t"], "seconds": 5, "on_foot": True,
+                                   "post": [1, 0, 1], "film_free": False, "film_anchor": 2}]})
+
     def test_defend_post_stalled_films_where_he_stands(self):
         # 0.480: a move that goes nowhere is asked again, then after 20 s he films there
         scripts, world = self._post_doc()

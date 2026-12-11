@@ -386,6 +386,7 @@ export function createMissions(ctx) {
             ${fieldText(i, 'watch_name', Array.isArray(o.watch) ? '' : o.watch, 'or a zone / actor', 'A zone (its centre) or an actor, instead of a spot')}</span>`);
           bits.push(fieldNum(i, 'post_speed', o.post_speed, 'Run speed', '1', 'move speed to the post, above 0 to 1 (1: a run)', 0.1));
           bits.push(fieldBool(i, 'film_free', o.film_free !== false, 'Own AI films', 'Ticked: no orders while filming, their AI turned to Watch (as the ambient press point their cameras). Unticked: held (Wait), the clip looped, turned back to Watch'));
+          if (o.film_free !== false) bits.push(fieldNum(i, 'film_anchor', o.film_anchor, 'Anchor m', '1', 'put on the post and held within this many metres of it while their AI films (Ai_Anchor; the game\'s least is 1)', 0.5));
           bits.push(fieldText(i, 'film_clip', o.film_clip, 'Filming clip (held only)', 'The clip looped at the post'));
           bits.push(fieldText(i, 'post_path', o.post_path, 'Route path (optional)', 'A path in the mission\'s layer ending at the post, instead of straight there'));
           bits.push(fieldText(i, 'vehicle', o.vehicle, 'Back to vehicle (the deliver\'s)', 'The vehicle they get back into as a passenger'));
@@ -845,7 +846,7 @@ export function createMissions(ctx) {
       return;
     }
     if (a === 'unpost') {
-      for (const k of ['post', 'watch', 'post_speed', 'film_free', 'film_clip', 'post_path', 'back_in']) delete o[i][k];
+      for (const k of ['post', 'watch', 'post_speed', 'film_free', 'film_anchor', 'film_clip', 'post_path', 'back_in']) delete o[i][k];
       drawObjectives(); edited();
       return;
     }

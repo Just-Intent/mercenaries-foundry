@@ -1353,7 +1353,7 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertEqual(luacheck.check(src), [])
         self.assertIn("post = { 10.00, 0.00, 20.00 }, pmark = 'foundry_post_sw_sk30_2', pspeed = 1, "
                       "wmark = 'foundry_watch_sw_sk30_2', wyaw = 90.0, "
-                      "wx = 20.00, wz = 20.00, veh = 'car', backin = true", src)
+                      "wx = 20.00, wz = 20.00, anchor = 1, astr = 1, veh = 'car', backin = true", src)
         # 0.497: left to their own AI by default; "film_free": false holds them (Wait, clip, yaw)
         self.assertIn("if o.hold then Ai_CommandQueue(a, 'Wait', 'hiPri') end", src)
         held = dict(doc["objectives"][1], film_free=False)
@@ -1377,7 +1377,7 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         src = missions.objectives_script("sw_sk30", dict(doc, objectives=[doc["objectives"][0], o]), lambda n: [], [],
                                          lambda z: None)
         self.assertIn("ppath = 'p_mine', pspeed = 1, wmark = 'foundry_watch_sw_sk30_2', wyaw = 180.0, wx = 10.00, "
-                      "wz = 50.00, veh = 'car' }", src)
+                      "wz = 50.00, anchor = 1, astr = 1, veh = 'car' }", src)
         self.assertEqual(missions.post_markers("sw_sk30", dict(doc, objectives=[o])),
                          [{"from": "allies5_dropoff1_film", "name": "foundry_watch_sw_sk30_1",
                            "position": [10.0, 0.0, 50.0], "yaw": 0.0}])
