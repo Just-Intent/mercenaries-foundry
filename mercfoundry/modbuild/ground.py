@@ -52,6 +52,8 @@ def _apply_terrain(data, folder, result):
         work.setdefault(f.name[:-len(".decals.json")], {})["decals"] = f
     for f in sorted(tdir.glob("*.lighting.json")):
         work.setdefault(f.name[:-len(".lighting.json")], {})["lighting"] = f
+    for f in sorted(tdir.glob("*.cover.json")):
+        work.setdefault(f.name[:-len(".cover.json")], {})["cover"] = f
     for f in sorted(tdir.glob("*.surfaces.json")):
         _apply_surfaces(data, f, f.name[:-len(".surfaces.json")], result)
     for name, job in work.items():
@@ -177,6 +179,47 @@ def _apply_terrain(data, folder, result):
                         result.warnings.append(
                             f"terrain {name}: {heavy} patches use more than {terrain_paint.RETAIL_MAX_PATCH_LAYERS} "
                             f"ground layers, more than any retail patch (paint fewer layers there if the ground looks wrong)")
+            # 0.505: a cover the port draws the ground at (ground_cover): the
+            # lighting baked on the drawn heights, the heights for the port
+            cover = None
+            if "cover" in job:
+                from .. import ground_cover
+                full = {**chunks, **replace}
+                cinfo = terrain.parse_info(full[b"INFO"])
+                try:
+                    cover = ground_cover.parse(json.loads(job["cover"].read_text(encoding="utf-8")), cinfo["size"],
+                                               f"terrain/{job['cover'].name}")
+                except ValueError as err:
+                    raise ValueError(str(err)) from err
+                _, cheights = terrain.decode_heights(full)
+                path = "DATAxbox/" + ground_cover.COVER_FILE
+                data.files[path] = data.files.get(path, b"") + ground_cover.pack(cover, cinfo["size"], cinfo["spacing"],
+                                                                                 cheights)
+                lifted = sum(1 for (c, rr), h in cover.items() if h > cheights[rr][c] + 0.01)
+                notes.append(f"cover: {len(cover)} vertices drawn at their own heights ({lifted} above the ground's)")
+                if "lighting" not in job:
+                    result.warnings.append(f"terrain/{job['cover'].name}: no terrain/{name}.lighting.json, so the ground "
+                                           f"at the cover keeps the pit's baked lighting (add one to light it as drawn)")
+            # 0.505: lit before the decals, so road meshes take the final colours
+            if "lighting" in job:
+                # the whole ground lit from a chosen sun, after its final heights
+                try:
+                    settings = terrain_light.lighting_settings(
+                        json.loads(job["lighting"].read_text(encoding="utf-8")), _sun_angle(data, folder, name))
+                except ValueError as err:
+                    raise ValueError(f"terrain/{job['lighting'].name}: {err}") from err
+                tint_rgb = None
+                if settings.get("tint_map"):
+                    tp = folder / "terrain" / settings["tint_map"]
+                    if not tp.exists():
+                        raise ValueError(f"terrain/{job['lighting'].name}: its tint_map terrain/{tp.name} is missing")
+                    try:
+                        tint_rgb = terrain_light.load_tint_map(tp, terrain.parse_info(chunks[b"INFO"])["size"])
+                    except ValueError as err:
+                        raise ValueError(f"terrain/{job['lighting'].name}: {err}") from err
+                colr, note = terrain_light.bake({**chunks, **replace}, settings, tint_rgb, cover)
+                replace[b"COLR"] = colr
+                notes.append(note)
             if "decals" in job:
                 doc = json.loads(job["decals"].read_text(encoding="utf-8"))
                 decal_replace, count = terrain_decals.apply({**chunks, **replace}, doc)
@@ -217,25 +260,6 @@ def _apply_terrain(data, folder, result):
                                  f"({verts} vertices over {len(meshes)} patches)")
                 else:
                     notes.append(f"{count} decals" + (f" ({roads} road{'s' if roads != 1 else ''} laid)" if roads else ""))
-            if "lighting" in job:
-                # the whole ground lit from a chosen sun, after its final heights
-                try:
-                    settings = terrain_light.lighting_settings(
-                        json.loads(job["lighting"].read_text(encoding="utf-8")), _sun_angle(data, folder, name))
-                except ValueError as err:
-                    raise ValueError(f"terrain/{job['lighting'].name}: {err}") from err
-                tint_rgb = None
-                if settings.get("tint_map"):
-                    tp = folder / "terrain" / settings["tint_map"]
-                    if not tp.exists():
-                        raise ValueError(f"terrain/{job['lighting'].name}: its tint_map terrain/{tp.name} is missing")
-                    try:
-                        tint_rgb = terrain_light.load_tint_map(tp, terrain.parse_info(chunks[b"INFO"])["size"])
-                    except ValueError as err:
-                        raise ValueError(f"terrain/{job['lighting'].name}: {err}") from err
-                colr, note = terrain_light.bake({**chunks, **replace}, settings, tint_rgb)
-                replace[b"COLR"] = colr
-                notes.append(note)
             if a:
                 data.set(a, r, terrain.rebuild(record, replace))
             else:

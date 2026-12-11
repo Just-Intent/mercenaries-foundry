@@ -439,12 +439,16 @@ def load_tint_map(path, size):
     return bytes(out)
 
 
-def bake(chunks, settings, tint_rgb=None):
+def bake(chunks, settings, tint_rgb=None, drawn=None):
     """The whole COLR lit from a chosen sun (settings from lighting_settings).
     Returns (COLR body, note).  Painted tint is kept where the map's colours
     follow a sun of their own (fit): each vertex keeps old / old shade.
     tint_rgb (load_tint_map, for settings' "tint_map") multiplies each lit
-    vertex by tint / 128 per channel, eased toward neutral by tint_strength."""
+    vertex by tint / 128 per channel, eased toward neutral by tint_strength.
+    drawn (0.505, ground_cover): {(col, row): metres} where the port draws the
+    ground at other heights than its physics (a cover over a pit): the light
+    follows the drawn surface (its slopes and hill shadows), the fit of the
+    map's old tint the heights it was painted on."""
     from . import terrain
     import hashlib
     import json
@@ -453,6 +457,8 @@ def bake(chunks, settings, tint_rgb=None):
     h = hashlib.sha256(BAKE_VERSION + json.dumps(settings, sort_keys=True).encode())
     if tint_rgb is not None:
         h.update(b"tint" + hashlib.sha256(tint_rgb).digest())
+    if drawn:
+        h.update(b"drawn" + json.dumps(sorted((c, r, v) for (c, r), v in drawn.items())).encode())
     for tag in (b"INFO", b"HEXP", b"HGT8", b"COLR"):
         h.update(tag + len(chunks[tag]).to_bytes(4, "little") + chunks[tag])
     path = cache_dir() / "terrain-bake" / (h.hexdigest() + ".bin")
@@ -464,6 +470,8 @@ def bake(chunks, settings, tint_rgb=None):
     below = settings.get("below")
     if below:
         note += f"; ground under {below['height']:g} m tinted {below['colour']}"
+    if drawn:
+        note += f"; lit as drawn over a cover of {len(drawn)} vertices"
     if tint_rgb is not None:
         note += f"; tinted by {settings.get('tint_map', 'a tint map')}"
         if settings.get("tint_strength", 1.0) != 1.0:
@@ -476,7 +484,12 @@ def bake(chunks, settings, tint_rgb=None):
     H = [[u * step for u in row] for row in units]
     side = size // tl.PATCH
     colours = tl.decode_colr(chunks[b"COLR"], side * side)
-    shades = _shades(H, size, spacing, sun, settings["shadow"])
+    Hd = H
+    if drawn:
+        Hd = [list(row) for row in H]
+        for (c, r), v in drawn.items():
+            Hd[r][c] = v
+    shades = _shades(Hd, size, spacing, sun, settings["shadow"])
     tint = None
     # tint needs colours that vary (a new map from blank has one colour: nothing to keep)
     if settings["tint"] and len({v & 0x7FFF for patch in colours for v in patch}) > 1:
@@ -503,7 +516,7 @@ def bake(chunks, settings, tint_rgb=None):
                     for c in range(3):
                         rgb[c] *= 1.0 + (tint_rgb[t + c] - 128) * k
                 if below:
-                    over = H[z][x] - below["height"]
+                    over = Hd[z][x] - below["height"]
                     w = 1.0 if over <= 0 else (0.0 if over >= below["fade"] else 1.0 - over / below["fade"])
                     if w:
                         for c in range(3):
