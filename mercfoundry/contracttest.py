@@ -236,6 +236,7 @@ class ContractGame(Game):
         self.near = set()           # actors the player is near
         self.positions = {}         # 0.475: actor -> (x, y, z), where a command took them
         self.near_player = set()    # 0.485: brought to the player (ESCORT_FAR)
+        self.going_back = set()     # 0.506: walked escort targets heading back (ESCORT_WALK)
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
@@ -543,6 +544,7 @@ class ContractGame(Game):
             "Actor_Remove": remove, "Mission_Spawn": spawn,
             "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
             "Utility_GetDistanceBetweenActors": lambda a=None, b=None, *_: (
+                (G.distance(_s(a), _s(b)),) if G.ESCORT_WALK else
                 ((2.0 if _s(a) in G.near_player else 30.0),) if G.ESCORT_FAR else ()),
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
@@ -694,6 +696,36 @@ class ContractGame(Game):
     # 0.485, for tests: everyone starts 30 m from the player until a MoveToActor
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
+    # 0.506: an escort walked: the player walks 3 m a second away from where
+    # the targets were freed, each following 3 m behind; with WENT_BACK the
+    # first turns back toward where it was held after 7 s (as a civilian's
+    # flee home, at a run) until a move to the player (MoveToActor or PathMove) brings
+    # it back
+    ESCORT_WALK = False
+    WENT_BACK = False
+
+    def distance(self, a, b):
+        (ax, _, az), (bx, _, bz) = self.positions.get(a, (0.0, 0.0, 0.0)), self.positions.get(b, (0.0, 0.0, 0.0))
+        return ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5
+
+    def walk_escort(self, o, live, zone):
+        """0.506: the player walks the escort away; targets follow (see ESCORT_WALK)."""
+        self.going_back = set()
+        self.positions["player0"] = (0.0, 0.0, 0.0)
+        for step in range(1, 16):
+            px = 3.0 * step
+            self.positions["player0"] = (px, 0.0, 0.0)
+            for n, t in enumerate(live):
+                if self.WENT_BACK and n == 0 and step == 7:
+                    self.going_back.add(t)
+                    self.notes.append(f"[sim] {t} turns back toward where it was held")
+                if t in self.going_back:
+                    x = self.positions.get(t, (0.0, 0.0, 0.0))[0]
+                    self.positions[t] = (max(x - 6.0, 0.0), 0.0, 0.0)   # running home
+                else:
+                    self.positions[t] = (max(px - 3.0 - n, 0.0), 0.0, 0.0)
+            self.advance(1.0)
+        self.notes.append(f"[sim] the player walked the escort {3.0 * 15:g} m to {zone}")
 
     def vehicle_names(self):
         out = set()
@@ -750,6 +782,15 @@ class ContractGame(Game):
             self.next_handle += 1
         if cmd == "exit":
             at(1.0, lambda: self.get_out(who))
+        elif cmd in ("movetoactor", "pathmove") and self.ESCORT_WALK:
+            # 0.506: a walked escort's catch-up (to the player, or along the path)
+            self.calls.append(("catch up", (who, cmd)))
+
+            def back():
+                self.going_back.discard(who)
+                px = self.positions.get("player0", (0.0, 0.0, 0.0))[0]
+                self.positions[who] = (px - 2.0, 0.0, 0.0)
+            at(self.AI_MOVE_SECONDS, back)
         elif cmd == "movetoactor" and len(args) > 2 and _s(args[2]).lower() == "player0" and self.ESCORT_FAR:
             self.calls.append(("catch up", (who,)))
             at(self.AI_MOVE_SECONDS, lambda: self.near_player.add(who))
@@ -831,6 +872,8 @@ def _act(g, o):
             if kind == "verify":
                 g.verified.add(t)
     elif kind == "escort":
+        if g.ESCORT_WALK:
+            g.walk_escort(o, live, zone)
         for t in live:
             if truthy(o.get("foot")):
                 g.get_out(t)

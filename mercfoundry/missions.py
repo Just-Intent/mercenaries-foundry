@@ -1178,15 +1178,27 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                     # back runs to the player (MoveToActor), then follows again
                     if cu is True:
                         cu = {}
-                    if not isinstance(cu, dict) or set(cu) - {"beyond", "speed", "every"}:
+                    if not isinstance(cu, dict) or set(cu) - {"beyond", "speed", "every", "path", "path_speed"}:
                         raise ValueError(f"objective {i}: \"catch_up\" is true or {{\"beyond\": metres, "
-                                         f"\"speed\": 0 to 1, \"every\": seconds}}")
+                                         f"\"speed\": 0 to 1, \"every\": seconds, \"path\": a path's name, "
+                                         f"\"path_speed\": 0 to 4}}")
                     beyond, speed, every = cu.get("beyond", 10), cu.get("speed", 1), cu.get("every", 3)
                     for k, v, top in (("beyond", beyond, 500), ("speed", speed, 1), ("every", every, 60)):
                         if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 < v <= top:
                             raise ValueError(f"objective {i}: \"catch_up\" \"{k}\" is above 0, up to {top}"
                                              + (" (1: a run)" if k == "speed" else ""))
                     row += f", cbeyond = {float(beyond):g}, cspeed = {float(speed):g}, cevery = {float(every):g}"
+                    # 0.506: "path": one behind walks the path (PathMove from its
+                    # nearest node, one way: toward the escort's end) where
+                    # MoveToActor finds no way round, then follows again
+                    if cu.get("path") is not None:
+                        cpath, cps = cu["path"], cu.get("path_speed", 2)
+                        if not isinstance(cpath, str) or not cpath.strip():
+                            raise ValueError(f"objective {i}: \"catch_up\" \"path\" is a path's name, laid from "
+                                             f"where they're held toward the escort's zone")
+                        if not isinstance(cps, (int, float)) or isinstance(cps, bool) or not 0 < cps <= 4:
+                            raise ValueError(f"objective {i}: \"catch_up\" \"path_speed\" is above 0, up to 4")
+                        row += f", cpath = {_lua_str(cpath.strip())}, cpspeed = {float(cps):g}"
             row = f"{{ {row} }}"
         elif kind == "kill":
             # how many of some kinds of thing die (by model: Event_OdfHitPointsLessThan, as retail's
@@ -2680,6 +2692,7 @@ and foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end
 end
 if o.far then foundry_FarCheck(o) end
 if o.cbeyond then foundry_CatchUp(o) end
+foundry_EscortLog(o)
 end
 end
 if waiting and not bFoundryOver then bFoundryEscortTick = true Event_RelativeTimer('foundry_EscortTick', 'b', 1.0) end
@@ -2938,6 +2951,10 @@ tFoundryWatch[Utility_GetActorAsInt(a)] = o
 if Utility_DoesActorExist(a) then
 Ai_CommandClearAll(a)
 Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
+-- 0.506: where they start from (freed), for the escort log's "went back"
+local hx, hy, hz = Actor_GetPosition(a)
+if not o.home then o.home = {{}} end
+if hx then o.home[Utility_GetActorAsInt(a)] = {{ x = hx, z = hz }} end
 end
 Event_ActorInBoundary('foundry_EscortIn', 'b', a, o.zone, true)
 Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
@@ -4538,21 +4555,20 @@ local near = o.cbeyond * 0.5
 if near < 4 then near = 4 end
 if d <= near then
 o.cu[k] = nil
+if o.ch then o.ch[k] = nil end
 Ai_CommandClearAll(a)
 Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
 foundry_Note(o.name .. ': ' .. tostring(a) .. ' caught up (' .. sD .. ' m), following')
 elseif now - c.t >= o.cevery then
 if d > c.d - 2 then
-Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'MoveToActor', 'player0', o.cspeed, 3, 'hiPri')
+foundry_EscortGo(o, a, k)
 c.n = c.n + 1
 if c.n <= 20 then foundry_Note(o.name .. ': ' .. tostring(a) .. ' still ' .. sD .. ' m behind, asked again') end
 end
 c.t, c.d = now, d
 end
 elseif d > o.cbeyond then
-Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'MoveToActor', 'player0', o.cspeed, 3, 'hiPri')
+foundry_EscortGo(o, a, k)
 o.cu[k] = { t = now, d = d, n = 1 }
 foundry_Note(o.name .. ': ' .. tostring(a) .. ' ' .. sD .. ' m behind, catching up')
 end
@@ -4560,10 +4576,71 @@ end
 elseif c then
 o.cu[k] = nil
 -- aboard now (in the zone or dead: nothing): following again for when they get out
+if o.ch then o.ch[k] = nil end
 if not o.inZone[k] and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 Ai_CommandClearAll(a)
 Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
 end
+end
+end
+end
+-- 0.506: one behind sent toward the player: along the catch-up "path" (from
+-- its nearest node, one way) or straight to them (MoveToActor); the
+-- command's handle kept for the escort log's status
+function foundry_EscortGo(o, a, k)
+if not o.ch then o.ch = {} end
+Ai_CommandClearAll(a)
+if o.cpath then
+o.ch[k] = Ai_CommandQueue(a, 'PathMove', o.cpath, o.cpspeed, 'oneway', 'closestnode', 'hiPri')
+else
+o.ch[k] = Ai_CommandQueue(a, 'MoveToActor', 'player0', o.cspeed or 1, 3, 'hiPri')
+end
+end
+function foundry_EscortStatus(o, a, k)
+local h = o.ch and o.ch[k]
+if not h then return 'none (Follow)' end
+if not Ai_CommandStatus then return '? (' .. (o.cpath and 'PathMove' or 'MoveToActor') .. ')' end
+return tostring(Ai_CommandStatus(a, h)) .. ' (' .. (o.cpath and 'PathMove' or 'MoveToActor') .. ')'
+end
+-- Escort log (0.506): every 3 s, each one still on the way: following,
+-- catching up, aboard or in the zone; metres from the player and from where
+-- they started (freed); the status of the move they were given. One whose
+-- distance from that start fell by over 4 m in those 3 s while the player
+-- got further away went back toward where they were held (one following:
+-- catch-up looks after one already sent): sent to the
+-- player again (catch-up from then on, 10 m, if the escort has none).
+function foundry_EscortLog(o)
+local now = Mission_GetTime()
+if o.logT and now - o.logT < 3 then return end
+o.logT = now
+if not o.home then o.home = {} end
+if not o.last then o.last = {} end
+for j, a in ipairs(o.targets) do
+local k = Utility_GetActorAsInt(a)
+if not o.inZone[k] and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+local d = Utility_GetDistanceBetweenActors(a, 'player0')
+local hm = nil
+if o.home[k] then
+local x, y, z = Actor_GetPosition(a)
+if x then hm = foundry_Root((x - o.home[k].x) * (x - o.home[k].x) + (z - o.home[k].z) * (z - o.home[k].z)) end
+end
+local st = 'following'
+if Ai_IsPassenger(a) then st = 'aboard'
+elseif foundry_InZone(a, o.zone) then st = 'in zone'
+elseif o.cu and o.cu[k] then st = 'catching up' end
+foundry_Note(o.name .. ': ' .. tostring(a) .. ' ' .. st .. ', ' .. foundry_Tenths(d) .. ' m from the player, '
+.. foundry_Tenths(hm) .. ' m from where they were freed, command status ' .. foundry_EscortStatus(o, a, k))
+local l = o.last[k]
+if l and l.h and hm and l.d and d and st == 'following' and l.h - hm > 4 and d > l.d then
+foundry_Note(o.name .. ': ' .. tostring(a) .. ' went back toward where they were held (' .. foundry_Tenths(hm)
+.. ' m from it, player ' .. foundry_Tenths(d) .. ' m), command status ' .. foundry_EscortStatus(o, a, k)
+.. ', re-ordered: ' .. (o.cpath and ('PathMove ' .. o.cpath) or 'MoveToActor player0'))
+if not o.cbeyond then o.cbeyond, o.cspeed, o.cevery = 10, 1, 3 end
+if not o.cu then o.cu = {} end
+foundry_EscortGo(o, a, k)
+o.cu[k] = { t = now, d = d, n = 1 }
+end
+o.last[k] = { h = hm, d = d }
 end
 end
 end

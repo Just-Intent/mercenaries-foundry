@@ -351,6 +351,39 @@ class ContractTestTests(unittest.TestCase):
         for line in ("doc 30 m behind, catching up", "doc caught up (2 m), following", "COMPLETE"):
             self.assertIn(line, steps)
 
+    def test_escort_log_and_went_back(self):
+        # 0.506: a walked escort logs each one every 3 s; one turning back toward
+        # where it was held is sent to the player again, along the catch-up path
+        doc = {"objectives": [{"type": "escort", "text": "Bring them", "targets": ["doc", "nurse"], "zone": "lz",
+                               "catch_up": {"beyond": 30, "speed": 1, "every": 3, "path": "tun_out"}}]}
+        scripts, world = build(doc)
+        world.actors |= {"nurse"}
+        with unittest.mock.patch.object(ct.ContractGame, "ESCORT_WALK", True), \
+                unittest.mock.patch.object(ct.ContractGame, "WENT_BACK", True):
+            rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("nurse following, ", " m from the player, ", " m from where they were freed, command status none (Follow)",
+                     "doc went back toward where they were held (", "), command status none (Follow), re-ordered: PathMove tun_out",
+                     "doc caught up", "COMPLETE"):
+            self.assertIn(line, steps)
+        self.assertNotIn("nurse went back", steps)
+        self.assertLess(steps.index("went back"), steps.index("doc caught up"))
+        # no path: MoveToActor; and an escort with no catch_up still re-orders one that went back
+        doc["objectives"][0].pop("catch_up")
+        scripts, world = build(doc)
+        world.actors |= {"nurse"}
+        with unittest.mock.patch.object(ct.ContractGame, "ESCORT_WALK", True), \
+                unittest.mock.patch.object(ct.ContractGame, "WENT_BACK", True):
+            rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for line in ("re-ordered: MoveToActor player0", "doc caught up", "COMPLETE"):
+            self.assertIn(line, steps)
+        with self.assertRaises(ValueError):
+            build({"objectives": [{"type": "escort", "text": "B", "targets": ["doc"], "zone": "lz",
+                                   "catch_up": {"path": "p", "path_speed": 9}}]})
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

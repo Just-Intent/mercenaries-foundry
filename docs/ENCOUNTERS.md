@@ -434,6 +434,16 @@ New objectives and options:
   metres from the player runs to them (`MoveToActor` at `"speed"`, 1 a run), asked again every `"every"`
   seconds while not getting 2 m closer; within half of `"beyond"` (4 m at least) they follow again. Each order
   is a mission-log note ("catching up", "asked again", "caught up").
+  0.506: `"path": "<path>"` (and `"path_speed"`, 0 to 4, default 2) sends one behind along a path instead
+  (`PathMove` from its nearest node, one way), for corners `MoveToActor` finds no way round (tunnels): lay it
+  from where they're held toward the escort's zone.
+- 0.506, every escort: a log line every 3 s for each one still on the way ("<obj>: <actor> following|catching
+  up|aboard|in zone, <d> m from the player, <h> m from where they were freed, command status <n> (<command>)";
+  `Ai_CommandStatus` of the catch-up move, "none (Follow)" while following). One following whose distance from
+  where the escort started them fell by over 4 m in those 3 s while the player got further away "went back
+  toward where they were held": it is sent to the player again (as catch-up, which an escort without `catch_up`
+  takes on from then, 10 m), and the line says with what. Placed civilians (aiType civilian) flee home under
+  fire; retail's followers (admnd's pilots, sk2's spy) are aiType general.
 - Defend's `"bar": true` (or a label, default "Health"): their hit points as retail's bar (`[bar%02d]`).
 - Fast's `"scaled": true`: the bonus paid is scaled by the share of its time left (retail's sw_allies5).
 - 0.440: `"either": true` on a main objective: it and the main objective before it start together, and the first
