@@ -688,6 +688,13 @@ def _apply_maps(data, folder, result):
                                  f"the game has no civilian-death mood for nk)")
             data.map_civilian_mood = getattr(data, "map_civilian_mood", {})
             data.map_civilian_mood[name.lower()] = tuple(float(civ.get(f, 1)) for f in CIVILIAN_MOOD_FACTIONS)
+        # 0.500: "fog": {"colour": [r, g, b], "start": m, "end": m} or {"off": true}:
+        # the world fog there (the game's is fixed: 48 56 64, clear to 200, full
+        # at 400, whatever the sky), with Foundry Console (Foundry_MapFog)
+        fog = mdoc.get("fog")
+        if fog is not None:
+            data.map_fog = getattr(data, "map_fog", {})
+            data.map_fog[name.lower()] = map_fog(fog, where)
         # 0.472: "ai": {"budget_ms": 10, "bodies": 40}: the AI scheduler's
         # time a frame (retail 5 ms: past it AIs think less often) and how many
         # dead stay in the world (retail 10, and settled bodies off screen
@@ -1050,6 +1057,7 @@ def _apply_maps(data, folder, result):
                     or mdoc.get("collateral_fines") is False or mdoc.get("allied_fines") is False or mdoc.get("shop_url") \
                     or name.lower() in getattr(data, "map_ai", {}) \
                     or name.lower() in getattr(data, "map_civilian_mood", {}) \
+                    or name.lower() in getattr(data, "map_fog", {}) \
                     or mdoc.get("music") \
                     or name.lower() in getattr(data, "map_no_strike_duck", set()) \
                     or name.lower() in getattr(data, "map_no_ai_strike_duck", set()):
@@ -1209,6 +1217,31 @@ def _trim_map_skies(data, folder, result):
 from ._base import (ARCHIVES, SCRIPT, WORLD)  # noqa: E402
 from .text import (_set_strings, SHOP_URL_MAX)  # noqa: E402
 CIVILIAN_MOOD_FACTIONS = ("allies", "sk", "mafia", "china")   # Foundry_MapCivilianMood's order
+
+def map_fog(fog, where):
+    """0.500: a map's "fog" as Foundry_MapFog's arguments: (r, g, b, start,
+    end), or () for {"off": true} (pushed out of sight)."""
+    if not isinstance(fog, dict) or set(fog) - {"colour", "color", "start", "end", "off"}:
+        raise ValueError(f"{where}: \"fog\" is {{\"colour\": [r, g, b], \"start\": metres, \"end\": metres}} "
+                         f"or {{\"off\": true}}")
+    if fog.get("off") is True:
+        if set(fog) != {"off"}:
+            raise ValueError(f"{where}: \"fog\" {{\"off\": true}} takes nothing else")
+        return ()
+    if "off" in fog and fog["off"] is not False:
+        raise ValueError(f"{where}: \"fog\" \"off\" is true or false")
+    colour = fog.get("colour", fog.get("color"))
+    if not (isinstance(colour, list) and len(colour) == 3 and all(
+            isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255 for v in colour)):
+        raise ValueError(f"{where}: \"fog\" \"colour\" is [r, g, b], each 0 to 255 (the game's 48 56 64)")
+    start, end = fog.get("start"), fog.get("end")
+    for k, v in (("start", start), ("end", end)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 100000:
+            raise ValueError(f"{where}: \"fog\" \"{k}\" is a distance, 0 to 100000 (the game's 200 and 400)")
+    if end <= start:
+        raise ValueError(f"{where}: \"fog\" \"end\" (full fog) is beyond \"start\" (clear up to it)")
+    return (colour[0], colour[1], colour[2], float(start), float(end))
+
 
 from .objects import (_after_mission, _map_doc, _move_player_start, _rules, LIKE_KEYS)  # noqa: E402
 from .layers import (_map_templates, _trim_like_loads, _world_index)  # noqa: E402

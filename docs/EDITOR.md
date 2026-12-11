@@ -1007,6 +1007,16 @@ changing the game's anywhere else (these are files, not editor tools yet):
   player doesn't duck or slow down there (Foundry Console:
   `Foundry_MapAirstrikeReaction`); other people still react, other maps as
   the game has them.
+- **Fog** (0.500): `maps/<name>.json` `"fog": {"colour": [190, 196, 200],
+  "start": 600, "end": 1400}`: the world fog's colour and range there, clear up
+  to `start` and full at `end` (the shader's distance units), or `{"off": true}`
+  to push it out of sight. The game ignores a level's FogRGBA and FogFunction:
+  every map fades to the same slate grey (48 56 64) from 200 to 400, set each
+  frame (0x211490) from three values (0x30F278, 0x30F27C, 0x30F280) that
+  Foundry Console's `Foundry_MapFog` writes until the next level loads. Other
+  maps keep the game's. The log says "map fog set ..." on load and "map fog
+  back to what the game had" on leaving, and every 5 s the port logs "fog: the
+  game's values ...; drawn: N draws with fog on, M off (last on: colour ...)".
 - **Civilian deaths and moods** (0.483): `maps/<name>.json`
   `"civilian_deaths": {"allies": 0, "mafia": 0}`: a civilian the player kills
   changes those factions' moods by the game's amount times this (0: none, 1:

@@ -105,6 +105,11 @@ Script commands it adds, for the Lua box or any script:
   faction id at 0x87BF10 (+4 x id: allies 6, sk 3, mafia 4, china 5) read in
   0x128E0 (recomp_kill_mood, which also logs the first kills' "mood" lines).
   Used by a new map's `"civilian_deaths"`.
+- `Foundry_MapFog(r, g, b, start, end)` / `Foundry_MapFog(false)` (0.500):
+  until the next level loads, the world fog: colour (0..255) at 0x30F280 and
+  range at 0x30F278 (clear to) / 0x30F27C (full at), which 0x211490 sets the
+  fog from each frame (the game's 48 56 64, 200, 400); false pushes it to
+  100000-110000. Put back on the next level load. Used by a new map's `"fog"`.
 - `Foundry_OwnerlessZone(x, z, radius?, seconds?)` (0.483): for that long
   (default 45 s) damage with no attacker within radius (default 150 m) of x, z
   gets no blame guess in 0x14720 (recomp_ownerless_damage, zones at 0x87BE00,

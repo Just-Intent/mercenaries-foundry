@@ -4372,6 +4372,7 @@ static void any_captive_set(int on);
 static void shop_url_restore(void);
 static void mapcue_forget(void);
 static double any_captive_wait;
+static void fog_restore(void);      /* Foundry_MapFog's, below */
 static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
 {
     (void)ud; (void)c;
@@ -4412,6 +4413,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
       host->write_guest(host->context, 0x87BE80u, &n, 4);   /* 0.493: the player's hits (Foundry_PlayerHit) */
       g_ownerless_n = 0; }
     { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
+    fog_restore();       /* 0.500: the fog the game had (Foundry_MapFog) */
     maptemplate_count = maptemplate_used = 0;
     datapod_restore();
     maptext_restore();
@@ -4713,6 +4715,78 @@ static int MERC_PLUGIN_CALL cmd_map_airstrike_reaction(void *ud, uint32_t L)
     host->log(host->context, on ? "map airstrike reaction: the game's (everyone ducks)"
                                 : everyone ? "map airstrike reaction: off for every human until the next level loads"
                                            : "map airstrike reaction: off for the player until the next level loads");
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
+/* Foundry_MapFog(r, g, b, start, end) or Foundry_MapFog(false) (0.500):
+ * until the next level loads, the world fog's colour and range. The game
+ * sets the fog every frame (0x211490) from three .data values nothing else
+ * writes: 0x30F278 start (200.0), 0x30F27C end (400.0), 0x30F280 colour
+ * (0x00303840: 48 56 64, SetRenderState 0x8A, the GPU's fog colour); the
+ * range becomes the vertex shader's c-67, clear at start, full at end. The
+ * level's FogRGBA and FogFunction never reach it. false: pushed out of
+ * sight (start 100000, end 110000). What was there is put back on the next
+ * level load, so retail maps keep theirs. Returns true. For a map's "fog". */
+#define FOG_START 0x0030F278u
+#define FOG_END 0x0030F27Cu
+#define FOG_COLOUR 0x0030F280u
+static int fog_set;
+static float fog_was_start, fog_was_end;
+static uint32_t fog_was_colour;
+static void fog_log(const char *what)
+{
+    float s = 0, e = 0;
+    uint32_t c = 0;
+    char line[200];
+    host->read_guest(host->context, FOG_START, &s, 4);
+    host->read_guest(host->context, FOG_END, &e, 4);
+    host->read_guest(host->context, FOG_COLOUR, &c, 4);
+    snprintf(line, sizeof(line), "map fog %s: colour %u %u %u, clear to %.0f, full at %.0f (the game's 48 56 64, 200 to 400)",
+             what, (c >> 16) & 0xFFu, (c >> 8) & 0xFFu, c & 0xFFu, s, e);
+    host->log(host->context, line);
+}
+static void fog_restore(void)
+{
+    if (!fog_set) return;
+    host->write_guest(host->context, FOG_START, &fog_was_start, 4);
+    host->write_guest(host->context, FOG_END, &fog_was_end, 4);
+    host->write_guest(host->context, FOG_COLOUR, &fog_was_colour, 4);
+    fog_set = 0;
+    fog_log("back to what the game had");
+}
+static int MERC_PLUGIN_CALL cmd_map_fog(void *ud, uint32_t L)
+{
+    (void)ud;
+    uint32_t args[2] = {L, 1};
+    MercGuestCall c;
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    if (!fog_set) {
+        host->read_guest(host->context, FOG_START, &fog_was_start, 4);
+        host->read_guest(host->context, FOG_END, &fog_was_end, 4);
+        host->read_guest(host->context, FOG_COLOUR, &fog_was_colour, 4);
+        fog_set = 1;
+    }
+    float s = 100000.f, e = 110000.f;
+    uint32_t colour = fog_was_colour;
+    if (top >= 5) {
+        double v[5];
+        for (int i = 0; i < 5; i++) {
+            args[1] = (uint32_t)(i + 1);
+            v[i] = guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) ? c.st0 : 0;
+        }
+        for (int i = 0; i < 3; i++) v[i] = v[i] < 0 ? 0 : v[i] > 255 ? 255 : v[i];
+        colour = (fog_was_colour & 0xFF000000u) | ((uint32_t)v[0] << 16) | ((uint32_t)v[1] << 8) | (uint32_t)v[2];
+        s = (float)v[3];
+        e = (float)v[4];
+        if (s < 0) s = 0;
+        if (e < s + 1.f) e = s + 1.f;    /* the shader divides by end^2 - start^2 */
+    }
+    host->write_guest(host->context, FOG_START, &s, 4);
+    host->write_guest(host->context, FOG_END, &e, 4);
+    host->write_guest(host->context, FOG_COLOUR, &colour, 4);
+    fog_log(top >= 5 ? "set until the next level loads" : "pushed out of sight until the next level loads");
+    args[1] = 1;
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
 }
@@ -6877,6 +6951,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_MapAlliedFines", cmd_map_allied_fines, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapAi", cmd_map_ai, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapAirstrikeReaction", cmd_map_airstrike_reaction, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapFog", cmd_map_fog, NULL) ||
         !h->add_lua_command(h->context, "Foundry_FindPlaced", cmd_find_placed, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiAlert", cmd_ai_alert, NULL) ||
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||

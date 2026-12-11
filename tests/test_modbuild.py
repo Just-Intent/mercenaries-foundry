@@ -580,6 +580,23 @@ class ModBuildTests(unittest.TestCase):
             self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "civilian_deaths": bad}))
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "civilian_deaths"):
                 modbuild.build(self.project, self.data, self.out)
+        # 0.500: "fog": the world fog's colour and range there (Foundry_MapFog)
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
+                                                   "fog": {"colour": [190, 196, 200], "start": 600, "end": 1400}}))
+        result = modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapFog(190, 196, 200, 600, 1400)"))
+        self.assertEqual(luacheck.check(master), [])
+        self.assertTrue(any("fog 190 196 200, clear to 600, full at 1400" in c for c in result.changes))
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "fog": {"off": True}}))
+        modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertIn("Foundry_MapFog(FALSE)", master)
+        for bad in ({"colour": [300, 0, 0], "start": 1, "end": 2}, {"colour": [1, 2, 3], "start": 500, "end": 400},
+                    {"colour": [1, 2], "start": 1, "end": 2}, {"off": True, "start": 5}, {"far": 1}, "grey"):
+            self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "fog": bad}))
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "fog"):
+                modbuild.build(self.project, self.data, self.out)
         # 0.472: "ai": the AI scheduler's time a frame and the dead kept there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
                                                    "ai": {"budget_ms": 12, "bodies": 40}}))

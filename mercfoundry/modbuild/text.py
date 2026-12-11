@@ -488,6 +488,24 @@ def _write_map_templates(data, result):
         data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
         result.changes.append(f"maps/{m}.json: a civilian killed changes the moods of allies, sk, mafia, china "
                               f"x{', x'.join(f'{s:g}' for s in scales)}, with Foundry Console")
+    # 0.500: "fog" (Foundry_MapFog)
+    for m, fog in sorted(getattr(data, "map_fog", {}).items()):
+        master = data.find_added(name_hash(m), SCRIPT)
+        if master is None:
+            raise ValueError(f"maps/{m}.json: no master script for its \"fog\"")
+        old = script.decode(master)
+        text = old.source
+        at = text.find("function ScriptInit()")
+        if at < 0:
+            raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"fog\"")
+        at = text.index("\n", at) + 1
+        nl = "\r\n" if "\r\n" in text else "\n"
+        args = ", ".join(f"{v:g}" for v in fog) if fog else "FALSE"
+        call = f"if Foundry_MapFog then{nl}Foundry_MapFog({args}){nl}end{nl}"
+        data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+        result.changes.append(f"maps/{m}.json: " + (f"fog {fog[0]} {fog[1]} {fog[2]}, clear to {fog[3]:g}, full at "
+                                                    f"{fog[4]:g}" if fog else "no fog in sight")
+                              + " (the game's 48 56 64, 200 to 400), with Foundry Console")
     for m, (ms, bodies) in sorted(getattr(data, "map_ai", {}).items()):
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:
