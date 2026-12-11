@@ -405,7 +405,7 @@ export function createMissions(ctx) {
     if (o.type === 'defend') bits.push(fieldText(i, 'bar', o.bar === true ? 'Health' : o.bar, 'Health bar label (blank: no bar)', 'Their health shown as a bar on the HUD, as retail\'s protected targets'));
     if (o.type === 'fast') bits.push(fieldBool(i, 'scaled', o.scaled, 'Pay for the time left', 'The bonus shrinks as the clock runs down (retail\'s sw_allies5)'));
     if (o.type === 'subdue' && o.deliver) bits.push(fieldText(i, 'deliver_text', o.deliver_text, 'Shown once the captive is down (Bring the prisoner to the marked area.)'));
-    if (!['morale', 'goto', 'fast', 'sell'].includes(o.type)) bits.push(fieldBool(i, 'label', o.label, 'Text over them', 'The objective text drawn over the people and things it marks'));
+    if (!['morale', 'goto', 'fast', 'sell', 'unless'].includes(o.type)) bits.push(fieldBool(i, 'label', o.label, 'Text over them', 'The objective text drawn over the people and things it marks'));
     return bits.length ? `<div class="ms-sub">${bits.join(' ')}</div>` : '';
   }
   const BLIPS = {human: 'Person', scope: 'Scope', blip: 'Dot', clubs: 'Clubs', diamond: 'Diamonds', hearts: 'Hearts', spades: 'Spades'};
