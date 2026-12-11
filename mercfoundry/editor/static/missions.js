@@ -1401,6 +1401,7 @@ export function createMissions(ctx) {
     if (o.do === 'path') {
       bits.push(oNum(k, 'speed', o.speed, 'Speed', '1', '0 to 4 (1: their normal pace)'));
       bits.push(`<label title="Drive it once to the end, not round and round"><input data-o="${k}" data-k="oneway" data-f="bool" type="checkbox" ${o.oneway ? 'checked' : ''}> One way</label>`);
+      if (o.oneway) bits.push(oNum(k, 'anchor', o.anchor, 'Anchor (m)', 'none', 'A vehicle held within so many metres of where it stops (retail: 45)', 5));
     }
     if (o.do === 'strike') bits.push(oNum(k, 'spacing', o.spacing, 'Seconds apart', '1', 'Between one blast and the next', 0.5));
     bits.push(`<label title="They change sides first (a friendly party turning on the player)">Side <select data-o="${k}" data-k="faction" data-f="text">
@@ -1547,6 +1548,7 @@ export function createMissions(ctx) {
       b.push(aText(k, 'path', a.path, 'path to where it lands', 'It follows the path one way; a helicopter lands at its end', 'path-names'));
       b.push(aNum(k, 'speed', a.speed, 'Speed', '0.8', '0.1 to 4', 0.1, 0.1));
       b.push(aBool(k, 'attack', a.attack, 'They attack', 'Once out, the riders attack the player'));
+      b.push(aNum(k, 'anchor', a.anchor, 'Anchor (m)', 'none', 'The vehicle held within so many metres of where it stops (retail: 45)', 5, 1));
     } else if (a.do === 'spawn') {
       b.push(aText(k, 'template', a.template, 'who (template_...)', 'Who appears', 'templates'));
       b.push(aPlace(a, k), aNum(k, 'count', a.count, 'How many', '1', 'Each time (1 to 20)', 1, 1),

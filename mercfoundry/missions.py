@@ -633,7 +633,8 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 raise ValueError(f"{what}: a drop needs \"vehicle\" (crewed, its riders aboard) and \"path\" (to where it lands)")
             later_cbs.append(f"function foundry_Dropped{k}() foundry_Dropped(tFoundryActions[{k}]) end")
             row += (f", vehicle = {_lua_str(vehicle)}, path = {_lua_str(path)}, dcb = 'foundry_Dropped{k}', "
-                    f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else ""))
+                    f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else "")
+                    + _anchor_field(a, what))
         elif act == "clear":
             # 0.471: a squad's survivors removed quietly (Actor_Remove): none the
             # player is near or facing; those are tried again every "retry" seconds
@@ -832,6 +833,20 @@ def post_path_name(asset_id, i):
     """The path a defend objective's "post" makes in the mission's own layer
     (not p_ or t_: those are traffic routes)."""
     return f"foundry_post_{asset_id.lower()}_{i}"
+
+
+def _anchor_field(o, what):
+    """0.498 "anchor": metres a vehicle is held within where its path or drop
+    ends (Ai_Anchor, as retail's MoveDone anchors its drive-ins at 45)."""
+    v = o.get("anchor")
+    if v is None or v is False:
+        return ""
+    if v is True:
+        v = 45
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 < v <= 1000:
+        raise ValueError(f"{what}: \"anchor\" is metres (above 0 to 1000; true: retail's 45) "
+                         "the vehicle is held within where it stops")
+    return f", anchor = {float(v):g}"
 
 
 def watch_marker_name(asset_id, i):
@@ -1544,6 +1559,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"{what}: \"speed\" is 0 to 4 (1: the actor's normal pace)")
             # (a string, as the path order always gave it: '1.0', tried in game)
             row += f", speed = '{float(speed):.2g}'".replace("'1'", "'1.0'") + (", oneway = true" if o.get("oneway") else "")
+            row += _anchor_field(o, what)
         if act == "follow":
             target = str(o.get("target") or "player0")
             if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
@@ -2101,9 +2117,13 @@ if Utility_DoesActorExist(a) then
 if o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
 -- a vehicle takes it itself, its crew driving or flying (retail's convoys and helicopters)
 elseif o.act == 'path' and o.oneway then
-local h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')
+-- 0.498: from the path's nearest node, as retail's drive-ins (SpawnVeh, APCDrop)
+local h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'closestnode', 'hiPri')
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
-elseif o.act == 'path' then Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'hiPri')
+foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)
+elseif o.act == 'path' then
+local h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'hiPri')
+foundry_DriveStart(a, h, 'path ' .. o.to .. ' (looping)', nil)
 -- 0.396: their standing behaviour, as retail's followers (admnd's pilots, the
 -- deliver verb): a queued Follow ended and the wingmen went their own way
 elseif o.act == 'follow' then
@@ -2115,6 +2135,90 @@ end
 end
 end
 end
+end
+-- 0.498: a vehicle driving a path or a drop, as retail's drive-ins: kept
+-- awake (Utility_SetSporeAllowHibernation false, as SpawnVeh and APCDrop),
+-- and watched every 3 s: moving (how far, Actor_GetVelocity, its driver) or
+-- NOT moving and why (no driver, driver dead, dormant, the command's status).
+-- On arrival (command status 3, as Event_AiCommandStatus): allowed to sleep
+-- again and, with "anchor", Ai_Anchor'd there (retail's MoveDone: 45).
+-- People (TYPE_VEHICLE_HUMAN_*) aren't watched.
+tFoundryDrives = tFoundryDrives or {{}}
+tFoundryNotDriven = {{ TYPE_VEHICLE_HUMAN_GENERAL = true, TYPE_VEHICLE_HUMAN_PLAYER = true,
+                      TYPE_VEHICLE_HUMAN_CIVILIAN = true, TYPE_VEHICLE_EMPLACED = true }}
+function foundry_DriveStart(v, h, what, anchor)
+if not Utility_DoesActorExist(v) then return end
+local ty = Actor_GetType(v)
+if not ty or tFoundryNotDriven[ty] then return end
+Utility_SetSporeAllowHibernation(v, false)
+local x, y, z = Actor_GetPosition(v)
+tFoundryDrives[v] = {{ h = h, what = what, anchor = anchor, x0 = x, z0 = z, lx = x, lz = z, ticks = 0 }}
+foundry_Note('drive: ' .. v .. ' ordered: ' .. what .. ' (' .. tostring(ty) .. ', command ' .. tostring(h)
+             .. ', kept awake' .. (anchor and (', anchored ' .. anchor .. ' m at the end') or '') .. ')')
+if not bFoundryDriveTick then bFoundryDriveTick = true Event_RelativeTimer('foundry_DriveTick', 'b', 3.0) end
+end
+function foundry_DriveEnd(v, why)
+local d = tFoundryDrives[v]
+if not d then return end
+tFoundryDrives[v] = nil
+if Utility_DoesActorExist(v) and Actor_IsAlive(v) then
+Utility_SetSporeAllowHibernation(v, true)
+if d.anchor then Ai_Anchor(v, d.anchor) end
+local x, y, z = Actor_GetPosition(v)
+foundry_Note('drive: ' .. v .. ' ' .. why .. ' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. '), '
+             .. foundry_DriveM(x, z, d.x0, d.z0) .. ' m from where it started'
+             .. (d.anchor and (', anchored ' .. d.anchor .. ' m') or ''))
+else
+foundry_Note('drive: ' .. v .. ' ' .. why)
+end
+end
+function foundry_DriveM(x, z, x0, z0)
+if not (x and x0 and math and math.sqrt) then return '?' end
+return foundry_Tenths(math.sqrt((x - x0) * (x - x0) + (z - z0) * (z - z0)))
+end
+function foundry_DriveTick()
+local any = false
+for v, d in pairs(tFoundryDrives) do
+any = true
+if not Utility_DoesActorExist(v) or not Actor_IsAlive(v) then
+foundry_DriveEnd(v, 'NOT moving: dead (destroyed or gone)')
+else
+local st = d.h and Ai_CommandStatus and Ai_CommandStatus(v, d.h)
+if st == 3 then
+foundry_DriveEnd(v, 'arrived (command status 3)')
+else
+d.ticks = d.ticks + 1
+local x, y, z = Actor_GetPosition(v)
+local moved = foundry_DriveM(x, z, d.lx, d.lz)
+local m = (x and d.lx and math and math.sqrt) and math.sqrt((x - d.lx) * (x - d.lx) + (z - d.lz) * (z - d.lz)) or 0
+d.lx, d.lz = x, z
+local tDrv = ActorVehicle_GetRiderList(v, true, false, false)
+local drv = nil
+if type(tDrv) == 'table' then for i, r in pairs(tDrv) do drv = r break end end
+local going = m >= 1
+local why = ''
+if not going then
+local bits = {{}}
+if not drv then table.insert(bits, 'no driver')
+elseif not Actor_IsAlive(drv) then table.insert(bits, 'driver dead') end
+if Actor_IsDormant and Actor_IsDormant(v) then table.insert(bits, 'dormant') end
+if st ~= nil then table.insert(bits, 'command status ' .. tostring(st)) end
+for i, b in ipairs(bits) do why = why .. (i > 1 and ', ' or '') .. b end
+if why == '' then why = 'no reason seen (driver in, awake)' end
+end
+if d.ticks <= 3 or going ~= d.going or math.mod(d.ticks, 5) == 0 then
+local sp = Actor_GetVelocity and Actor_GetVelocity(v)
+foundry_Note('drive: ' .. v .. (going and ' driving' or (' NOT moving: ' .. why)) .. ', moved ' .. moved
+             .. ' m in 3 s, ' .. foundry_DriveM(x, z, d.x0, d.z0) .. ' m from where it started, speed '
+             .. foundry_Tenths(sp) .. ', driver ' .. tostring(drv) .. ', '
+             .. foundry_Tenths(Utility_GetDistanceBetweenActors(v, 'player0')) .. ' m from the player ('
+             .. d.what .. ')')
+end
+d.going = going
+end
+end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_DriveTick', 'b', 3.0) else bFoundryDriveTick = false end
 end
 -- Attack (0.430): a squad by Squad_Command, named actors (crewed vehicles: the
 -- gunner fires) each by Ai_CommandQueue, after what they're doing (a path),
@@ -3779,6 +3883,7 @@ elseif a.act == 'drop' then
 if not Utility_DoesActorExist(a.vehicle) or not Actor_IsAlive(a.vehicle) then return end
 Ai_CommandClearAll(a.vehicle)
 local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
+foundry_DriveStart(a.vehicle, h, 'drop along ' .. a.path, a.anchor)
 if Actor_GetType(a.vehicle) == 'TYPE_VEHICLE_HELICOPTER_GENERAL' then
 h = Ai_CommandQueue(a.vehicle, 'Land', 'touchdown', 'hiPri')
 Ai_CommandQueue(a.vehicle, 'Wait', 3.0, 'hiPri')
@@ -3926,6 +4031,12 @@ if a.landed then return end
 a.landed = true
 foundry_Note('drop landed: ' .. a.vehicle)
 local tRiders = ActorVehicle_GetRiderList(a.vehicle, false, false, true)
+-- 0.498: how many got out, and where
+local n = 0
+for j, r in pairs(tRiders or {}) do n = n + 1 end
+local dx, dy, dz = Actor_GetPosition(a.vehicle)
+foundry_Note('drop: ' .. a.vehicle .. ' unloaded ' .. n .. ' at (' .. foundry_Tenths(dx) .. ', ' .. foundry_Tenths(dz) .. ')')
+foundry_DriveEnd(a.vehicle, 'landed')
 for j, r in pairs(tRiders or {}) do
 Ai_CommandQueue(r, 'Exit', 'hiPri')
 if a.attack then Ai_CommandQueue(r, 'Attack', 'player0', 'hiPri') end

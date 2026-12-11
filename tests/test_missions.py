@@ -924,6 +924,11 @@ class MissionTests(unittest.TestCase):
         self.assertIn("act = 'board', enc = 'camp', squad = 'Captives', vehicle = 'pij_transport', seat = 'passenger', "
                       "members = { 'C1', 'C2' }", lua)
         self.assertIn("to = 'corridor', speed = '0.6', oneway = true", lua)
+        self.assertEqual(missions._anchor_field({"anchor": True}, "x"), ", anchor = 45")
+        self.assertEqual(missions._anchor_field({"anchor": 30}, "x"), ", anchor = 30")
+        self.assertEqual(missions._anchor_field({}, "x"), "")
+        with self.assertRaises(ValueError):
+            missions._anchor_field({"anchor": -1}, "x")
         self.assertIn("act = 'attack', enc = 'camp', squad = 'Meet', faction = 'nk', members = { 'M1' }", lua)
         self.assertIn("act = 'strike', enc = false, squad = 'barracks1, jammer', spacing = 1.5, scb = 'foundry_Strike9', "
                       "members = { 'barracks1', 'jammer' }, delay = 4", lua)
@@ -931,7 +936,10 @@ class MissionTests(unittest.TestCase):
         # retail's calls
         for call in ("Ai_SetFaction(a, o.faction)", "Ai_CommandClearAll(a)",
                      "Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')", "Ai_Command(a, 'Exit', 'hiPri')", "Ai_CommandDefault(a, 'Follow', o.target, 'medPri')",
-                     "Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'hiPri')",
+                     "Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'closestnode', 'hiPri')",
+                     # 0.498: vehicles kept awake while they drive, and watched
+                     "foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)", "Utility_SetSporeAllowHibernation(v, false)",
+                     "Utility_SetSporeAllowHibernation(v, true)", "if d.anchor then Ai_Anchor(v, d.anchor) end",
                      "Ai_CommandQueue(a, 'Attack', sTarget, 'hiPri')", "Actor_KillWithMortar(a)",
                      "if Ai_IsPassenger(a) then n = n + 1 end"):
             self.assertIn(call, lua)

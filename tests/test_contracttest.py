@@ -565,6 +565,21 @@ class RetailMechanicsTests(unittest.TestCase):
             self.assertIn(f"radio sw.sk30.radio.foundry{k}", steps)
         self.assertIn("paid 30,000", rep.steps[-1])          # the fee and the mid-contract payment
 
+    def test_drop_drive_watched(self):
+        """0.498: a drop's vehicle kept awake and watched; how many got out, where; anchored on landing."""
+        import copy
+        doc = copy.deepcopy(MECHANICS)
+        doc["actions"][7]["anchor"] = True
+        scripts, world = build(doc)
+        world.actors |= {"vip", "alarm1", "bunker1", "heli1"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, command 3, kept awake, anchored 45 m",
+                  "drop: heli1 unloaded 0 at (0, 0)", "drive: heli1 landed at (0, 0)"):
+            self.assertIn(s, steps)
+        self.assertNotIn("drive: doc", steps)        # people aren't watched
+
     def test_more_contract_mechanics(self):
         """0.440: either/or, skip ahead, bonus-only losses, casualty limits, world changes, new moments."""
         doc = {"objectives": [

@@ -524,6 +524,10 @@ class ContractGame(Game):
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
             "Foundry_Log": flog,
+            # 0.498: vehicles are those the contract names as one (a drop's, an
+            # objective's "vehicle"/"veh"); everyone else is a person
+            "Actor_GetType": lambda a=None, *_: (
+                "TYPE_VEHICLE_CAR_GENERAL" if _s(a) in G.vehicle_names() else "TYPE_VEHICLE_HUMAN_GENERAL",),
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (True, 8, 1, 1),
             "Foundry_Sees": lambda a=None, *_: ((5.0,) if _s(a) in G.sees else ()),
@@ -666,6 +670,17 @@ class ContractGame(Game):
     # 0.485, for tests: everyone starts 30 m from the player until a MoveToActor
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
+
+    def vehicle_names(self):
+        out = set()
+        g = self.mission_globals()
+        for table in ("tFoundryActions", "tFoundryObjectives"):
+            for o in _items(g.get(table)):
+                for k in ("vehicle", "veh"):
+                    v = o.get(k) if hasattr(o, "get") else None
+                    if isinstance(v, str):
+                        out.add(v)
+        return out
 
     def film_started(self, lua, who):
         """0.497: a post's target has started filming (its note: held or left to

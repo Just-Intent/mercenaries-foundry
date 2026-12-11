@@ -259,7 +259,9 @@ The generated script also handles:
 - `"waves"`: `[{"when": ..., "squad": "encounter:squad"}]`, squads of the mission's layer that arrive later. The build moves each into a layer of its own (`<id>_w<k>`, its encounter `<encounter>_w<k>` with the encounter's points), which the script loads (`Utility_ReadLevelFile`) at `"when"`.
 - `"orders"`: `[{"when": ..., "squad": "encounter:squad", "do": ...}]` with `"do"` one of `attack` (`Squad_Command(..., 'Attack', 'player0')`; 0.430: `"target"`, an actor, attacks them instead, and `"target_squad": "encounter:squad"` attacks that squad's living members one at a time, the next once the last is down, looked at every 3 s, until they all are; named `"targets"` such as crewed tanks take it after what they're doing, a path, as retail's sw_china5 tank), `hold` (`Wait`), `move` (`TacticalMove` to the point set `"to"`), `close` (`MoveToActor` the player) and `path` (each member `Ai_CommandQueue(..., 'PathMove', "to")`, a path's name). Orders for a wave's squad are given two seconds after its layer loads.
   - 0.394: `"targets": [names]` instead of `"squad"` gives the order to named actors (placed vehicles, people; `move` and `close` stay squad orders). A placed vehicle copied from a crewed template (`template_mymod_allies_apache`, not an `_empty` one) has its crew, and takes `path` and `follow` itself, its crew driving or flying, as retail's convoys and helicopters (`Ai_CommandQueue(vehicle, 'PathMove', path, speed, 'oneway')`).
-  - `path`: `"speed"` (0 to 4, default 1) and `"oneway": true` (stops at the path's end).
+  - `path`: `"speed"` (0 to 4, default 1) and `"oneway": true` (stops at the path's end; 0.498: from the path's nearest
+    node, `'closestnode'`, as retail's drive-ins; `"anchor"`: metres a vehicle is held within where it stops, `true` for
+    retail's 45, Ai_Anchor).
   - `follow`: their standing behaviour (0.396: `Ai_CommandClearAll`, then `Ai_CommandDefault(..., 'Follow', "target")`, as retail's followers), the player (`player0`, the default) or any named actor, a vehicle included: wingmen, a convoy.
   - `board`: `Ai_CommandQueue(..., 'Operate', "vehicle", "seat")`, `"seat"` `passenger` (default), `driver` or `gunner` (retail's way into a vehicle); `exit`: `Ai_Command(..., 'Exit')`.
   - `strike`: each target blown up in turn (`Actor_KillWithMortar`: the explosion, then it's destroyed), `"spacing"` seconds apart (default 1), after the order's `"delay"`.
@@ -306,6 +308,14 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   theirs (Actor_SetHitPoints): a wounded VIP, a damaged truck.
 - `drop`: `"vehicle"` (crewed, its riders aboard) along `"path"` at `"speed"` (default 0.8), one way; a helicopter
   then lands. Once there its riders get out, and with `"attack": true` go for the player (retail's APC drops).
+  0.498: `"anchor"` as for a path order. The log says "drop: <vehicle> unloaded N at (x, z)".
+- 0.498, the drive watch: a vehicle given a path order or a drop is kept awake while it drives
+  (Utility_SetSporeAllowHibernation false, as retail's SpawnVeh and APCDrop; true again on arrival) and logged every
+  3 s (the first three times, on any change, then every 15 s): "drive: <v> driving, moved d m in 3 s, D m from where
+  it started, speed s, driver <d>, P m from the player (<order>)" or "drive: <v> NOT moving: <why>, ..." where why is
+  no driver, driver dead, dormant (Actor_IsDormant) and the command's status (Ai_CommandStatus; 3 is done). It ends
+  with "drive: <v> arrived (command status 3) at (x, z), ..." / "landed" / "NOT moving: dead". People given a path
+  aren't watched (Actor_GetType TYPE_VEHICLE_HUMAN_*).
 - `spawn`: `"template"` at `"at"` or `"target"`, `"count"` (1 to 20) at a time, `"attack"` (default true). With
   `"every"` (5 s or more) it comes again until `"until"` (a moment) or `"most"` in all; one of the two is needed.
   Named `<id>_s<k>_<n>` (Mission_Spawn): retail's endless waves until something is destroyed.
