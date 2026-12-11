@@ -575,7 +575,8 @@ class RetailMechanicsTests(unittest.TestCase):
         rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, command 3, kept awake, anchored 45 m",
+        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, PathMove handle 3, kept awake, "
+                  "anchored 45 m at the end); driver none, gunners 0, passengers 0, seats ? of ?",
                   "drop: heli1 unloaded 0 at (0, 0)", "drive: heli1 landed at (0, 0)"):
             self.assertIn(s, steps)
         self.assertNotIn("drive: doc", steps)        # people aren't watched

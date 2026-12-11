@@ -2153,9 +2153,33 @@ if not ty or tFoundryNotDriven[ty] then return end
 Utility_SetSporeAllowHibernation(v, false)
 local x, y, z = Actor_GetPosition(v)
 tFoundryDrives[v] = {{ h = h, what = what, anchor = anchor, x0 = x, z0 = z, lx = x, lz = z, ticks = 0 }}
-foundry_Note('drive: ' .. v .. ' ordered: ' .. what .. ' (' .. tostring(ty) .. ', command ' .. tostring(h)
-             .. ', kept awake' .. (anchor and (', anchored ' .. anchor .. ' m at the end') or '') .. ')')
+foundry_Note('drive: ' .. v .. ' ordered: ' .. what .. ' (' .. tostring(ty) .. ', PathMove handle ' .. tostring(h)
+             .. ', kept awake' .. (anchor and (', anchored ' .. anchor .. ' m at the end') or '') .. '); '
+             .. foundry_DriveRiders(v))
 if not bFoundryDriveTick then bFoundryDriveTick = true Event_RelativeTimer('foundry_DriveTick', 'b', 3.0) end
+end
+-- 0.499: who's aboard (ActorVehicle_GetRiderList: drivers, gunners,
+-- passengers; ActorVehicle_GetSeatInfo: riders of seats)
+function foundry_DriveRiders(v)
+local function list(d, g, p)
+local t = ActorVehicle_GetRiderList(v, d, g, p)
+local s, n = '', 0
+if type(t) == 'table' then
+for i, r in pairs(t) do
+n = n + 1
+s = s .. (n > 1 and ' ' or '') .. tostring(r) .. ((Actor_IsAlive(r) and '') or ' (dead)')
+end
+end
+return n, s
+end
+local nd, sd = list(true, false, false)
+local ng, sg = list(false, true, false)
+local np, sp = list(false, false, true)
+local seats = ActorVehicle_GetSeatInfo(v)
+local cur, most = '?', '?'
+if type(seats) == 'table' then cur, most = tostring(seats.iCurrentRiderCount), tostring(seats.iMaxRiders) end
+return 'driver ' .. (nd > 0 and sd or 'none') .. ', gunners ' .. ng .. (ng > 0 and (' (' .. sg .. ')') or '')
+       .. ', passengers ' .. np .. (np > 0 and (' (' .. sp .. ')') or '') .. ', seats ' .. cur .. ' of ' .. most
 end
 function foundry_DriveEnd(v, why)
 local d = tFoundryDrives[v]
@@ -3880,7 +3904,10 @@ end
 end
 elseif a.act == 'drop' then
 -- retail's APCDrop: along its path, a helicopter lands; then its riders get out
-if not Utility_DoesActorExist(a.vehicle) or not Actor_IsAlive(a.vehicle) then return end
+if not Utility_DoesActorExist(a.vehicle) or not Actor_IsAlive(a.vehicle) then
+foundry_Note('drop: ' .. a.vehicle .. (Utility_DoesActorExist(a.vehicle) and ' is dead' or ' is not in the world') .. ', no drop')
+return
+end
 Ai_CommandClearAll(a.vehicle)
 local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
 foundry_DriveStart(a.vehicle, h, 'drop along ' .. a.path, a.anchor)

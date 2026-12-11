@@ -315,7 +315,9 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   it started, speed s, driver <d>, P m from the player (<order>)" or "drive: <v> NOT moving: <why>, ..." where why is
   no driver, driver dead, dormant (Actor_IsDormant) and the command's status (Ai_CommandStatus; 3 is done). It ends
   with "drive: <v> arrived (command status 3) at (x, z), ..." / "landed" / "NOT moving: dead". People given a path
-  aren't watched (Actor_GetType TYPE_VEHICLE_HUMAN_*).
+  aren't watched (Actor_GetType TYPE_VEHICLE_HUMAN_*). 0.499: the "ordered" line also gives the PathMove handle (nil:
+  refused) and who's aboard: "driver <d> | none, gunners N (...), passengers N (...), seats cur of max"
+  (ActorVehicle_GetRiderList, ActorVehicle_GetSeatInfo); a drop whose vehicle is dead or missing says so.
 - `spawn`: `"template"` at `"at"` or `"target"`, `"count"` (1 to 20) at a time, `"attack"` (default true). With
   `"every"` (5 s or more) it comes again until `"until"` (a moment) or `"most"` in all; one of the two is needed.
   Named `<id>_s<k>_<n>` (Mission_Spawn): retail's endless waves until something is destroyed.
