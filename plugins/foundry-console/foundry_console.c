@@ -5200,6 +5200,55 @@ static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
     return 1;
 }
 
+/* 0.496: Foundry_AiLookAt(actor, target, seconds, weight): the actor's AI
+ * turns its attention to `target`, as retail's press AI (aiType "press",
+ * vtable 0x2E6290) does when something happens near it: its stimulus
+ * handler 0x8AD20 calls 0x65830(this = the AI, &record, 9.0, 0.977) with an
+ * actor record {0x2E5550, 8, the actor's handle (object +8 -> +0x28), 0,
+ * 0}, which 0x656F0 weighs against the AI's current one and, taken, copies
+ * to AI + 0x2A4. A cameraman's camera (template_pic_digicam, weaponType
+ * Camera, 0 ammo a shot) is raised at what holds its attention. Returns
+ * true when the AI's attention is then on the target, and the attention
+ * record's type and handle (for the log). Defaults 9 s, 0.977: retail's. */
+#define AI_ATTENTION 0x2A4u
+static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t args[2] = {L, 1};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    if (top < 2 || !guest(MF_FN_Lua_ArgAi, 0, 2, args, &c) || !c.eax) return 0;
+    const uint32_t ai = c.eax;
+    args[1] = 2;
+    if (!guest(MF_FN_Lua_ArgActor, 0, 2, args, &c) || !c.eax) return 0;
+    const uint32_t target = c.eax;
+    double v[2] = {9.0, 0.977};
+    for (int i = 0; i < 2 && i + 3 <= top; i++) {
+        args[1] = (uint32_t)(i + 3);
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 > 0) v[i] = c.st0;
+    }
+    uint32_t rec = 0, handle = 0;
+    if (!host->read_guest(host->context, target + 8u, &rec, 4) || !rec ||
+        !host->read_guest(host->context, rec + 0x28u, &handle, 4)) return 0;
+    uint32_t scratch, size;
+    if (!host->guest_scratch(host->context, &scratch, &size) || size < 64) return 0;
+    const uint32_t record[5] = {0x2E5550u, 8u, handle, 0u, 0u};
+    host->write_guest(host->context, scratch, record, sizeof(record));
+    float fs = (float)v[0], fw = (float)v[1];
+    uint32_t call[3] = {scratch, 0, 0};
+    memcpy(&call[1], &fs, 4);
+    memcpy(&call[2], &fw, 4);
+    guest(0x00065830u, ai, 3, call, &c);
+    uint32_t now[3] = {0, 0, 0};
+    host->read_guest(host->context, ai + AI_ATTENTION, now, sizeof(now));
+    uint32_t b[2] = {L, now[2] == handle ? 1u : 0u};
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    push_number(L, (double)now[1]);
+    push_number(L, (double)now[2]);
+    push_number(L, (double)handle);
+    return 4;
+}
+
 static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)
 {
     (void)ud;
@@ -6835,6 +6884,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_OwnerlessZone", cmd_ownerless_zone, NULL) ||
         !h->add_lua_command(h->context, "Foundry_PlayerHit", cmd_player_hit, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Sees", cmd_sees, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_AiLookAt", cmd_ai_look_at, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ActorTemplate", cmd_actor_template, NULL) ||

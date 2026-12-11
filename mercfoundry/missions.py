@@ -834,6 +834,13 @@ def post_path_name(asset_id, i):
     return f"foundry_post_{asset_id.lower()}_{i}"
 
 
+def watch_marker_name(asset_id, i):
+    """0.496: the marker at a post's "watch" spot that the filming reporter's
+    AI is turned to (Foundry_AiLookAt), as retail's press AI turns to what
+    happens near it."""
+    return f"foundry_watch_{asset_id.lower()}_{i}"
+
+
 def post_markers(asset_id, doc):
     """[object spec] for the mission's own layer (0.479): each defend "post"
     without its own "post_path", a copy of retail's journalist's filming spot
@@ -855,6 +862,13 @@ def post_markers(asset_id, doc):
                 yaw = round(math.degrees(math.atan2(float(w[0]) - float(p[0]), float(w[2]) - float(p[2]))), 1)
             out.append({"from": POST_MARKER_FROM, "name": post_path_name(asset_id, i),
                         "position": [float(v) for v in p], "yaw": yaw})
+        if o.get("type") == "defend" and isinstance(p, list) and len(p) == 3:
+            w = o.get("watch")
+            if isinstance(w, list) and len(w) == 3 and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) for v in w):
+                # 0.496: what the camera is pointed at (the same invisible marker)
+                out.append({"from": POST_MARKER_FROM, "name": watch_marker_name(asset_id, i),
+                            "position": [float(v) for v in w], "yaw": 0.0})
     return out
 
 
@@ -884,6 +898,7 @@ def _post(asset_id, i, o, objectives, zone_centre):
         if not (len(w) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in w)):
             raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone or an actor")
         at = [float(v) for v in w]
+        out += f", wmark = {_lua_str(watch_marker_name(asset_id, i))}"
     elif isinstance(w, str) and w:
         at = zone_centre(w) if zone_centre else None
         if at is None:
@@ -2952,6 +2967,31 @@ if not v then return '?' end
 if math and math.floor then return tostring(math.floor(v + 0.5)) end
 return tostring(v)
 end
+-- 0.496: the camera on what they film, the way retail's press AI points
+-- it: the AI's attention turned to the "watch" marker (or actor) each
+-- second (Foundry_AiLookAt: 0x65830, as the press AI's stimulus handler
+-- does), and what it is on logged
+function foundry_PostLook(a, o, j)
+local t = o.wmark or o.wactor
+if not t or not Foundry_AiLookAt or not Utility_DoesActorExist(t) then
+if not o.lookSaid then
+o.lookSaid = true
+foundry_Note(o.name .. ': ' .. a .. ' has nothing to aim the camera at'
+             .. (t and (' (' .. t .. ' is not there)') or ' (a "watch" spot or actor gives one)')
+             .. (Foundry_AiLookAt and '' or ': needs Foundry Console (Foundry_AiLookAt)'))
+end
+return
+end
+local on, kind, h, want = Foundry_AiLookAt(a, t)
+local d = Utility_GetDistanceBetweenActors and Utility_GetDistanceBetweenActors(a, t)
+o.looks = (o.looks or 0) + 1
+if o.looks <= 10 or on ~= o.lookOn or (math and math.mod and math.mod(o.looks, 15) == 0) then
+foundry_Note(o.name .. ': ' .. a .. (on and ' aiming at ' or ' NOT aiming at ') .. t .. ' (attention type '
+             .. tostring(kind) .. ', handle ' .. tostring(h) .. ', wanted ' .. tostring(want) .. ', distance '
+             .. foundry_Tenths(d) .. ' m)')
+end
+o.lookOn = on
+end
 function foundry_PostTick(o, aboard)
 if o.back then return true end
 o.at, o.spot, o.orderAt = o.at or {{}}, o.spot or {{}}, o.orderAt or {{}}
@@ -3018,7 +3058,9 @@ o.clipAt = o.clipAt or {{}}
 o.clipAt[j] = now
 foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
              .. foundry_PostYawNote(a, yaw) .. (o.clip and (', clip ' .. o.clip) or ', no clip'))
+foundry_PostLook(a, o, j)
 else
+foundry_PostLook(a, o, j)
 -- 0.490: the camera's raise played again every 2 s (an upper-body clip the
 -- AI's own updates replace: retail's press table plays it only while aiming)
 o.clipAt = o.clipAt or {{}}

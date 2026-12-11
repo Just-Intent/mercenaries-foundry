@@ -521,6 +521,8 @@ class ContractGame(Game):
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
             "Foundry_Log": flog,
+            # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
+            "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (True, 8, 1, 1),
             "Foundry_Sees": lambda a=None, *_: ((5.0,) if _s(a) in G.sees else ()),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
