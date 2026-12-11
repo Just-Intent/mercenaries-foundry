@@ -1345,7 +1345,16 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertEqual(luacheck.check(src), [])
         self.assertIn("post = { 10.00, 0.00, 20.00 }, pmark = 'foundry_post_sw_sk30_2', pspeed = 1, "
                       "wmark = 'foundry_watch_sw_sk30_2', wyaw = 90.0, "
-                      "wx = 20.00, wz = 20.00, clip = 'all_american_ub_law_upright_aim_idle', veh = 'car', backin = true", src)
+                      "wx = 20.00, wz = 20.00, veh = 'car', backin = true", src)
+        # 0.497: left to their own AI by default; "film_free": false holds them (Wait, clip, yaw)
+        self.assertIn("if o.hold then Ai_CommandQueue(a, 'Wait', 'hiPri') end", src)
+        held = dict(doc["objectives"][1], film_free=False)
+        hsrc = missions.objectives_script("sw_sk30", dict(doc, objectives=[doc["objectives"][0], held]),
+                                          lambda n: [], [], lambda z: None)
+        self.assertIn("wz = 20.00, hold = true, clip = 'all_american_ub_law_upright_aim_idle', veh = 'car'", hsrc)
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_sk30", dict(doc, objectives=[dict(held, film_free="yes")]),
+                                       lambda n: [], [], lambda z: None)
         # 0.479: the post is a copy of retail's journalist's filming spot, run to with MoveToActor
         self.assertEqual(missions.post_markers("sw_sk30", doc),
                          [{"from": "allies5_dropoff1_film", "name": "foundry_post_sw_sk30_2",

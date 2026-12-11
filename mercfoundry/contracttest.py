@@ -492,6 +492,9 @@ class ContractGame(Game):
             G.log.append(tostr(s))
             if lua.role == "mission" or str(s).startswith("mission "):
                 G.notes.append(tostr(s))
+                m = re.search(r": (\S+) (?:at the post, filming|filming where he stands)", tostr(s))
+                if m:
+                    G.film_started(lua, m.group(1))
             return ()
 
         engine = {
@@ -664,6 +667,37 @@ class ContractGame(Game):
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
 
+    def film_started(self, lua, who):
+        """0.497: a post's target has started filming (its note: held or left to
+        its own AI, both log it); the tests' horn and drive-off come then."""
+        def at(secs, fn):
+            self.seq += 1
+            self.events[float(self.next_handle)] = {"kind": "timer", "cb": lambda *_: (fn(), ())[1], "args": (),
+                                                    "lua": lua, "due": self.time + secs, "seq": self.seq}
+            self.next_handle += 1
+
+        if self.DRIVE_OFF_AT_FILM and not getattr(self, "honked", False):
+            for o in _items(self.mission_globals().get("tFoundryObjectives")):
+                if o.get("post") is not None and o.get("veh") is not None and \
+                        who in [_s(x) for x in _items(o.get("targets"))]:
+                    self.honked = True
+                    post = tuple(float(v) for v in _items(o.get("post")))
+                    veh = _s(o.get("veh"))
+                    self.positions[veh] = (post[0] + 200.0, post[1], post[2])
+                    at(20.0, lambda: self.positions.__setitem__(veh, post))
+                    break
+        elif self.HONK_AT_FILM and not getattr(self, "honked", False):
+            for o in _items(self.mission_globals().get("tFoundryObjectives")):
+                if o.get("post") is not None and who in [_s(x) for x in _items(o.get("targets"))]:
+                    self.honked = True      # (the vehicle stays where it was parked)
+
+                    def honk():
+                        if who not in self.dead:
+                            self.passengers.add(who)
+                            self.positions.pop(who, None)
+                    at(1.0, honk)
+                    break
+
     def ai_command(self, lua, args):
         args = list(args)
         if len(args) < 2:
@@ -692,27 +726,6 @@ class ContractGame(Game):
                         break
                     at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
                     self.calls.append(("post", (who, path)))
-                    break
-        elif cmd == "wait" and self.DRIVE_OFF_AT_FILM and not getattr(self, "honked", False):
-            for o in _items(self.mission_globals().get("tFoundryObjectives")):
-                if o.get("post") is not None and o.get("veh") is not None and \
-                        who in [_s(x) for x in _items(o.get("targets"))]:
-                    self.honked = True
-                    post = tuple(float(v) for v in _items(o.get("post")))
-                    veh = _s(o.get("veh"))
-                    self.positions[veh] = (post[0] + 200.0, post[1], post[2])
-                    at(20.0, lambda: self.positions.__setitem__(veh, post))
-                    break
-        elif cmd == "wait" and self.HONK_AT_FILM and not getattr(self, "honked", False):
-            for o in _items(self.mission_globals().get("tFoundryObjectives")):
-                if o.get("post") is not None and who in [_s(x) for x in _items(o.get("targets"))]:
-                    self.honked = True      # (the vehicle stays where it was parked)
-
-                    def honk():
-                        if who not in self.dead:
-                            self.passengers.add(who)
-                            self.positions.pop(who, None)
-                    at(1.0, honk)
                     break
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
             def board():

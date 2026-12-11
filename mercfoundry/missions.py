@@ -910,7 +910,16 @@ def _post(asset_id, i, o, objectives, zone_centre):
         # and an actor's yaw for it (180 - heading: missions.player_yaw)
         heading = math.degrees(math.atan2(at[0] - x, at[2] - z))
         out += f", wyaw = {player_yaw(heading):.1f}, wx = {at[0]:.2f}, wz = {at[2]:.2f}"
-    clip = o.get("film_clip", FILM_CLIP)
+    # 0.497 "film_free" (default true): while filming they're left to their own
+    # AI (no Wait order, clip or yaw corrections), its attention turned to
+    # "watch": Gaza's ambient press, with no orders, point their cameras and
+    # the held reporter didn't. false: the 0.490 hold (Wait, clip, yaw).
+    free = o.get("film_free", True)
+    if free not in (True, False):
+        raise ValueError(f"objective {i}: \"film_free\" is true (their own AI films) or false (held: Wait, clip, yaw)")
+    if not free:
+        out += ", hold = true"
+    clip = o.get("film_clip", FILM_CLIP if not free else False)
     if clip is not False:
         if not isinstance(clip, str) or not clip:
             raise ValueError(f"objective {i}: \"film_clip\" is a clip's name, or false (none)")
@@ -2913,7 +2922,9 @@ return (x - p[1]) * (x - p[1]) + (z - p[3]) * (z - p[3])
 end
 function foundry_PostAt(a, o, j)
 local d2 = foundry_PostD2(a, foundry_PostSpot(o, j))
-return d2 ~= nil and d2 < 16
+-- 0.497: one left to their own AI may step about while filming (12 m)
+local r2 = (not o.hold and o.at and o.at[j] == 'film') and 144 or 16
+return d2 ~= nil and d2 < r2
 end
 function foundry_PostM(d2)
 if d2 and math and math.sqrt then return math.floor(math.sqrt(d2)) end
@@ -3050,21 +3061,23 @@ elseif foundry_PostAt(a, o, j) then
 if o.at[j] ~= 'film' then
 o.at[j] = 'film'
 Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'Wait', 'hiPri')
+-- 0.497: held (Wait) only with "film_free": false; else left to the AI
+if o.hold then Ai_CommandQueue(a, 'Wait', 'hiPri') end
 local yaw = foundry_PostYaw(o, j)
 if yaw then Actor_SetYaw(a, yaw) end
 if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
 o.clipAt = o.clipAt or {{}}
 o.clipAt[j] = now
 foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
-             .. foundry_PostYawNote(a, yaw) .. (o.clip and (', clip ' .. o.clip) or ', no clip'))
+             .. foundry_PostYawNote(a, yaw) .. (o.clip and (', clip ' .. o.clip) or ', no clip')
+             .. (o.hold and ', held (Wait)' or ', left to his own AI (no orders)'))
 foundry_PostLook(a, o, j)
 else
 foundry_PostLook(a, o, j)
 -- 0.490: the camera's raise played again every 2 s (an upper-body clip the
 -- AI's own updates replace: retail's press table plays it only while aiming)
 o.clipAt = o.clipAt or {{}}
-if o.clip and now - (o.clipAt[j] or 0) >= 2 then
+if o.hold and o.clip and now - (o.clipAt[j] or 0) >= 2 then
 o.clipAt[j] = now
 Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP)
 o.replays = (o.replays or 0) + 1
@@ -3074,7 +3087,7 @@ end
 end
 -- 0.486: still facing what they film (the AI may turn them to the player
 -- or a threat): turned back when more than 15 degrees off, each second
-local yaw = foundry_PostYaw(o, j)
+local yaw = o.hold and foundry_PostYaw(o, j)
 local cur = yaw and Actor_GetYaw and Actor_GetYaw(a)
 if cur and math and math.mod and math.abs then
 local off = math.abs(math.mod(cur - yaw + 540, 360) - 180)
