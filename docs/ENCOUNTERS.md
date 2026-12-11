@@ -239,6 +239,9 @@ The generated script also handles:
 - `{"type": "use", "targets": [names], "prompt": "Plant charge"}`: walk up and use each one (`mission_ObjectiveAction`, the prompt is its `actionCaption`, a string `<map>.<faction><n>.act.foundry<k>`). The targets can't be destroyed while it lasts (Actor_SetInvincible); with `"breakable": true` they can, and destroying one fails it, as retail's action verb.
 - `{"type": "verify", "squad": ... or "targets": ..., "blip": "spades", "alive": 20000}`: retail's verify (`mission_ObjectiveVerify`, one per target): kill and photograph the body, or capture alive. `"blip"` is the marker (`human` (default), `scope`, `blip`, `clubs`, `diamond`, `hearts`, `spades`); `"alive"` is paid on completion for each target taken alive, and counts toward `BonusFee`, the most the contract pays.
 - `{"type": "fast", "seconds": 300, "bonus": 20000}`: a bonus for completing the contract before a HUD clock (`HUD_AddTrayDisplay`) runs out, counting from when it's shown; when it runs out first, the bonus is lost (`BON_OBJ_FAIL`). One per mission.
+- 0.504 `{"type": "unless", "text": "Don't get seen", "bonus": 25000}`: a bonus with no target and no marker, listed with
+  the others; paid as the contract completes ("kept to the end") unless a `lose` action or a fail condition's `"bonus"`
+  took it first. For "never seen", "nobody killed": not a bonus subdue on someone, which marks them as a bonus target.
 - `{"type": "defend", "squad": ... or "targets": ..., "seconds": 120, "need": 2}`: keep them alive (each marked, `Objective_SetTargetActor`) while a HUD clock counts down; done when it runs out. Each one lost is counted (`Event_ActorHitPointsLessThan(..., 1)`); once fewer than `"need"` (default: all of them) can still be alive when it does, a main objective fails the mission (`<id>.obj.foundry<k>.lost`, "What you had to defend was destroyed.") and a bonus one is lost. Several can run at once (each clock's callback names its own display, `HUD_AddTrayDisplay`'s handle).
 - `{"type": "collect", "targets": [names], "need": 2}`: pick them up (each marked). The game has no pickup event for things in general, so the script looks once a second (`Utility_DoesActorExist`): one gone from the world counts as collected, and the objective is done after `"need"` (default: all). Destroying one counts too, so make them things that can't be destroyed.
 - `{"type": "kill", "kinds": ["nk_hum_soldier", "nk_veh_type62tank"], "need": 10}`: so many of some kinds of thing die, anywhere and however they die (by model, as retail's destroy challenges count them: `Event_OdfHitPointsLessThan(..., kind, 1, true)` keeps firing with how many died). A counter shows how many so far.
@@ -276,6 +279,10 @@ The generated script also handles:
   - `{"type": "hostile", "squad": ...}` or `"targets"`: fail when one of them turns hostile to the player (`Event_ActorIsHostileToward(..., 'player0', true)`, as `nw_allies3`'s inspectors);
   - `{"type": "attacked", "squad": ...}` or `"targets"` (0.493): fail when the player hits one of them: shoots, blasts or rams them, on foot or from the vehicle they're in (one within 10 m of the seated player). Unlike `"hostile"`, a disguise, a mood change or a re-made actor doesn't trip it. The port notes each of the player's hits; Foundry Console's `Foundry_PlayerHit` reads them twice a second (without Foundry Console it is off, and the log says so). Support the player calls in (airstrikes) doesn't count. The log notes "damage: hit N by the player ..." and "fail condition attacked: the player hit X". Editor: + Player attacks them.
   - `{"type": "escapes", "squad": ... or "targets": ..., "zone": ...}`: fail when one of them reaches the zone (`Event_ActorInBoundary(..., true)`). With a destroy objective on them and a `path` order towards the zone, a chase.
+    0.504: a captive (subdued, carried) or one riding while the player rides doesn't escape: "escape: <a> entered
+    <zone>, ignored (captive)"; looked at each second while still in it (free there: it fails), watched again once
+    out. `"aboard": "<vehicle>"`: only while in that vehicle (its rider list). The log says "escape check armed: N must
+    not reach <zone> free|aboard <v>" and "escape: <a> entered <zone>, free[ and aboard <v>]: fail".
 
   These events don't say which condition they're for, so each condition gets its own callback (`foundry_Failed<k>`).
 - `"radio"`: lines `{"when": ..., "sound": "<bank>.<cue>", "text": ...}`. `"when"` takes the same values as `"reveal"`. A voiced line goes through the banter queue (`banter_Add`, which `Radio_QueueMessage` wraps for Fiona's bank) 3.5 s late so the objective message it comes with doesn't hide its subtitle (`vo.<bank>.<cue>`); a line with no sound shows its text as a message (`util_ObjMsgPrint`, `GENERAL`). The contract completes after the last voiced line has played.
@@ -394,6 +401,13 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
 
 - `"alarm:<alarm>"`: it sounds (Event_AlarmUsed).
 - `"detected:<faction>"`: that faction detects the player (Actor_IsDetectedByFaction, looked at each second).
+- 0.504 `"<moment> after <moment>"`: a `near:`, `spotted:` or world moment watched only once the other has happened
+  (`starts:N`, `done:N`, or a moment), e.g. `"spotted:15:enc:Guards after starts:3"`: a guard seeing the player
+  during objective 1 doesn't count. Use the same text everywhere it's meant (orders, actions, radio, a fail's
+  `"from"`). The log says "watch spotted:15:enc:Guards after starts:3 starts". (The editor shows these as text only.)
+- 0.504 markers in the log: each `Objective_SetTargetActor` / `SetTargetVector` (retail's objective code's too) as
+  "marker: <objective> on <target> (primary|secondary, <icon>; map, pda, world on|off)", and "marker off: ..." /
+  "markers off: <objective>" for a marked one taken off (`Objective_RemoveTarget`, `Objective_Remove`).
 - 0.503 `"trespass:<faction>"`: that faction spots the player trespassing on its ground (Event_ActorSpottedTrespassing,
   as retail's sk4, sk1 and mafia contracts).
 - `"filmed"`: the press films the player (Event_PlayerIsBeingFilmed).

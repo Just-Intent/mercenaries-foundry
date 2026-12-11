@@ -303,7 +303,7 @@ class MissionTests(unittest.TestCase):
                       "seconds = 120, keep = 1, lost = 'sw.allies11.obj.foundry1.lost' }", lua)
         self.assertIn("targets = { 'case1', 'case2', 'case3' }, need = 2 }", lua)
         self.assertIn("targets = { 'runner' }, zone = 'border'", lua)
-        self.assertIn("for j, a in ipairs(f.targets) do Event_ActorInBoundary(f.cb, 'b', a, f.zone, true) end", lua)
+        self.assertIn("for j, a in ipairs(f.targets) do Event_ActorInBoundary(f.ecb, 'b', a, f.zone, true) end", lua)
         self.assertIn("elseif w.kind == 'defend' then foundry_DefendLost(w)", lua)
         self.assertIn("function foundry_DefendDone(hDisplay, eState)\nif eState ~= HUD.STATE.LIMIT or bFoundryOver then return end", lua)
         # several at once: each clock finds its own objective

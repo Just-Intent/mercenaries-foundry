@@ -231,6 +231,7 @@ class ContractGame(Game):
         self.ids = {}
         self.dead, self.subdued, self.captured, self.verified = set(), set(), set(), set()
         self.passengers, self.removed, self.spawned = set(), set(), set()
+        self.riding = {}            # 0.504: who rides in which named vehicle (ActorVehicle_GetRiderList)
         self.zones = {}             # actor -> {zones it's in}
         self.near = set()           # actors the player is near
         self.positions = {}         # 0.475: actor -> (x, y, z), where a command took them
@@ -516,10 +517,19 @@ class ContractGame(Game):
             "Actor_IsAlive": lambda a=None, *_: (exists(a)[0] and _s(a) not in G.dead,),
             "Actor_IsSubdued": lambda a=None, *_: (_s(a) in G.subdued,),
             "Ai_IsPassenger": lambda a=None, *_: (_s(a) in G.passengers,),
+            # 0.504: drivers, gunners, passengers: everyone riding counts as a passenger here
+            "ActorVehicle_GetRiderList": lambda v=None, *_: (
+                LuaTable(), LuaTable(),
+                LuaTable({i: w for i, w in enumerate(sorted(w for w, x in G.riding.items() if x == _s(v)), 1)})),
             "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else 100.0,),
             "Actor_GetMaxHitPoints": lambda *_: (100.0,),
             "Actor_IsDetectedByFaction": lambda a=None, f=None, *_: (_s(f) in G.detected,),
             "Boundary_GetEnclosingBoundaries": zones_of,
+            # 0.504: the marker calls the contract wraps to log them (they exist in the game)
+            "Objective_SetTargetActor": lambda *a: rec("Objective_SetTargetActor", *a) or (),
+            "Objective_SetTargetVector": lambda *a: rec("Objective_SetTargetVector", *a) or (),
+            "Objective_RemoveTarget": lambda *a: rec("Objective_RemoveTarget", *a) or (),
+            "Objective_Remove": lambda *a: rec("Objective_Remove", *a) or (),
             "Event_CancelEvent": cancel, "Event_RelativeTimer": timer,
             "Cinematic_FadeIn": fade_in, "Cinematic_FadeOut": fade_out,
             "Desktop_BeginWinSequence": win, "Desktop_BeginLoseSequence": lose,
@@ -834,6 +844,16 @@ def _act(g, o):
                 g.captured.add(t)
             if o.get("dzone") is not None:
                 g.passengers.add(t)
+                # 0.504: driven through any zone an "escapes" fail watches them for
+                # on the way (sw_china20's officer): a captive doesn't escape
+                for f in _items(_tbl(g.mission_globals().get("tFoundryFail")) or LuaTable()):
+                    if isinstance(f, LuaTable) and _s(f.get("kind")) == "escapes" and not truthy(f.get("off")) \
+                            and t in [_s(x) for x in _items(f.get("targets"))]:
+                        g.notes.append(f"[sim] {t} driven through {_s(f.get('zone'))} as a captive")
+                        g.enter(t, _s(f.get("zone")))
+                        g.advance(1.5)
+                        g.leave(t, _s(f.get("zone")))
+                        g.advance(1.5)
                 g.enter(t, _s(o.get("dzone")))
     elif kind == "hold":
         g.enter("player0", zone)
@@ -1268,6 +1288,12 @@ def _fail_run(cid, i, scripts, world, retail, rows, rep):
     elif kind == "spotted":
         g.pulses.append(("spotted", _s(f.get("faction"))))
     elif kind == "escapes":
+        # 0.504: he gets free first (a captive doesn't escape), into the "aboard" vehicle if it names one
+        g.subdued.discard(targets[0])
+        g.passengers.discard(targets[0])
+        if f.get("aboard"):
+            g.passengers.add(targets[0])
+            g.riding[targets[0]] = _s(f.get("aboard"))
         g.enter(targets[0], _s(f.get("zone")))
     elif kind == "timer":
         g.advance(float(f.get("seconds") or 0) + 5)

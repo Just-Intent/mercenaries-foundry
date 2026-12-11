@@ -79,8 +79,10 @@ DOC = {
 }
 
 
-def build(doc=DOC, extra=""):
-    src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], lambda z: [1.0, 2.0, 3.0]) + extra
+def build(doc=DOC, extra="", squads=None):
+    squads = squads or {}
+    src = missions.objectives_script("sw_sk30", doc, lambda n: list(squads.get(n, [])), [],
+                                     lambda z: [1.0, 2.0, 3.0]) + extra
     scripts = {name_hash(k): v for k, v in FRAMEWORK.items()}
     scripts[name_hash("sw_sk30")] = src
     w = ct.BuildWorld()
@@ -103,8 +105,11 @@ def retail(scripts, missing=()):
         d, c, cb = luacheck.names(src)
         defined |= set(d)
         called |= {n for n, _ in c}
-    return {"defined": defined - set(missions_defined(scripts)), "called": called,
-            "engine": (called - defined) - set(missing)}
+    own = set(missions_defined(scripts))
+    # (0.504: the contract wraps a few of the engine's own, Objective_SetTargetActor's
+    # kind, to log them: still the engine's)
+    return {"defined": defined - own, "called": called,
+            "engine": (called - (defined - own)) - set(missing)}
 
 
 def missions_defined(scripts):
@@ -652,6 +657,71 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn("on = true, faction = 'allies'", build(doc)[0][name_hash("sw_sk30")])
         with self.assertRaises(ValueError):
             build(dict(doc, actions=[dict(doc["actions"][0], faction="martians")]))
+
+    def test_informants_mechanics(self):
+        """0.504: a bonus with no target kept to the end unless lost; an escape
+        ignored for a captive driven through; a spotted watch that waits for an
+        objective; markers in the log; a second subdue objective on the same one."""
+        doc = {"objectives": [{"type": "goto", "text": "Meet", "zone": "lz"},
+                              {"type": "goto", "text": "Wait", "zone": "lz2"},
+                              {"type": "subdue", "text": "Grab him", "targets": ["officer"], "deliver": "home"},
+                              {"type": "unless", "text": "Unseen", "bonus": 25000},
+                              {"type": "unless", "text": "Nobody killed", "bonus": 10000}],
+               "fail": [{"type": "escapes", "targets": ["officer"], "zone": "away",
+                         "from": "spotted:15:enc:Guards after starts:3"}],
+               "actions": [{"when": "spotted:15:enc:Guards after starts:3", "do": "lose", "objective": 4}]}
+        scripts, world = build(doc, squads={"enc:Guards": ["guard1"]})
+        world.actors |= {"officer", "guard1"}
+        world.zones |= {"lz", "lz2", "home", "away"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("gw = 'starts', gn = 'foundry3'", src)
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("foundry4: kept unless lost (no target, no marker)", "foundry3 (subdue) starts",
+                  "watch spotted:15:enc:Guards after starts:3 starts", "escape check armed: 1 must not reach away free",
+                  "[sim] officer driven through away as a captive", "escape: officer entered away, ignored (captive)",
+                  "escape: officer left away; watched again", "foundry4 lost", "foundry5: kept to the end",
+                  "COMPLETE, earned 10000"):
+            self.assertIn(s, steps)
+        self.assertNotIn("foundry4: kept to the end", steps)
+        # the watch came after objective 3 started, not before
+        self.assertLess(steps.index("foundry3 (subdue) starts"), steps.index("watch spotted:15:enc:Guards after starts:3 starts"))
+        # an "unless" needs a bonus and no targets; "after" only on a watch or world moment
+        for bad in ({"type": "unless", "text": "x"}, {"type": "unless", "text": "x", "bonus": 5, "targets": ["a"]}):
+            with self.assertRaises(ValueError):
+                build(dict(doc, objectives=doc["objectives"] + [bad]), squads={"enc:Guards": ["guard1"]})
+        with self.assertRaises(ValueError):
+            build(dict(doc, actions=[{"when": "done:1 after starts:2", "do": "lose", "objective": 4}]),
+                  squads={"enc:Guards": ["guard1"]})
+
+    def test_escape_aboard(self):
+        """0.504: "aboard": only while in that vehicle; free and aboard fails."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "fail": [{"type": "escapes", "targets": ["officer"], "zone": "away", "aboard": "humvee"}]}
+        scripts, world = build(doc)
+        world.actors |= {"officer", "humvee"}
+        world.zones |= {"lz", "away"}
+        self.assertIn("aboard = 'humvee'", scripts[name_hash("sw_sk30")])
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        # the fail run puts him in the humvee, free: that fails
+        g = ct._new_game(scripts, world, retail(scripts))
+        ct.start(g, "sw_sk30", {})
+        g.advance(5.0)
+        g.enter("officer", "away")                 # on foot: not aboard
+        g.advance(2.0)
+        g.leave("officer", "away")
+        g.advance(2.0)
+        g.passengers.add("officer")
+        g.riding["officer"] = "humvee"
+        g.enter("officer", "away")
+        g.advance(2.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("escape: officer entered away, ignored (not aboard humvee)", notes)
+        self.assertIn("escape: officer left away; watched again", notes)
+        self.assertIn("escape: officer entered away, free and aboard humvee: fail", notes)
+        self.assertIn("lose", g.flags)
 
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

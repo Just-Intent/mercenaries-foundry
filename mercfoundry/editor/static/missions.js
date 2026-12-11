@@ -337,7 +337,8 @@ export function createMissions(ctx) {
                      defend: 'Defend (keep them alive until the clock runs out)', collect: 'Collect items (pick them up)',
                      kill: 'Kill so many of a kind (anywhere)', board: 'Get them aboard a vehicle (all at once)',
                      morale: 'Keep morale up (a meter, as retail\'s Defend Kaesong)',
-                     identify: 'Identify (look at them)', sell: 'Sell vehicles at a shop'};
+                     identify: 'Identify (look at them)', sell: 'Sell vehicles at a shop',
+                     unless: 'Bonus kept unless lost (no target, no marker)'};
   // 0.432: fields every objective kind can have (data-f: how the value is kept)
   const LOST_KINDS = ['escort', 'deliver', 'subdue', 'use', 'defend', 'board', 'morale'];
   const fieldText = (i, k, v, ph, title) =>
@@ -503,6 +504,7 @@ export function createMissions(ctx) {
         : o.type === 'sell' ? fieldText(i, 'kind', o.kind, 'Vehicle kind (model), e.g. nk_veh_frog7', 'Sold at a shop: one of this model counts')
         : o.type === 'morale' ? moraleFields(o, i, zones)
         : o.type === 'deliver' ? vehicle + zonePick
+        : o.type === 'unless' ? '<span class="hint">Paid when the contract completes, unless an action ("Lose a bonus") or a fail condition ("Instead lose bonus") takes it first. Nothing is marked.</span>'
         : o.type === 'fast' ? seconds : zonePick + seconds;
       const head = `<b class="ms-fold" data-i="${i}" data-a="fold" title="${openObjs.has(o) ? 'Fold' : 'Open'}">`
         + `${openObjs.has(o) ? '▾' : '▸'} ${i + 1}. ${OBJ_NAMES[o.type] || o.type}${+o.bonus > 0 ? ' (bonus)' : ''}</b>`;
@@ -889,6 +891,10 @@ export function createMissions(ctx) {
     pushObjective({type: 'fast', text: 'Finish the contract within 5 minutes', seconds: 300, bonus: 20000});
     drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
   };
+  $('ms-add-unless').onclick = () => {
+    pushObjective({type: 'unless', text: 'Don\'t get seen', bonus: 20000});
+    drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
+  };
   $('ms-add-verify').onclick = () => {
     pushObjective({type: 'verify', text: 'Verify the target', squad: '', targets: [], blip: 'human'});
     drawObjectives(); drawFails(); drawRadio(); drawMusic(); drawWeather(); drawOrders(); drawWaves(); edited();
@@ -973,6 +979,7 @@ export function createMissions(ctx) {
         : c.type === 'leave' || c.type === 'escapes'
           ? (c.type === 'escapes' ? squadPick + targets : '') + `<select data-k="zone" data-f="${k}"><option value="">(${c.type === 'escapes' ? 'zone they run for' : 'zone'})</option>${zones.map((z) =>
               `<option ${z === c.zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>`
+            + (c.type === 'escapes' ? ` <input data-k="aboard" data-f="${k}" type="text" value="${esc(c.aboard)}" placeholder="aboard vehicle (optional)" title="Only an escape while in this vehicle. Either way a captive (subdued, carried) or one riding while the player rides doesn't escape">` : '')
           : `<label>Seconds <input data-k="seconds" data-f="${k}" type="number" min="1" step="10" value="${+c.seconds || ''}"></label>`;
       const until = `<label>Lasts <select data-k="until" data-f="${k}"><option value="">the whole mission</option>${st.objectives.map((o, j) =>
           `<option value="done:${j + 1}" ${c.until === `done:${j + 1}` ? 'selected' : ''}>until objective ${j + 1} is done</option>`).join('')}</select></label>`;

@@ -307,7 +307,8 @@ def _lua_str(s):
 
 
 OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "use", "verify", "fast", "defend",
-                   "collect", "kill", "board", "morale", "identify", "sell")
+                   "collect", "kill", "board", "morale", "identify", "sell",
+                   "unless")     # 0.504: a bonus with no target, paid at the end unless lost
 # 0.438: moments from the world, beside the squads' "dead:" and "near:":
 # an alarm sounds (Event_AlarmUsed), a faction detects the player
 # (Actor_IsDetectedByFaction, looked at each second), the press films the
@@ -372,6 +373,20 @@ def when_of(text, count, what, own=0):
     from "start", "starts:3", "done:3" or "zone:<name>". own: an objective
     that can't name itself (0: none)."""
     r = str(text or "start")
+    if " after " in r:
+        # 0.504: "<moment> after <moment>": a near:, spotted: or world moment
+        # watched only once the other has happened (a starts:/done: or a moment)
+        base, _, gate = r.partition(" after ")
+        b = when_of(base.strip(), count, what, own)
+        if b[0] not in ("near", "spotted") + EVENT_MOMENTS:
+            raise ValueError(f"{what}: only a near:, spotted: or world moment waits for another "
+                             f"(\"<moment> after <moment>\"), not {base.strip()!r}")
+        if " after " in gate:
+            raise ValueError(f"{what}: one \"after\" in a moment, not {r!r}")
+        g = when_of(gate.strip(), count, what)
+        if g[0] not in ("starts", "done") + AFTER_MOMENTS:
+            raise ValueError(f"{what}: \"after\" names an objective starting or done, or a moment, not {gate.strip()!r}")
+        return (b[0], f"{b[1]} after {when_text(g)}")
     if r == "start":
         return ("start",)
     when, _, rest = r.partition(":")
@@ -403,6 +418,19 @@ def when_of(text, count, what, own=0):
                      f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, hostile:<actor>, boarded:<vehicle> "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
+
+
+def when_text(when):
+    """A when_of result back as its text ("starts:3", "spotted:15:enc:Guards", "filmed")."""
+    if when[0] == "filmed":
+        return "filmed"
+    return f"{when[0]}:{when[1]}"
+
+
+def split_after(name):
+    """A moment's name and what it waits for: ("15:enc:Guards", "starts:3"), or (name, None)."""
+    base, sep, gate = str(name).partition(" after ")
+    return (base, gate if sep else None)
 
 
 def near_of(rest, what, kind="near"):
@@ -1032,14 +1060,29 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
 
     def squad_after(when):
         """', after = ...' for a squad's moment: "dead:" or "near:", or (0.438) a world one."""
+        base, gate = split_after(when[1]) if len(when) > 1 else ("", None)
+        if gate:
+            # 0.504: what it waits for is watched too (a moment of its own)
+            g = when_of(gate, len(objs), "a moment's \"after\"")
+            if g[0] in AFTER_MOMENTS:
+                squad_after(g)
         if when[0] in EVENT_MOMENTS:
             moments.setdefault((when[0], when[1]), len(moments) + 1)
             return f", after = {_lua_str(when[1])}"
         if when[0] == "dead":
             return dead_after(when[1])
         if (when[0], when[1]) not in near_sets:
-            near_sets[(when[0], when[1])] = squad_members(when[1].split(":", 1)[1])
+            near_sets[(when[0], when[1])] = squad_members(base.split(":", 1)[1])
         return f", after = {_lua_str(when[1])}"
+
+    def gate_fields(name):
+        """', gw = ..., gn = ...' for a moment with "after" (what opens its watch), or ''."""
+        gate = split_after(name)[1]
+        if not gate:
+            return ""
+        g = when_of(gate, len(objs), "a moment's \"after\"")
+        gn = f"foundry{g[1]}" if g[0] in ("starts", "done") else g[1]
+        return f", gw = '{g[0]}', gn = {_lua_str(gn)}"
     for i, o in enumerate(objs, 1):
         kind = o.get("type")
         if kind not in OBJECTIVE_TYPES:
@@ -1216,6 +1259,15 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not reward or seconds <= 0:
                 raise ValueError(f"objective {i}: a finish-fast objective is a bonus (\"bonus\") with \"seconds\"")
             row = f"{{ {head}, seconds = {seconds:g}" + (", scaled = true" if o.get("scaled") else "") + " }"
+        elif kind == "unless":
+            # 0.504: a bonus kept unless something loses it (a "lose" action, a
+            # fail condition's "bonus"): no targets, no marker; paid as the contract completes
+            if not reward:
+                raise ValueError(f"objective {i}: an \"unless\" objective is a bonus (\"bonus\"), lost by a \"lose\" "
+                                 f"action or a fail condition's \"bonus\"")
+            if o.get("targets") or o.get("squad"):
+                raise ValueError(f"objective {i}: an \"unless\" objective has no targets (nothing is marked)")
+            row = f"{{ {head} }}"
         elif kind == "hold":
             # stay in a zone for "seconds"; leaving resets the clock
             seconds = float(o.get("seconds") or 0)
@@ -1378,6 +1430,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if zone_centre:
                 zone_centre(c["zone"])        # (its layer loads with the script)
             row += f", targets = {{ {', '.join(_lua_str(t) for t in targets)} }}, zone = {_lua_str(c['zone'])}"
+            # 0.504: a captive (subdued, carried) or one riding with the player doesn't
+            # escape; "aboard": only while in that vehicle
+            row += f", ecb = 'foundry_EscapeIn{k}'"
+            if c.get("aboard") not in (None, ""):
+                if not isinstance(c["aboard"], str):
+                    raise ValueError(f"fail condition {k}: \"aboard\" is the vehicle they escape in")
+                row += f", aboard = {_lua_str(c['aboard'])}"
         else:
             if not c.get("zone"):
                 raise ValueError(f"fail condition {k}: \"leave\" needs the \"zone\" the player must stay in")
@@ -1410,6 +1469,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
     fail_table = ",\n".join("  " + r for r in fails)
     # each condition's own callback (the events don't say which one they're for)
     fail_cbs = "".join(f"function foundry_Failed{k}() foundry_FailIf({k}) end\n" for k in range(1, len(fails) + 1))
+    fail_cbs += "".join(f"function foundry_EscapeIn{k}(a, z) foundry_EscapeHit({k}, a, z) end\n"
+                        for k, c in enumerate(doc.get("fail") or [], 1) if c.get("type") == "escapes")
     fail_cbs += "".join(f"function foundry_Casualty{k}(s, h, b, a, n) foundry_CasualtyHit({k}, n) end\n"
                         for k, c in enumerate(doc.get("fail") or [], 1) if c.get("type") == "casualties")
     radio = []
@@ -1642,26 +1703,27 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
     dead_table = ",\n".join("  " + r for r in dead_rows)
     near_rows = []
     for k, ((nkind, key), members) in enumerate(near_sets.items(), 1):
-        metres, name = key.split(":", 1)
+        metres, name = split_after(key)[0].split(":", 1)
         enc, _, sq = name.rpartition(":")
         wave = wave_of.get((enc.lower(), sq.lower()))
         near_rows.append(f"{{ kind = '{nkind}', key = {_lua_str(key)}, metres = {metres}, cb = 'foundry_Near{k}', "
-                         f"members = {{ {', '.join(_lua_str(m) for m in members)} }}"
+                         f"members = {{ {', '.join(_lua_str(m) for m in members)} }}" + gate_fields(key)
                          + (f", wave = {_lua_str(wave[1])}" if wave else "") + " }")
         later_lua_near.append(f"function foundry_Near{k}() foundry_NearHit({k}) end")
     near_table = ",\n".join("  " + r for r in near_rows)
     moment_rows, arrive_cbs = [], []
-    for (mk, mn), n in sorted(moments.items(), key=lambda kv: kv[1]):
-        extra = ""
+    for (mk, mkey), n in sorted(moments.items(), key=lambda kv: kv[1]):
+        mn = split_after(mkey)[0]       # 0.504: what's watched; the key (with "after") is what's said
+        extra = gate_fields(mkey) + (f", key = {_lua_str(mkey)}" if mkey != mn else "")
         if mk == "entered":
             zone, _, who = mn.partition(":")
             members = squad_members(who) if ":" in who else [who]
-            extra = f", zone = {_lua_str(zone)}, targets = {{ {', '.join(_lua_str(m) for m in members)} }}"
+            extra += f", zone = {_lua_str(zone)}, targets = {{ {', '.join(_lua_str(m) for m in members)} }}"
             if zone_centre:
                 zone_centre(zone)
         moment_rows.append(f"{{ kind = '{mk}', name = {_lua_str(mn)}, cb = 'foundry_Moment{n}'{extra} }}")
         later_cbs.append(f"function foundry_Moment{n}() foundry_MomentHit({n}) end")
-        if mk == "arrived":
+        if mk == "arrived" and mkey == mn:
             arrive_cbs.append(f"[{_lua_str(mn)}] = 'foundry_Moment{n}'")
     moment_table = ",\n".join("  " + r for r in moment_rows)
     later_lua = "".join(c + "\n" for c in later_cbs)
@@ -1821,7 +1883,7 @@ end
 -- The player comes within so many metres of one of a squad.
 function foundry_WatchNear(sWave)
 for i, n in ipairs(tFoundryNear) do
-if n.wave == sWave and not n.watching then
+if n.wave == sWave and not n.watching and (not n.gw or n.open) then
 n.watching = true
 if n.kind == 'spotted' then
 if not Foundry_Sees then
@@ -2422,7 +2484,10 @@ end
 elseif f.kind == 'spotted' then
 Event_ActorSpottedTrespassing(f.cb, 'b', 'player0', f.faction, true)
 elseif f.kind == 'escapes' then
-for j, a in ipairs(f.targets) do Event_ActorInBoundary(f.cb, 'b', a, f.zone, true) end
+-- 0.504: each entry looked at (foundry_EscapeHit): a captive or one riding with the player is let through
+foundry_Note('escape check armed: ' .. table.getn(f.targets) .. ' must not reach ' .. f.zone
+             .. (f.aboard and (' aboard ' .. f.aboard) or ' free'))
+for j, a in ipairs(f.targets) do Event_ActorInBoundary(f.ecb, 'b', a, f.zone, true) end
 elseif f.kind == 'casualties' then
 f.events = {{}}
 for j, k in ipairs(f.kinds) do table.insert(f.events, Event_OdfHitPointsLessThan(f.ccb, 'b', k, 1, true)) end
@@ -2463,6 +2528,72 @@ end
 function foundry_FailIf(i)
 local f = tFoundryFail[i]
 if f and not f.off then foundry_FailCond(f) end
+end
+-- 0.504: an "escapes" target entered its zone. Not an escape while a captive
+-- (subdued, which carried is too) or riding while the player rides; with
+-- "aboard", only while in that vehicle. Let through, it's looked at each second
+-- while it's still in the zone, and watched for coming in again once out.
+function foundry_EscapeWhy(f, a)
+if not Utility_DoesActorExist(a) or not Actor_IsAlive(a) then return 'gone' end
+if Actor_IsSubdued(a) then return 'captive' end
+if f.aboard then
+local inside = false
+if Utility_DoesActorExist(f.aboard) then
+local tD, tG, tP = ActorVehicle_GetRiderList(f.aboard, true, true, true)
+for k, t in ipairs({{ tD or {{}}, tG or {{}}, tP or {{}} }}) do
+for j, r in pairs(t) do
+if Utility_GetActorAsInt(r) == Utility_GetActorAsInt(a) then inside = true end
+end
+end
+end
+if not inside then return 'not aboard ' .. f.aboard end
+return nil
+end
+if Ai_IsPassenger(a) and Ai_IsPassenger('player0') then return 'riding while the player rides' end
+return nil
+end
+function foundry_EscapeHit(i, a, z)
+local f = tFoundryFail[i]
+if not f or f.off or bFoundryOver then return end
+local sWho = tostring(a)
+local why = foundry_EscapeWhy(f, a)
+if not why then
+foundry_Note('escape: ' .. sWho .. ' entered ' .. f.zone .. ', free' .. (f.aboard and (' and aboard ' .. f.aboard) or '') .. ': fail')
+foundry_FailCond(f)
+return
+end
+if why == 'gone' then return end
+foundry_Note('escape: ' .. sWho .. ' entered ' .. f.zone .. ', ignored (' .. why .. ')')
+f.inside = f.inside or {{}}
+f.inside[sWho] = true
+if not bFoundryEscapeTick then bFoundryEscapeTick = true Event_RelativeTimer('foundry_EscapeTick', 'b', 1.0) end
+end
+function foundry_EscapeTick()
+bFoundryEscapeTick = false
+if bFoundryOver then return end
+local bAny = false
+for i, f in ipairs(tFoundryFail) do
+if f.kind == 'escapes' and f.inside and not f.off then
+for sWho, on in pairs(f.inside) do
+if on then
+if not foundry_InZone(sWho, f.zone) then
+f.inside[sWho] = nil
+foundry_Note('escape: ' .. sWho .. ' left ' .. f.zone .. '; watched again')
+Event_ActorInBoundary(f.ecb, 'b', sWho, f.zone, true)
+else
+local why = foundry_EscapeWhy(f, sWho)
+if not why then
+foundry_Note('escape: ' .. sWho .. ' in ' .. f.zone .. ', now free' .. (f.aboard and (' and aboard ' .. f.aboard) or '') .. ': fail')
+foundry_FailCond(f)
+return
+end
+if why ~= 'gone' then bAny = true else f.inside[sWho] = nil end
+end
+end
+end
+end
+end
+if bAny then bFoundryEscapeTick = true Event_RelativeTimer('foundry_EscapeTick', 'b', 1.0) end
 end
 function foundry_StopTimer()
 if tFoundryTimer and tFoundryTimer.hud then HUD_RemoveTrayDisplay(tFoundryTimer.hud) tFoundryTimer.hud = nil end
@@ -2719,7 +2850,11 @@ end
 function foundry_Arm(o)
 o.waitFor = nil
 local sMsg, iIdx, sObjType, sTargetType = foundry_Kind(o)
-if o.kind == 'fast' then
+if o.kind == 'unless' then
+-- 0.504: listed, nothing marked; done as the contract completes unless lost first (foundry_Finish)
+foundry_Note(o.name .. ': kept unless lost (no target, no marker)')
+util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
+elseif o.kind == 'fast' then
 -- done if the contract completes before its clock runs out (foundry_Finish)
 o.since = Mission_GetTime()
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
@@ -3388,9 +3523,17 @@ end
 -- 0.404: the captive's down. Retail's subdue drops his ring, so mark him
 -- again and the zone (the deliver objective's way), and say where to go.
 function foundry_CaptiveTaken(sActor, bComplete, sObjName)
-foundry_Note(sObjName .. ': ' .. sActor .. ' subdued; bring them into the zone')
 local o = tFoundryActive[sObjName]
+-- 0.504: retail's objective code keys its targets by actor, so another subdue
+-- objective on the same one calls this again for the same subdue: once only
+if o and o.taken and o.taken[sActor] then
+foundry_Note(sObjName .. ': ' .. sActor .. ' subdued again (another objective on them; counted once)')
+return
+end
+foundry_Note(sObjName .. ': ' .. sActor .. ' subdued; bring them into the zone')
 if not o or o.done or not o.dzone then return end
+o.taken = o.taken or {{}}
+o.taken[sActor] = true
 local sMsg, iIdx, sObjType, sTargetType = foundry_Kind(o)
 local sBring = o.bring and Utility_GetStringById(o.bring) or o.text
 Objective_SetShortDescription(o.name, sBring)
@@ -3758,6 +3901,13 @@ foundry_Note(o.name .. ': paid for ' .. fLeft .. ' of its time left')
 end
 foundry_Done(o)
 end
+-- 0.504: the "unless" bonuses nothing lost
+for i, u in ipairs(tFoundryBonus) do
+if u.kind == 'unless' and tFoundryActive[u.name] and not u.done then
+foundry_Note(u.name .. ': kept to the end')
+foundry_Done(u)
+end
+end
 bFoundryOver = true
 foundry_Note('COMPLETE, earned ' .. iFoundryEarned .. ' in bonuses; last objective done at '
              .. foundry_Tenths(fFoundryLastDone) .. ' s, completed at ' .. foundry_Tenths(Mission_GetTime()) .. ' s')
@@ -3780,6 +3930,79 @@ end
 # 0.438: world moments, actions, and the objectives' new parts (identify, sell,
 # too far from the escortees, a health bar). A plain string: no f-string braces.
 MECHANICS_LUA = """
+-- 0.504: "<moment> after <moment>": its watch starts when the other happens
+-- (every moment ends in foundry_Actions, which calls this)
+function foundry_Gates(sWhen, sName)
+for i, n in ipairs(tFoundryNear) do
+if n.gw == sWhen and n.gn == sName and not n.open then
+n.open = true
+foundry_Note('watch ' .. n.kind .. ':' .. n.key .. ' starts')
+if not n.wave or tFoundryWaveUp[n.wave] then foundry_WatchNear(n.wave) end
+end
+end
+local bAny = false
+for i, m in ipairs(tFoundryMoments) do
+if m.gw == sWhen and m.gn == sName and not m.open then
+m.open = true
+bAny = true
+foundry_Note('watch ' .. m.kind .. ':' .. (m.key or m.name) .. ' starts')
+end
+end
+if bAny then foundry_WatchMoments() end
+end
+-- 0.504: each objective marker set and taken off, in the log with its kind
+-- (primary, secondary), its icon and where it shows (map, PDA, world): the
+-- game's Objective_SetTargetActor / SetTargetVector / RemoveTarget / Remove,
+-- retail's objective code's calls too. A remove is said only for a marked one.
+tFoundryMarkKind = { TARGET_TYPE_OBJECTIVE_PRIMARY = 'primary', TARGET_TYPE_OBJECTIVE_SECONDARY = 'secondary' }
+tFoundryMarks = {}
+function foundry_On(b)
+if b == nil or b == false or b == 0 then return 'off' end
+return 'on'
+end
+function foundry_MarkSaid(sObj, sWhat, sType, sIcon, bMap, bPda, bWorld)
+local s = tostring(sObj)
+tFoundryMarks[s] = (tFoundryMarks[s] or 0) + 1
+foundry_Note('marker: ' .. s .. ' on ' .. tostring(sWhat) .. ' (' .. (tFoundryMarkKind[sType] or tostring(sType)) .. ', '
+             .. tostring(sIcon) .. '; map ' .. foundry_On(bMap) .. ', pda ' .. foundry_On(bPda) .. ', world ' .. foundry_On(bWorld) .. ')')
+end
+if Objective_SetTargetActor and not fFoundrySetTargetActor then
+fFoundrySetTargetActor = Objective_SetTargetActor
+Objective_SetTargetActor = function(...)
+foundry_MarkSaid(arg[1], arg[2], arg[4], arg[5], arg[6], arg[7], arg[8])
+return fFoundrySetTargetActor(unpack(arg))
+end
+end
+if Objective_SetTargetVector and not fFoundrySetTargetVector then
+fFoundrySetTargetVector = Objective_SetTargetVector
+Objective_SetTargetVector = function(...)
+foundry_MarkSaid(arg[1], arg[2], arg[4], arg[5], arg[9], arg[10], arg[11])
+return fFoundrySetTargetVector(unpack(arg))
+end
+end
+if Objective_RemoveTarget and not fFoundryRemoveTarget then
+fFoundryRemoveTarget = Objective_RemoveTarget
+Objective_RemoveTarget = function(...)
+local s = tostring(arg[1])
+if tFoundryMarks[s] then
+tFoundryMarks[s] = tFoundryMarks[s] - 1
+if tFoundryMarks[s] <= 0 then tFoundryMarks[s] = nil end
+foundry_Note('marker off: ' .. s .. ' on ' .. tostring(arg[2]))
+end
+return fFoundryRemoveTarget(unpack(arg))
+end
+end
+if Objective_Remove and not fFoundryObjRemove then
+fFoundryObjRemove = Objective_Remove
+Objective_Remove = function(...)
+local s = tostring(arg[1])
+if tFoundryMarks[s] then
+tFoundryMarks[s] = nil
+foundry_Note('markers off: ' .. s)
+end
+return fFoundryObjRemove(unpack(arg))
+end
+end
 -- World moments (0.438): each watched once its actor is there.
 function foundry_Moment(sWhen, sName)
 foundry_Reveal(sWhen, sName)
@@ -3793,7 +4016,7 @@ foundry_Actions(sWhen, sName)
 end
 function foundry_WatchMoments()
 for i, m in ipairs(tFoundryMoments) do
-if not m.watching then
+if not m.watching and (not m.gw or m.open) then
 if m.kind == 'filmed' then
 m.watching = true
 Event_PlayerIsBeingFilmed(m.cb, 'b', true)
@@ -3837,8 +4060,8 @@ function foundry_MomentHit(i)
 local m = tFoundryMoments[i]
 if not m or m.hit or bFoundryOver then return end
 m.hit = true
-foundry_Note('moment: ' .. m.kind .. ' ' .. m.name)
-foundry_Moment(m.kind, m.name)
+foundry_Note('moment: ' .. m.kind .. ' ' .. (m.key or m.name))
+foundry_Moment(m.kind, m.key or m.name)
 end
 function foundry_DetectTick()
 bFoundryDetectTick = false
@@ -3856,6 +4079,7 @@ end
 -- Actions (0.438): done to the world when their moment comes ("delay" later),
 -- as retail's contracts do it.
 function foundry_Actions(sWhen, sName)
+foundry_Gates(sWhen, sName)
 for i, a in ipairs(tFoundryActions) do
 if not a.given and a.when == sWhen and a.after == sName then foundry_Action(a) end
 if a.untilWhen == sWhen and a.untilAfter == sName then a.stopped = true end
