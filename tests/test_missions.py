@@ -1282,8 +1282,8 @@ class RetailMechanicsScriptTests(unittest.TestCase):
                           actions=[{"when": "start", "do": "airstrike", "at": [1, 2, 3],
                                     "template": "template_sam_artillery"}])
         self.assertEqual(luacheck.check(src), [])
-        self.assertIn("foundry_StrikeZone(x, z, 60, 15, true, 'strike on ' .. tostring(a))", src)
-        self.assertLess(src.index("foundry_StrikeZone(x, z, 60, 15, true"), src.index("Actor_KillWithMortar(a)"))
+        self.assertIn("foundry_StrikeZone(x, z, 60, 45, true, 'strike on ' .. tostring(a))", src)
+        self.assertLess(src.index("foundry_StrikeZone(x, z, 60, 45, true"), src.index("Actor_KillWithMortar(a)"))
         self.assertLess(src.index("foundry_StrikeZone(x, z, 150, 45, false, 'airstrike')"),
                         src.index("Mission_SpawnAirstrike(a.template"))
         self.assertIn("Foundry_OwnerlessZone(x, z, r, s, all)", src)
@@ -1369,7 +1369,7 @@ class RetailMechanicsScriptTests(unittest.TestCase):
                            "position": [10.0, 0.0, 20.0], "yaw": 90.0},   # 0.486: facing "watch"
                           {"from": "allies5_dropoff1_film", "name": "foundry_watch_sw_sk30_2",
                            "position": [20.0, 0.0, 20.0], "yaw": 0.0}])  # 0.496: what the camera is turned to
-        self.assertIn("local on, kind, h, want = Foundry_AiLookAt(a, t)", src)
+        self.assertIn("local on, kind, h, want, what = Foundry_AiLookAt(a, t)", src)
         self.assertIn("foundry_PostLook(a, o, j)", src)
         self.assertIn("Ai_CommandQueue(a, 'MoveToActor', o.pmark, o.pspeed, 3, 'hiPri')", src)
         # facing +z is yaw 180 (180 - heading); a zone's centre; an actor at run time; no clip; own path

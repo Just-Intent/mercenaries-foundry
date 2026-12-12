@@ -5285,16 +5285,59 @@ static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
  * true when the AI's attention is then on the target, and the attention
  * record's type and handle (for the log). Defaults 9 s, 0.977: retail's. */
 #define AI_ATTENTION 0x2A4u
+/* 0.508: what an attention record's handle is (for the log): player0, the
+ * actor's name, its template, or the handle */
+static void attention_label(uint32_t kind, uint32_t handle, char *out, size_t size)
+{
+    MercGuestCall c;
+    if (!handle) { snprintf(out, size, "nothing (type %u)", kind); return; }
+    uint32_t obj = 0;
+    if (guest(MF_FN_World_ObjectFromHandle, 0, 1, &handle, &c)) obj = c.eax;
+    if (obj && obj == find_player()) { snprintf(out, size, "player0"); return; }
+    host->read_guest(host->context, NAME_KEYS, name_keys, sizeof(name_keys));
+    host->read_guest(host->context, NAME_HANDLES, name_handles, sizeof(name_handles));
+    for (unsigned j = 0; j < NAME_SLOTS; j++)
+        if (name_keys[j] && name_handles[j] == handle) {
+            const char *n = name_for_hash(name_keys[j]);
+            if (n) snprintf(out, size, "%s", n);
+            else snprintf(out, size, "name 0x%08X", name_keys[j]);
+            return;
+        }
+    const char *tn = obj ? template_name(actor_template_hash(obj)) : NULL;
+    if (tn) snprintf(out, size, "a %s", tn);
+    else if (obj) {
+        char model[48];
+        object_model(obj, handle, model, sizeof(model));
+        snprintf(out, size, "an unnamed %s (handle %u)", model[0] ? model : "object", handle);
+    } else snprintf(out, size, "handle %u (type %u, not an object)", handle, kind);
+}
+
+static int look_fail(uint32_t L, const char *why)
+{
+    uint32_t b[2] = {L, 0u};
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    for (int i = 0; i < 3; i++) lua_call(MF_FN_lua_pushnil, 1, &L);
+    push_text(L, why);
+    return 5;
+}
+
+/* Returns on (true when the AI's attention is then on the target), the
+ * attention record's type and handle, the target's handle, and (0.508) what
+ * the attention is on by name, or why nothing was done. The target must be
+ * an actor (a person or vehicle: Lua_ArgActor, flags bit 2): a placed
+ * marker isn't one, and 0.496-0.507 then gave nothing at all. */
 static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
 {
     (void)ud;
     MercGuestCall c;
     uint32_t args[2] = {L, 1};
     const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
-    if (top < 2 || !guest(MF_FN_Lua_ArgAi, 0, 2, args, &c) || !c.eax) return 0;
+    if (top < 2) return look_fail(L, "Foundry_AiLookAt(actor, target): two arguments");
+    if (!guest(MF_FN_Lua_ArgAi, 0, 2, args, &c) || !c.eax) return look_fail(L, "the filming actor has no AI");
     const uint32_t ai = c.eax;
     args[1] = 2;
-    if (!guest(MF_FN_Lua_ArgActor, 0, 2, args, &c) || !c.eax) return 0;
+    if (!guest(MF_FN_Lua_ArgActor, 0, 2, args, &c) || !c.eax)
+        return look_fail(L, "the target is not an actor (a person or vehicle; a placed marker isn't one)");
     const uint32_t target = c.eax;
     double v[2] = {9.0, 0.977};
     for (int i = 0; i < 2 && i + 3 <= top; i++) {
@@ -5303,9 +5346,10 @@ static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
     }
     uint32_t rec = 0, handle = 0;
     if (!host->read_guest(host->context, target + 8u, &rec, 4) || !rec ||
-        !host->read_guest(host->context, rec + 0x28u, &handle, 4)) return 0;
+        !host->read_guest(host->context, rec + 0x28u, &handle, 4) || !handle)
+        return look_fail(L, "the target has no object handle (actor +8, +0x28)");
     uint32_t scratch, size;
-    if (!host->guest_scratch(host->context, &scratch, &size) || size < 64) return 0;
+    if (!host->guest_scratch(host->context, &scratch, &size) || size < 64) return look_fail(L, "no scratch memory");
     const uint32_t record[5] = {0x2E5550u, 8u, handle, 0u, 0u};
     host->write_guest(host->context, scratch, record, sizeof(record));
     float fs = (float)v[0], fw = (float)v[1];
@@ -5315,12 +5359,15 @@ static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
     guest(0x00065830u, ai, 3, call, &c);
     uint32_t now[3] = {0, 0, 0};
     host->read_guest(host->context, ai + AI_ATTENTION, now, sizeof(now));
+    char label[96];
+    attention_label(now[1], now[2], label, sizeof(label));
     uint32_t b[2] = {L, now[2] == handle ? 1u : 0u};
     lua_call(MF_FN_Lua_PushBool, 2, b);
     push_number(L, (double)now[1]);
     push_number(L, (double)now[2]);
     push_number(L, (double)handle);
-    return 4;
+    push_text(L, label);
+    return 5;
 }
 
 static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)

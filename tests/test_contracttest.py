@@ -307,18 +307,31 @@ class ContractTestTests(unittest.TestCase):
     def test_defend_post_anchors_him_on_the_post(self):
         # 0.507: left to his own AI (the camera his), put on the post and anchored
         # there (Ai_Anchor 1 m), a line each second, unanchored before he leaves
-        scripts, world = self._post_doc()
-        world.actors.add("foundry_watch_sw_sk30_2")
+        # 0.508: watching actors (the first alive), facing "face"
+        doc = {"objectives": [{"type": "board", "text": "In", "targets": ["tank1"]},
+                              {"type": "defend", "text": "Film", "targets": ["tank1"], "seconds": 30,
+                               "on_foot": True, "post": [50, 0, 50], "watch": ["gone1", "doc"], "face": [50, 0, 90],
+                               "vehicle": "tank2"}]}
+        scripts, world = build(doc)
+        world.strings["sw.sk30.obj.foundry2.foot"] = "Let him out"
+        world.actors.add("foundry_post_sw_sk30_2")
+        self.assertIn("wactors = { 'gone1', 'doc' }, wpick = 'first', wyaw = 180.0", scripts[name_hash("sw_sk30")])
         with unittest.mock.patch.object(ct.ContractGame, "POST_OFFSET", 3.0):
             rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
         for line in ("left to his own AI (no orders), put on the post from 3 m, anchored 1 m (strength 1)",
-                     "tank1 0 m from the post, anchored 1 m (strength 1), aiming at foundry_watch_sw_sk30_2",
+                     "tank1 0 m from the post, anchored 1 m (strength 1), aiming at doc",
                      "tank1 unanchored (filming done)", "foundry2 done"):
             self.assertIn(line, steps)
         self.assertGreaterEqual(steps.count("m from the post, anchored 1 m"), 25)     # each second of 30
         self.assertLess(steps.index("unanchored (filming done)"), steps.index("filming done, back to the vehicle"))
+        # a spot to watch: the marker isn't an actor, the line says so
+        scripts2, world2 = self._post_doc()
+        world2.actors.add("foundry_watch_sw_sk30_2")
+        rep2 = self.run_one(scripts2, world2)
+        self.assertIn("NOT aiming at foundry_watch_sw_sk30_2 (attention type nil, handle nil, wanted nil, distance ? m), "
+                      "not done: the target is not an actor", " | ".join(rep2.steps))
         # the vehicle drives off: unanchored first, then back to it
         with unittest.mock.patch.object(ct.ContractGame, "DRIVE_OFF_AT_FILM", True):
             rep = self.run_one(scripts, world)
@@ -328,6 +341,33 @@ class ContractTestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build({"objectives": [{"type": "defend", "text": "F", "targets": ["t"], "seconds": 5, "on_foot": True,
                                    "post": [1, 0, 1], "film_free": False, "film_anchor": 2}]})
+
+    def test_drive_in_spawned_on_its_path(self):
+        # 0.508: retail's SpawnVeh: made on the path, PathMove with no priority, watched
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "spawn", "template": "template_tech", "path": "inpath",
+                            "distance": 120, "speed": 0.6, "name": "tech9", "anchor": 45}]}
+        scripts, world = build(doc)
+        world.paths.add("inpath")
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("path = 'inpath', pspeed = '0.6', pdist = 120, vname = 'tech9', anchor = 45", src)
+        self.assertIn("Ai_CommandQueue(sName, 'PathMove', a.path, a.pspeed, 'oneway', 'closestnode')\n", src)
+        rep = self.run_one(scripts, world)
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("drive-in: tech9 (template_tech) made on inpath, 120 m from the player at (120, 0), "
+                      "PathMove inpath 0.6 oneway closestnode, no priority", steps)
+        self.assertIn("drive: tech9 ordered: drive-in inpath", steps)
+        # no point on the path and no spot: tried again
+        with unittest.mock.patch.object(ct.ContractGame, "DRIVE_IN_NO_POINT", True):
+            rep = self.run_one(scripts, world)
+        self.assertIn("drive-in template_tech: no point on inpath 120 m from the player, again in 3 s", " | ".join(rep.steps))
+        # a missing path is a problem; a named one comes once
+        scripts, world = build(doc)
+        self.assertTrue(any("drive-in path 'inpath'" in p for p in self.run_one(scripts, world).problems))
+        with self.assertRaises(ValueError):
+            build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+                   "actions": [{"do": "spawn", "template": "template_t", "path": "p", "name": "v", "count": 2}]})
 
     def test_defend_post_stalled_films_where_he_stands(self):
         # 0.480: a move that goes nowhere is asked again, then after 20 s he films there

@@ -542,6 +542,9 @@ class ContractGame(Game):
             "Mail_Post": mail_post, "Mail_Delete": mail_delete,
             "Player_AdjustMoney": adjust_money,
             "Actor_Remove": remove, "Mission_Spawn": spawn,
+            # 0.508: a drive-in's point on its path (no point when DRIVE_IN_NO_POINT)
+            "Utility_GetDistantSpawnPointOnPath": lambda path=None, x=0.0, y=0.0, z=0.0, d=0.0, *_: (
+                () if G.DRIVE_IN_NO_POINT else (True, float(x) + float(d), float(y), float(z), 90.0)),
             "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
             # 0.507: put somewhere (a reporter on his post)
             "Actor_SetPosition": lambda a=None, x=0.0, y=0.0, z=0.0, *_: (G.positions.__setitem__(_s(a), (float(x), float(y), float(z))), ())[1],
@@ -557,7 +560,8 @@ class ContractGame(Game):
                 G.world.vehicles.get(_s(a).lower())
                 or ("TYPE_VEHICLE_CAR_GENERAL" if _s(a) in G.vehicle_names() else "TYPE_VEHICLE_HUMAN_GENERAL"),),
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
-            "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (True, 8, 1, 1),
+            # 0.508: as the plugin: actors only (a placed marker is refused, as in game)
+            "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
             "Foundry_Sees": lambda a=None, *_: ((5.0,) if _s(a) in G.sees else ()),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
@@ -699,6 +703,7 @@ class ContractGame(Game):
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
     # 0.507, for tests: a post's run stops this many metres off the post (x)
+    DRIVE_IN_NO_POINT = False      # 0.508: no point on a drive-in's path
     POST_OFFSET = 0.0
     # 0.506: an escort walked: the player walks 3 m a second away from where
     # the targets were freed, each following 3 m behind; with WENT_BACK the
@@ -736,7 +741,7 @@ class ContractGame(Game):
         g = self.mission_globals()
         for table in ("tFoundryActions", "tFoundryObjectives"):
             for o in _items(g.get(table)):
-                for k in ("vehicle", "veh"):
+                for k in ("vehicle", "veh", "vname"):      # 0.508: a named drive-in
                     v = o.get(k) if hasattr(o, "get") else None
                     if isinstance(v, str):
                         out.add(v)
@@ -1227,6 +1232,11 @@ def _names(globals_, world):
             out.add(f"order {i}'s path {to!r} isn't in the build's layers")
         if to and _s(o.get("act")) == "move" and to.lower() not in world.paths and len(to) > 1:
             out.add(f"order {i}'s point set {to!r} isn't in the build's layers")
+    # 0.508: a drive-in's path
+    for i, a in enumerate(_items(globals_.get("tFoundryActions")), 1):
+        dp = _s(a.get("path"))
+        if dp and _s(a.get("act")) == "spawn" and world.known and dp.lower() not in world.paths:
+            out.add(f"action {i}'s drive-in path {dp!r} isn't in the build's layers")
     for i, w in enumerate(_items(globals_.get("tFoundryWaves")), 1):
         layer = _s(w.get("layer"))
         if layer and layer.lower().strip("\\").split("\\")[-1] not in world.layers:

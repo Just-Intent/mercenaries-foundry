@@ -377,13 +377,13 @@ export function createMissions(ctx) {
       if (o.type === 'defend' && o.on_foot) bits.push(fieldText(i, 'foot_text', o.foot_text, 'Shown while one is aboard (Get them out of the vehicle.)'));
       // 0.475: a post to film from: run there out of the vehicle, film "watch", back in after
       if (o.type === 'defend' && o.on_foot) {
-        const at = (v) => Array.isArray(v) ? `<span class="ms-tag">${v.map((n) => Math.round(n)).join(', ')}</span>` : '';
+        const at = (v) => Array.isArray(v) && typeof v[0] === 'number' ? `<span class="ms-tag">${v.map((n) => Math.round(n)).join(', ')}</span>` : '';
         bits.push(`<span title="Out of the vehicle they run here and the clock runs only while they're here">Post ${at(o.post)}
           <button data-i="${i}" data-a="post">${Array.isArray(o.post) ? 'Move here' : 'Set here'}</button>${o.post ? ` <button data-i="${i}" data-a="unpost">Clear</button>` : ''}</span>`);
         if (o.post) {
           bits.push(`<span title="What they film from the post: a spot, or a zone or actor named below">Watch ${at(o.watch)}
             <button data-i="${i}" data-a="watch">${Array.isArray(o.watch) ? 'Move here' : 'Set here'}</button>
-            ${fieldText(i, 'watch_name', Array.isArray(o.watch) ? '' : o.watch, 'or a zone / actor', 'A zone (its centre) or an actor, instead of a spot')}</span>`);
+            ${fieldText(i, 'watch_name', Array.isArray(o.watch) ? (typeof o.watch[0] === 'string' ? o.watch.join(', ') : '') : o.watch, 'or actors', 'Actors to film (commas: the first alive), or a zone; the camera aims at people and vehicles only, not a spot')}</span>`);
           bits.push(fieldNum(i, 'post_speed', o.post_speed, 'Run speed', '1', 'move speed to the post, above 0 to 1 (1: a run)', 0.1));
           bits.push(fieldBool(i, 'film_free', o.film_free !== false, 'Own AI films', 'Ticked: no orders while filming, their AI turned to Watch (as the ambient press point their cameras). Unticked: held (Wait), the clip looped, turned back to Watch'));
           if (o.film_free !== false) bits.push(fieldNum(i, 'film_anchor', o.film_anchor, 'Anchor m', '1', 'put on the post and held within this many metres of it while their AI films (Ai_Anchor; the game\'s least is 1)', 0.5));
@@ -762,7 +762,10 @@ export function createMissions(ctx) {
     const f = e.target.dataset.f;
     if (k === 'watch_name') {      // 0.475: a zone or actor to film instead of a spot
       const v = e.target.value.trim();
-      if (v) o.watch = v; else if (!Array.isArray(o.watch)) delete o.watch;
+      // 0.508: names with commas: actors to film (the first alive)
+      const names = v.split(',').map((s) => s.trim()).filter(Boolean);
+      if (names.length > 1) o.watch = names; else if (v) o.watch = v;
+      else if (!Array.isArray(o.watch) || typeof o.watch[0] === 'string') delete o.watch;
       queueOutline(); edited(); return;
     }
     if (k === 'back_in' || k === 'film_free') {   // ticked is the default (left out); unticked is false
@@ -1502,7 +1505,7 @@ export function createMissions(ctx) {
   function actionWhat(a) {
     const t = a.targets || a.zones || [];
     if (a.do === 'pay') return a.amount ? `: ${money(a.amount)}` : '';
-    if (a.do === 'spawn') return a.template ? `: ${a.count || 1} x ${a.template}${a.every ? ` every ${a.every} s` : ''}` : '';
+    if (a.do === 'spawn') return a.template ? `: ${a.count || 1} x ${a.template}${a.path ? ` driving in on ${a.path}` : ''}${a.every ? ` every ${a.every} s` : ''}` : '';
     if (a.do === 'drop') return a.vehicle ? `: ${a.vehicle}` : '';
     if (a.do === 'mail') return a.id ? `: ${a.id}` : a.subject ? `: "${a.subject}"` : '';
     if (a.do === 'popup') return a.title || a.text ? `: "${a.title || a.text}"` : '';
@@ -1565,7 +1568,15 @@ export function createMissions(ctx) {
              aNum(k, 'every', a.every, 'Every (s)', 'once', 'Again after so many seconds (5 or more)', 5, 5),
              aNum(k, 'most', a.most, 'At most', '', 'How many in all', 1, 1));
       if (+a.every > 0) b.push(`<label>until ${whenPick(a.until || '', `data-a="${k}"`, zones, 'until')}</label>`);
-      b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
+      // 0.508: a drive-in, as retail's sw_sk1 SpawnVeh: a crewed vehicle made on a path, driving it
+      b.push(aText(k, 'path', a.path, 'drives in on path (optional)', 'A crewed vehicle template made on this path, the given distance from the player, and driving it one way (retail\'s drive-ins); the spot above is used if no point is found', 'path-names'));
+      if (a.path) {
+        b.push(aNum(k, 'distance', a.distance, 'From the player (m)', '150', 'Made on the path this far from the player (retail: 180 to 200)', 10, 0),
+               aNum(k, 'speed', a.speed, 'Speed', '0.5', '0.1 to 1 (retail: 0.5)', 0.1, 0.1),
+               aText(k, 'name', a.name, 'name (optional)', 'What the vehicle is called, for moments such as arrived:<name> (one vehicle)'),
+               aNum(k, 'anchor', a.anchor, 'Anchor (m)', 'none', 'Held within so many metres of where it stops (retail: 45)', 5, 1));
+        b.push(aBool(k, 'attack', a.attack === true, 'They attack', 'The vehicle also attacks the player'));
+      } else b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
     } else if (a.do === 'mail') {
       // 0.439: a mail in the PDA's inbox mid-contract (retail's Mail_Post), new or one the game has
       b.push(aText(k, 'subject', a.subject, 'subject', 'The new mail\'s subject'));
@@ -1630,7 +1641,7 @@ export function createMissions(ctx) {
     const f = e.target.dataset.f, v = e.target.value;
     if (f) {
       if (f === 'bool') {
-        if (key === 'attack' && a.do === 'spawn') { if (e.target.checked) delete a.attack; else a.attack = false; }
+        if (key === 'attack' && a.do === 'spawn' && !a.path) { if (e.target.checked) delete a.attack; else a.attack = false; }
         else if (e.target.checked) a[key] = true; else delete a[key];
       } else if (f === 'num') { if (v === '' || isNaN(+v)) delete a[key]; else a[key] = +v; }
       else if (f === 'list') {
@@ -1665,6 +1676,11 @@ export function createMissions(ctx) {
       st.actions[+k] = keep;
     }
     drawActions(); queueOutline(); edited();
+  });
+  // 0.508: a spawn given a path (or cleared) shows its drive-in fields once typed
+  $('ms-actions').addEventListener('change', (e) => {
+    const k = e.target.dataset.a;
+    if (k !== undefined && e.target.dataset.k === 'path' && st.actions[+k] && st.actions[+k].do === 'spawn') drawActions();
   });
   $('ms-actions').addEventListener('click', (e) => {
     const k = e.target.dataset.a, act = e.target.dataset.act;

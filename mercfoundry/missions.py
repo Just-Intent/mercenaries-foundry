@@ -703,8 +703,33 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 raise ValueError(f"{what}: \"template\" is who appears (template_...)")
             count = int(num(a, "count", what, 1, 1, 20))
             every, most = num(a, "every", what, 5), num(a, "most", what, 1)
-            row += (place(a, what) + f", template = {_lua_str(t)}, count = {count}, yaw = {float(num(a, 'heading', what, -360, 0, 360)):g}, "
-                    f"prefix = {_lua_str(f'{asset_id.lower()}_s{k}_')}" + (", attack = true" if a.get("attack", True) else ""))
+            dpath = a.get("path")
+            if dpath is not None:
+                # 0.508: retail's drive-in (sw_sk1 SpawnVeh: util_Mission_SpawnAlongPath,
+                # then PathMove speed 'oneway' 'closestnode', no priority): a crewed
+                # template made on its path "distance" m from the player, driving it
+                if not isinstance(dpath, str) or not name_re.fullmatch(dpath):
+                    raise ValueError(f"{what}: \"path\" is the path it drives in on")
+                vname = a.get("name")
+                if vname is not None and (not isinstance(vname, str) or not name_re.fullmatch(vname)):
+                    raise ValueError(f"{what}: \"name\" is what the vehicle is called (for moments such as arrived:<name>)")
+                if vname and (count != 1 or (every is not None and most != 1)):
+                    raise ValueError(f"{what}: a named drive-in comes once (count 1, no repeats)")
+                dspeed = f"{float(num(a, 'speed', what, 0.1, 0.5, 1)):g}"
+                row += (place(a, what) if (a.get("at") is not None or a.get("target") is not None) else "")
+                row += (f", template = {_lua_str(t)}, count = {count}, yaw = {float(num(a, 'heading', what, -360, 0, 360)):g}, "
+                        f"prefix = {_lua_str(f'{asset_id.lower()}_s{k}_')}, path = {_lua_str(dpath)}, "
+                        f"pspeed = {_lua_str(dspeed)}, "
+                        f"pdist = {float(num(a, 'distance', what, 0, 150, 1000)):g}"
+                        + (f", vname = {_lua_str(vname)}" if vname else "")
+                        + (f", anchor = {float(num(a, 'anchor', what, 1, None, 2000)):g}" if a.get("anchor") is not None else "")
+                        + (", attack = true" if a.get("attack", False) else ""))
+                if every is None:
+                    later_cbs.append(f"function foundry_Respawn{k}() foundry_SpawnStep(tFoundryActions[{k}]) end")
+                    row += f", rcb = 'foundry_Respawn{k}'"
+            else:
+                row += (place(a, what) + f", template = {_lua_str(t)}, count = {count}, yaw = {float(num(a, 'heading', what, -360, 0, 360)):g}, "
+                        f"prefix = {_lua_str(f'{asset_id.lower()}_s{k}_')}" + (", attack = true" if a.get("attack", True) else ""))
             if every is not None:
                 later_cbs.append(f"function foundry_Respawn{k}() foundry_SpawnStep(tFoundryActions[{k}]) end")
                 row += f", every = {float(every):g}, rcb = 'foundry_Respawn{k}'"
@@ -914,7 +939,8 @@ def post_markers(asset_id, doc):
             # MoveToActor ..., 3 ends facing the way the marker does
             # (sw_allies5 sets no yaw), and a yaw of 0 left Gaza's reporter
             # filming along +z
-            w, yaw = o.get("watch"), 0.0
+            # 0.508: "face", a spot the marker faces (with actors to watch)
+            w, yaw = o.get("face") or o.get("watch"), 0.0
             if isinstance(w, list) and len(w) == 3 and all(
                     isinstance(v, (int, float)) and not isinstance(v, bool) for v in w):
                 yaw = round(math.degrees(math.atan2(float(w[0]) - float(p[0]), float(w[2]) - float(p[2]))), 1)
@@ -952,9 +978,17 @@ def _post(asset_id, i, o, objectives, zone_centre):
     out += f", pspeed = {speed:g}"
     w = o.get("watch")
     at = None
-    if isinstance(w, list):
+    if isinstance(w, list) and w and all(isinstance(v, str) and v for v in w):
+        # 0.508: actors to film (the camera's attention takes actors only: people
+        # and vehicles), the first alive or the nearest alive ("watch_pick")
+        out += ", wactors = { " + ", ".join(_lua_str(v) for v in w) + " }"
+        pick = o.get("watch_pick", "first")
+        if pick not in ("first", "nearest"):
+            raise ValueError(f"objective {i}: \"watch_pick\" is \"first\" (the first alive) or \"nearest\" (alive)")
+        out += f", wpick = {_lua_str(pick)}"
+    elif isinstance(w, list):
         if not (len(w) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in w)):
-            raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone or an actor")
+            raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone, an actor or a list of actors")
         at = [float(v) for v in w]
         out += f", wmark = {_lua_str(watch_marker_name(asset_id, i))}"
     elif isinstance(w, str) and w:
@@ -962,7 +996,15 @@ def _post(asset_id, i, o, objectives, zone_centre):
         if at is None:
             out += f", wactor = {_lua_str(w)}"      # an actor: faced from where it is then
     elif w is not None:
-        raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone or an actor")
+        raise ValueError(f"objective {i}: \"watch\" is [x, y, z], a zone, an actor or a list of actors")
+    face = o.get("face")
+    if face is not None:
+        # 0.508: the way they face at the post (the post marker's yaw) when what
+        # they watch is actors
+        if not (isinstance(face, list) and len(face) == 3
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in face)):
+            raise ValueError(f"objective {i}: \"face\" is [x, y, z], a spot they face at the post")
+        at = [float(v) for v in face]
     if at is not None:
         # the way from the post to it as a heading (0 along +z, 90 along +x),
         # and an actor's yaw for it (180 - heading: missions.player_yaw)
@@ -2433,10 +2475,11 @@ local a = o.members[o.i]
 if not a then return end
 if Utility_DoesActorExist(a) then
 -- 0.487: nobody's fault (Gaza: a contract's strike cost the player IDF mood
--- and cancelled a contract): all damage within 60 m for 15 s
+-- and cancelled a contract): all damage within 60 m
 local x, y, z = Actor_GetPosition(a)
 if x then
-foundry_StrikeZone(x, z, 60, 15, true, 'strike on ' .. tostring(a))
+-- 0.508: 45 s (Gaza: deaths after the shells, from fire and falls, were charged to the player)
+foundry_StrikeZone(x, z, 60, 45, true, 'strike on ' .. tostring(a))
 foundry_StrikeNear(x, z, 'strike on ' .. tostring(a))
 end
 Actor_KillWithMortar(a)
@@ -3309,8 +3352,21 @@ end
 -- does), and what it is on logged
 -- 0.507: a line each second while filming: how far from the post (or
 -- the spot they film from), the anchor in effect, aiming or not
+-- 0.508: the actor to film: of "watch"'s list the first alive, or the nearest alive
+function foundry_PostWatch(o, a)
+if not o.wactors then return o.wmark or o.wactor end
+local best, bd = nil, nil
+for i, w in ipairs(o.wactors) do
+if Utility_DoesActorExist(w) and Actor_IsAlive(w) then
+if o.wpick ~= 'nearest' then return w end
+local d = Utility_GetDistanceBetweenActors(a, w)
+if d and (not bd or d < bd) then best, bd = w, d end
+end
+end
+return best
+end
 function foundry_PostLook(a, o, j)
-local t = o.wmark or o.wactor
+local t = foundry_PostWatch(o, a)
 local where = foundry_PostM(foundry_PostD2(a, foundry_PostSpot(o, j))) .. ' m from '
   .. (o.spot and o.spot[j] and 'where he stalled' or 'the post') .. ', '
   .. (o.anch and o.anch[j] and ('anchored ' .. o.anchor .. ' m (strength ' .. o.astr .. ')')
@@ -3321,11 +3377,18 @@ foundry_Note(o.name .. ': ' .. a .. ' ' .. where .. 'NOT aiming: nothing to aim 
              .. (Foundry_AiLookAt and '' or ': needs Foundry Console (Foundry_AiLookAt)'))
 return
 end
-local on, kind, h, want = Foundry_AiLookAt(a, t)
+local on, kind, h, want, what = Foundry_AiLookAt(a, t)
 local d = Utility_GetDistanceBetweenActors and Utility_GetDistanceBetweenActors(a, t)
+-- 0.508: what the attention is on when it isn't the target (by name), or
+-- why the command did nothing
+local on_what = ''
+if not on then
+if kind then on_what = ', his attention on ' .. tostring(what)
+else on_what = ', not done: ' .. tostring(what) end
+end
 foundry_Note(o.name .. ': ' .. a .. ' ' .. where .. (on and 'aiming at ' or 'NOT aiming at ') .. t .. ' (attention type '
              .. tostring(kind) .. ', handle ' .. tostring(h) .. ', wanted ' .. tostring(want) .. ', distance '
-             .. foundry_Tenths(d) .. ' m)')
+             .. foundry_Tenths(d) .. ' m)' .. on_what)
 o.lookOn = on
 end
 -- 0.507: anchored at the post: put on it (when 1 to 6 m off; not a spot
@@ -4481,6 +4544,7 @@ end
 -- seconds until its "until" moment (or "most" in all), each attacking.
 function foundry_SpawnStep(a)
 if a.stopped or bFoundryOver then return end
+if a.path then return foundry_DriveIn(a) end
 local x, y, z = foundry_At(a)
 if x then
 for n = 1, a.count do
@@ -4490,6 +4554,49 @@ a.made = a.made + 1
 local sName = a.prefix .. iFoundrySpawned
 Mission_Spawn(a.template, sName, x + n * 1.5, y, z, a.yaw)
 if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0', 'hiPri') end
+end
+end
+if a.every and not a.stopped then Event_RelativeTimer(a.rcb, 'b', a.every) end
+end
+-- 0.508: a drive-in as retail's sw_sk1 SpawnVeh: the crewed template made on
+-- its path "distance" m from the player (Utility_GetDistantSpawnPointOnPath,
+-- util_Mission_SpawnAlongPath), then PathMove speed 'oneway' 'closestnode' with
+-- no priority, kept awake, watched (foundry_DriveStart). No point found: its
+-- "at"/"target" if given, else tried again in 3 s (retail's DelayedAPCSpawn).
+function foundry_DriveIn(a)
+local px, py, pz = Actor_GetPosition('player0')
+local res, x, y, z, yaw = nil, nil, nil, nil, nil
+if px then res, x, y, z, yaw = Utility_GetDistantSpawnPointOnPath(a.path, px, py, pz, a.pdist) end
+local where = 'on ' .. a.path .. ', ' .. a.pdist .. ' m from the player'
+if not res then
+x, y, z = foundry_At(a)
+yaw = a.yaw
+where = 'at its spot (no point on ' .. a.path .. ' ' .. a.pdist .. ' m from the player)'
+end
+if not x then
+a.tries = (a.tries or 0) + 1
+foundry_Note('drive-in ' .. a.template .. ': no point on ' .. a.path .. ' ' .. a.pdist .. ' m from the player'
+             .. (a.tries < 20 and ', again in 3 s' or ', given up'))
+if a.tries < 20 then Event_RelativeTimer(a.rcb, 'b', 3.0) end
+return
+end
+for n = 1, a.count do
+if a.most and a.made >= a.most then a.stopped = true break end
+iFoundrySpawned = iFoundrySpawned + 1
+a.made = a.made + 1
+local sName = a.vname or (a.prefix .. iFoundrySpawned)
+local v = Mission_Spawn(a.template, sName, x + (n - 1) * 6, y, z, yaw or a.yaw)
+if type(v) == 'string' then sName = v end
+if not Utility_DoesActorExist(sName) then
+foundry_Note('drive-in ' .. a.template .. ': NOT made ' .. where)
+else
+Utility_SetSporeAllowHibernation(sName, false)
+local h = Ai_CommandQueue(sName, 'PathMove', a.path, a.pspeed, 'oneway', 'closestnode')
+if h and tFoundryArriveCb[sName] then Event_AiCommandStatus(tFoundryArriveCb[sName], 'b', sName, h, 3) end
+foundry_Note('drive-in: ' .. sName .. ' (' .. a.template .. ') made ' .. where .. ' at (' .. foundry_Tenths(x) .. ', '
+             .. foundry_Tenths(z) .. '), PathMove ' .. a.path .. ' ' .. a.pspeed .. ' oneway closestnode, no priority')
+foundry_DriveStart(sName, h, 'drive-in ' .. a.path, a.anchor)
+if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0') end
 end
 end
 if a.every and not a.stopped then Event_RelativeTimer(a.rcb, 'b', a.every) end
