@@ -364,7 +364,7 @@ def _is_skipped(piece, skip, tol=0.02):
         tuple(max(q[a] for q in piece.positions) for a in range(3))
     return any(k == n and all(abs(x - y) <= tol for x, y in zip(b, box)) for k, b in skip)
 
-MAX_OWN_BOXES = 64
+MAX_OWN_BOXES = 256       # retail's largest model: 233 over two shapes
 
 
 def _to_root(root):
@@ -420,7 +420,11 @@ def _boxes_collision(mr, sr, boxes, where):
         for ax in axes:
             rows += list(direction((-ax[0], ax[1], -ax[2])))
         out.append((point((-centre[0], centre[1], -centre[2])), half, tuple(rows)))
-    return collision.new_block(material, name_hash(m.joints[0].name), out), len(out)
+    joint = name_hash(m.joints[0].name)
+    # as retail: up to 24 boxes plain, more with a search tree (kind 3, CMOP)
+    if len(out) >= collision.TREE_FROM:
+        return collision.new_tree_block(material, joint, out), len(out)
+    return collision.new_block(material, joint, out), len(out)
 
 
 def _mesh_collision(mr, sr, where, most=None, skip=()):

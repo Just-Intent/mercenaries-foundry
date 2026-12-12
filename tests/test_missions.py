@@ -919,6 +919,7 @@ class MissionTests(unittest.TestCase):
         lua = missions.objectives_script("sw_china30", doc, lambda squad: members[squad])
         self.assertEqual(luacheck.check(lua), [])
         self.assertIn("act = 'follow', enc = false, squad = 'idf_apache1, idf_apache2', target = 'player0', "
+                      "park = true, ring1 = 10, ring2 = 20, resume = 30, catch = 150, nmembers = 2, "
                       "members = { 'idf_apache1', 'idf_apache2' }", lua)
         self.assertIn("target = 'pij_transport'", lua)
         self.assertIn("act = 'board', enc = 'camp', squad = 'Captives', vehicle = 'pij_transport', seat = 'passenger', "

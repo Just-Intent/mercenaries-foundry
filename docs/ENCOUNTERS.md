@@ -268,6 +268,18 @@ The generated script also handles:
     node, `'closestnode'`, as retail's drive-ins; `"anchor"`: metres a vehicle is held within where it stops, `true` for
     retail's 45, Ai_Anchor).
   - `follow`: their standing behaviour (0.396: `Ai_CommandClearAll`, then `Ai_CommandDefault(..., 'Follow', "target")`, as retail's followers), the player (`player0`, the default) or any named actor, a vehicle included: wingmen, a convoy.
+    0.511 (The Exchange: the PIJ escort's jeeps and bikes circled the player, then were lost): a ground vehicle following
+    (`"park"`, default true; not people or aircraft) follows at its own distance across `"ring"` ([10, 20] m: the first named
+    nearest, the last farthest; retail's follow takes a distance, follow.lua's nDistance); within that distance (+8 m) of the
+    target while the target moves under 2 m/s it parks: Ai_CommandClearAll and Ai_Anchor 3 m where it stands, no re-path,
+    until the target is `"resume"` m off (default 30). It's kept awake (Utility_SetSporeAllowHibernation false); a follow
+    standing still 5 s more than 15 m past its distance is given again, as when the player gets in or out of a vehicle;
+    more than `"catch_up"` m behind (default 150; false: never) it's put on the target's own route where the target was
+    60 to 120 m back (a road it drove; the route kept every 2 s, 3 minutes) and follows from there. Log: "follow: <v>
+    following <t> at <m> m (...)", "parked at <m> m from <t> (<t> at <s> m/s)", "resuming (<t> <m> m off)",
+    "follow given again: standing <m> m from <t> for 5 s | the player got in a vehicle | got out", "caught up: <m> m
+    behind <t>, put on its route at (x, z), <m> m back", "LOST: gone from the world (despawned or removed) | destroyed".
+    Editor: the follow order's Vehicles park round it, ring, resume and bring-up distances.
   - `board`: `Ai_CommandQueue(..., 'Operate', "vehicle", "seat")`, `"seat"` `passenger` (default), `driver` or `gunner` (retail's way into a vehicle); `exit`: `Ai_Command(..., 'Exit')`.
   - `strike`: each target blown up in turn (`Actor_KillWithMortar`: the explosion, then it's destroyed), `"spacing"` seconds apart (default 1), after the order's `"delay"`.
   - `"faction"` on any order: its members change sides first (`Ai_SetFaction`), so a friendly party can turn on the player without costing that faction's mood (killing them then counts against the new faction).

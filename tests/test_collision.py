@@ -102,9 +102,30 @@ class CollisionTests(unittest.TestCase):
         self.assertAlmostEqual(max(c[0] for c in corners) - min(c[0] for c in corners), 4, places=5)
         self.assertAlmostEqual(max(c[2] for c in corners) - min(c[2] for c in corners), 2, places=5)
         self.assertAlmostEqual(sum(c[2] for c in corners) / 8, -1, places=5)
-        for bad in ([], [[0, 0, 0, 1, 1]], [[0, 0, 0, 0, 1, 1]], [[0, 0, 0, 1, 1, "x"]], [[0, 0, 0, 1, 1, 1]] * 65, None):
+        for bad in ([], [[0, 0, 0, 1, 1]], [[0, 0, 0, 0, 1, 1]], [[0, 0, 0, 1, 1, "x"]], [[0, 0, 0, 1, 1, 1]] * 257, None):
             with self.assertRaises(ValueError):
                 _boxes_collision(mr, sr, bad, "models/house.new.json")
+
+    def test_own_boxes_tree(self):
+        # 0.510: 25 boxes or more get retail's kind-3 shape with a CMOP tree
+        # (sinf, CBOX, CMOP; cinf 1 shape, 1 box shape, 1 tree, the boxes, the
+        # tree's size), and every box is found by the tree at its centre
+        from mercfoundry.modbuild.models import _boxes_collision
+        mr = model_record("block", [joint("root", (0, 0, 0, 1), (0, 0, 0), "")])
+        sr = segments_record([segm(QUAD, [0, 1, 2, 3], "root")])
+        boxes = [[x * 3, 0, z * 3, x * 3 + 2, 4, z * 3 + 2] for x in range(6) for z in range(5)]
+        block, n = _boxes_collision(mr, sr, boxes, "models/block.new.json")
+        items = list(ucfb.iter_chunks(block))
+        self.assertEqual(struct.unpack_from("<7H", items[0][1]), (1, 1, 1, 30, 0, 0, 0))
+        self.assertEqual(len(items[0][1]), 18)
+        self.assertEqual([t for t, _ in ucfb.iter_chunks(items[1][1])], [b"sinf", b"CBOX", b"CMOP"])
+        (shape,) = collision.parse(block)
+        self.assertEqual((shape.kind, len(shape.boxes), shape.has_tree), (3, 30, True))
+        tree = dict(ucfb.iter_chunks(items[1][1]))[b"CMOP"]
+        for i, b in enumerate(shape.boxes):
+            self.assertIn(i, cmop.query(tree, b.centre, 0.5))
+        few, _ = _boxes_collision(mr, sr, boxes[:24], "models/block.new.json")
+        self.assertFalse(collision.parse(few)[0].has_tree)
 
     def test_simplify_mesh(self):
         # 0.400: "collision": "mesh" keeps retail's size (404 triangles at

@@ -804,6 +804,47 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, actions=[{"when": "start", "do": "zones", "zones": ["z"], "guards": True}]))
 
+    def test_vehicle_follow_parks_resumes_catches_up(self):
+        """0.511: vehicles following park round the target, resume when it's
+        off, are brought up on its route when far behind, and losses are logged."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["jeep1", "moto1"], "do": "follow", "target": "transport"}]}
+        scripts, world = build(doc)
+        world.actors |= {"jeep1", "moto1", "transport"}
+        world.vehicles.update({"jeep1": "TYPE_VEHICLE_CAR_GENERAL", "moto1": "TYPE_VEHICLE_CAR_GENERAL",
+                               "transport": "TYPE_VEHICLE_CAR_GENERAL"})
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"transport": (0.0, 0.0, 0.0), "jeep1": (40.0, 0.0, 0.0), "moto1": (50.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)                                     # the transport stands; they're far: following
+        g.positions.update({"jeep1": (8.0, 0.0, 0.0), "moto1": (0.0, 0.0, 15.0)})
+        g.advance(3)                                     # close in: parked
+        for x in range(10, 400, 20):                     # the transport drives off east, they stay
+            g.positions["transport"] = (float(x), 0.0, 0.0)
+            g.advance(1)
+        g.advance(6)
+        steps = " | ".join(g.notes)
+        for s in ("follow: jeep1 following transport at 10 m (TYPE_VEHICLE_CAR_GENERAL; parks there when transport "
+                  "is under 2 m/s, resumes past 30 m, brought up from 150 m behind)",
+                  "follow: moto1 following transport at 20 m",
+                  "follow: jeep1 parked at 8 m from transport (transport at 0 m/s)",
+                  "follow: moto1 parked at 15 m from transport",
+                  "follow: jeep1 resuming (transport 42 m off)",
+                  "follow: jeep1 follow given again: standing 142 m from transport for 5 s",
+                  "follow: jeep1 caught up: "):
+            self.assertIn(s, steps)
+        self.assertIn("m back", steps.split("follow: jeep1 caught up: ")[1].split(" | ")[0])
+        g.removed.add("moto1")
+        g.advance(2)
+        self.assertIn("follow: moto1 LOST: gone from the world (despawned or removed)", " | ".join(g.notes))
+        # ("park": false keeps the old follow; a ring inside out is refused)
+        self.assertNotIn("park = true", build(dict(doc, orders=[dict(doc["orders"][0], park=False)]))[0][name_hash("sw_sk30")]
+                         .split("tFoundryOrders")[1].split("}")[0])
+        with self.assertRaises(ValueError):
+            build(dict(doc, orders=[dict(doc["orders"][0], ring=[20, 10])]))
+        with self.assertRaises(ValueError):
+            build(dict(doc, orders=[dict(doc["orders"][0], resume=15)]))
+
     def test_informants_mechanics(self):
         """0.504: a bonus with no target kept to the end unless lost; an escape
         ignored for a captive driven through; a spotted watch that waits for an

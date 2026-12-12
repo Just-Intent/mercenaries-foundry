@@ -1405,7 +1405,18 @@ export function createMissions(ctx) {
         <select data-o="${k}" data-k="target_squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
           `<option ${s === o.target_squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
     }
-    if (o.do === 'follow') bits.push(oText(k, 'target', o.target, 'Who to follow (player0)'));
+    if (o.do === 'follow') {
+      bits.push(oText(k, 'target', o.target, 'Who to follow (player0)'));
+      // 0.511: vehicles park round the target and are never lost
+      bits.push(`<label title="Vehicles gather round the target and stop when it stops, instead of circling it; one left far behind is brought up on its route"><input data-o="${k}" data-k="park" data-f="bool" type="checkbox" ${o.park !== false ? 'checked' : ''}> Vehicles park round it</label>`);
+      if (o.park !== false) {
+        const ring = Array.isArray(o.ring) ? o.ring : [];
+        bits.push(oNum(k, 'ring_near', ring[0], 'Ring from (m)', '10', 'The nearest follower stops this far from the target', 1),
+                  oNum(k, 'ring_far', ring[1], 'to (m)', '20', 'The farthest follower stops this far from the target (the others between)', 1),
+                  oNum(k, 'resume', o.resume, 'Resume past (m)', '30', 'Parked ones follow again once the target is this far off', 5),
+                  oNum(k, 'catch_up', o.catch_up === false ? '' : o.catch_up, 'Bring up from (m)', '150', 'One this far behind is put on the target\'s route 60 to 120 m back', 10));
+      }
+    }
     if (o.do === 'board') {
       bits.push(oText(k, 'vehicle', o.vehicle, 'Vehicle name', 'The vehicle they get into'));
       bits.push(`<label>Seat <select data-o="${k}" data-k="seat" data-f="text">${['passenger', 'driver', 'gunner'].map((s) =>
@@ -1452,7 +1463,13 @@ export function createMissions(ctx) {
     const f = e.target.dataset.f;
     if (f) {
       const v = e.target.value;
-      if (f === 'bool') { if (e.target.checked) o[key] = true; else delete o[key]; }
+      if (f === 'bool' && key === 'park') { if (e.target.checked) delete o.park; else o.park = false; }
+      else if (f === 'bool') { if (e.target.checked) o[key] = true; else delete o[key]; }
+      else if (f === 'num' && (key === 'ring_near' || key === 'ring_far')) {
+        const ring = Array.isArray(o.ring) ? o.ring.slice() : [10, 20];
+        ring[key === 'ring_near' ? 0 : 1] = v === '' || isNaN(+v) ? (key === 'ring_near' ? 10 : 20) : +v;
+        if (ring[0] === 10 && ring[1] === 20) delete o.ring; else o.ring = ring;
+      }
       else if (f === 'num') { if (v === '' || isNaN(+v)) delete o[key]; else o[key] = +v; }
       else if (f === 'list') {
         const l = v.split(',').map((s) => s.trim()).filter(Boolean);

@@ -384,6 +384,27 @@ def new_block(material: int, joint: int, boxes, kind: int = GENERATED_KIND) -> b
     return add_box_shape(ucfb.pack_children([(b"cinf", cinf)]), material, joint, boxes, kind)
 
 
+# retail: box shapes without a tree hold 1 to 24 boxes (5 of 1,281 more);
+# from 25 on they're kind 3 with a CMOP tree (1,428 shapes, up to 233 boxes)
+TREE_FROM = 25
+
+
+def new_tree_block(material: int, joint: int, boxes) -> bytes:
+    """0.510: a collision block of one kind-3 box shape with its CMOP search
+    tree, laid out as retail's (sinf, CBOX, CMOP; cinf: 1 shape, 1 box shape,
+    1 tree, the boxes, then the tree's size). boxes: [(centre, half[, rows])]
+    in the joint's space."""
+    from . import cmop
+    cbox = b"".join(pack_box(material, *box) for box in boxes)
+    sinf = struct.pack("<4I", material, joint, 3 | len(boxes) << 16, 0)
+    shapes = parse(ucfb.pack_chunk(b"shap", ucfb.pack_children([(b"sinf", sinf), (b"CBOX", cbox)])))
+    tree = cmop.build([_bounds(b.corners()) for b in shapes[0].boxes])
+    shap = ucfb.pack_children([(b"sinf", sinf), (b"CBOX", cbox), (b"CMOP", tree)])
+    items = [(b"cinf", struct.pack("<7H", 1, 1, 1, len(boxes), 0, 0, 0)), (b"shap", shap)]
+    items[0] = (b"cinf", _cinf_tail(items[0][1], items))
+    return ucfb.pack_children(items)
+
+
 def _cinf_tail(cinf: bytes, items) -> bytes:
     """Recompute cinf's optional mesh totals and tree size from the shapes."""
     verts = tris = tree = 0

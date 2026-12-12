@@ -1745,6 +1745,28 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
                 raise ValueError(f"{what}: \"target\" is the actor to follow (default player0)")
             row += f", target = {_lua_str(target)}"
+            # 0.511: vehicles park round the target and never get lost (The
+            # Exchange: an escort circled the player, then was gone)
+            park = o.get("park", True)
+            if park not in (True, False):
+                raise ValueError(f"{what}: \"park\" is true (vehicles park round the target; the default) or false")
+            if park:
+                ring = o.get("ring", [10, 20])
+                if (not isinstance(ring, list) or len(ring) != 2
+                        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in ring)
+                        or not 3 <= ring[0] <= ring[1] <= 100):
+                    raise ValueError(f"{what}: \"ring\" is [nearest, farthest] metres round the target (3 to 100)")
+                resume = o.get("resume", 30)
+                if not isinstance(resume, (int, float)) or isinstance(resume, bool) or not 5 <= resume <= 300:
+                    raise ValueError(f"{what}: \"resume\" is metres (5 to 300): the target this far off, a parked one follows again")
+                if resume <= ring[1]:
+                    raise ValueError(f"{what}: \"resume\" ({resume} m) must be beyond the ring ({ring[1]} m)")
+                catch = o.get("catch_up", 150)
+                if catch is not False and (not isinstance(catch, (int, float)) or isinstance(catch, bool) or catch < resume + 20):
+                    raise ValueError(f"{what}: \"catch_up\" is metres behind before it's brought up behind the target "
+                                     f"(more than \"resume\" + 20), or false")
+                row += (f", park = true, ring1 = {float(ring[0]):g}, ring2 = {float(ring[1]):g}, resume = {float(resume):g}, "
+                        f"catch = {float(catch) if catch is not False else 0:g}, nmembers = {len(members)}")
         if o.get("target_squad") is not None and act != "attack":
             raise ValueError(f"{what}: \"target_squad\" is for \"attack\"")
         if o.get("target") is not None and act not in ("attack", "follow"):
@@ -2323,7 +2345,8 @@ foundry_DriveStart(a, h, 'path ' .. o.to .. ' (looping)', nil)
 -- deliver verb): a queued Follow ended and the wingmen went their own way
 elseif o.act == 'follow' then
 Ai_CommandClearAll(a)
-Ai_CommandDefault(a, 'Follow', o.target, 'medPri')
+-- 0.511: a vehicle parks round its target (foundry_FollowTick)
+if not (o.park and foundry_FollowStart(o, a, j)) then Ai_CommandDefault(a, 'Follow', o.target, 'medPri') end
 elseif o.act == 'board' then Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')
 elseif o.act == 'exit' then Ai_Command(a, 'Exit', 'hiPri')
 end
@@ -4556,6 +4579,136 @@ if tFoundryZoneAt[z] ~= 'in' or bFoundryOver then return end
 tFoundryZoneAt[z] = 'out'
 foundry_Note('player left ' .. tostring(z))
 Event_ActorInBoundary('foundry_ZoneIn', 'b', 'player0', z, true)
+end
+-- 0.511: vehicles following park round the target (The Exchange: the PIJ
+-- escort's jeeps and bikes circled the player, then were lost). Each one
+-- follows at its own distance across the ring (retail's follow takes one:
+-- follow.lua's nDistance); within that of the target with the target under
+-- 2 m/s it parks (Ai_CommandClearAll, Ai_Anchor 3 m where it stands) until the
+-- target is "resume" m off. Kept awake; a follow that stalls far behind is
+-- given again, as is one when the player gets in or out of a vehicle; past
+-- "catch" m it's put on the target's own route (where it was 60 to 120 m back,
+-- a road it drove) and follows from there. Every change logged with its cause.
+tFoundryFollows = tFoundryFollows or {}
+tFoundryCrumbs = tFoundryCrumbs or {}
+function foundry_FollowStart(o, v, j)
+local ty = Actor_GetType(v)
+if not ty or tFoundryNotDriven[ty] or ty == 'TYPE_VEHICLE_HELICOPTER_GENERAL'
+   or ty == 'TYPE_VEHICLE_AIRPLANE_GENERAL' then return false end
+local n = o.nmembers or 1
+local dist = o.ring1
+if n > 1 then dist = o.ring1 + (o.ring2 - o.ring1) * (j - 1) / (n - 1) end
+Utility_SetSporeAllowHibernation(v, false)
+Ai_Unanchor(v)
+Ai_CommandDefault(v, 'Follow', o.target, dist, 'medPri')
+local x, y, z = Actor_GetPosition(v)
+tFoundryFollows[v] = { o = o, t = o.target, dist = dist, state = 'following', lx = x, lz = z, still = 0,
+                       pveh = foundry_FollowVehicle(o.target) }
+foundry_Note('follow: ' .. v .. ' following ' .. o.target .. ' at ' .. foundry_Tenths(dist) .. ' m (' .. tostring(ty)
+             .. '; parks there when ' .. o.target .. ' is under 2 m/s, resumes past ' .. o.resume .. ' m'
+             .. (o.catch > 0 and (', brought up from ' .. o.catch .. ' m behind') or '') .. ')')
+if not bFoundryFollowTick then bFoundryFollowTick = true Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) end
+return true
+end
+function foundry_FollowVehicle(t)
+if t == 'player0' and Utility_GetActorsVehicle then return tostring(Utility_GetActorsVehicle('player0')) end
+return ''
+end
+function foundry_FollowDist(x, z, x2, z2)
+if not (x and x2) then return 0 end
+return foundry_Root((x - x2) * (x - x2) + (z - z2) * (z - z2))
+end
+function foundry_FollowGo(v, f, why)
+Ai_Unanchor(v)
+Ai_CommandClearAll(v)
+Ai_CommandDefault(v, 'Follow', f.t, f.dist, 'medPri')
+f.state, f.still = 'following', 0
+foundry_Note('follow: ' .. v .. ' ' .. why)
+end
+-- the target's route: where it was each 2 s (the last 90), and its speed
+function foundry_FollowCrumbs()
+for t, c in pairs(tFoundryCrumbs) do
+local x, y, z = Actor_GetPosition(t)
+if x then
+local last = c.pts[table.getn(c.pts)]
+c.speed = last and foundry_FollowDist(x, z, last[1], last[3]) / c.age or 0
+c.age = c.age + 1
+if not last or c.age >= 2 then
+table.insert(c.pts, { x, y, z })
+if table.getn(c.pts) > 90 then table.remove(c.pts, 1) end
+c.age = 1
+end
+end
+end
+end
+function foundry_FollowTick()
+local any = false
+for v, f in pairs(tFoundryFollows) do
+if not tFoundryCrumbs[f.t] then tFoundryCrumbs[f.t] = { pts = {}, age = 1, speed = 0 } end
+end
+foundry_FollowCrumbs()
+for v, f in pairs(tFoundryFollows) do
+any = true
+if bFoundryOver then
+tFoundryFollows[v] = nil
+elseif not Utility_DoesActorExist(v) then
+foundry_Note('follow: ' .. v .. ' LOST: gone from the world (despawned or removed)')
+tFoundryFollows[v] = nil
+elseif not Actor_IsAlive(v) then
+foundry_Note('follow: ' .. v .. ' LOST: destroyed')
+tFoundryFollows[v] = nil
+elseif not Utility_DoesActorExist(f.t) then
+if not f.notarget then f.notarget = true foundry_Note('follow: ' .. v .. ': ' .. f.t .. ' is gone, waiting') end
+else
+f.notarget = nil
+local tx, ty, tz = Actor_GetPosition(f.t)
+local x, y, z = Actor_GetPosition(v)
+local d = foundry_FollowDist(x, z, tx, tz)
+local c = tFoundryCrumbs[f.t]
+local tspeed = c and c.speed or 0
+local pveh = foundry_FollowVehicle(f.t)
+if f.state == 'parked' then
+if d > f.o.resume then foundry_FollowGo(v, f, 'resuming (' .. f.t .. ' ' .. foundry_Tenths(d) .. ' m off)') end
+elseif tspeed < 2 and d <= f.dist + 8 then
+Ai_CommandClearAll(v)
+Ai_Anchor(v, 3, 1)
+f.state = 'parked'
+foundry_Note('follow: ' .. v .. ' parked at ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (' .. f.t .. ' at '
+             .. foundry_Tenths(tspeed) .. ' m/s)')
+elseif f.o.catch > 0 and d > f.o.catch then
+-- brought up on the target's route, 60 to 120 m back (the newest such point)
+local put = nil
+local pts = c and c.pts or {}
+for k = table.getn(pts), 1, -1 do
+local q = pts[k]
+local qd = foundry_FollowDist(q[1], q[3], tx, tz)
+if qd >= 60 and qd <= 120 then put = q break end
+end
+if put then
+Actor_SetPosition(v, put[1], put[2] + 0.5, put[3])
+foundry_FollowGo(v, f, 'caught up: ' .. foundry_Tenths(d) .. ' m behind ' .. f.t .. ', put on its route at ('
+                 .. foundry_Tenths(put[1]) .. ', ' .. foundry_Tenths(put[3]) .. '), '
+                 .. foundry_Tenths(foundry_FollowDist(put[1], put[3], tx, tz)) .. ' m back')
+elseif not f.nocrumb then
+f.nocrumb = true
+foundry_Note('follow: ' .. v .. ' ' .. foundry_Tenths(d) .. ' m behind ' .. f.t
+             .. ', no point of its route 60 to 120 m back yet (it has to drive there first)')
+end
+else
+f.nocrumb = nil
+local moved = foundry_FollowDist(x, z, f.lx, f.lz)
+if d > f.dist + 15 and moved < 1 then f.still = f.still + 1 else f.still = 0 end
+if f.still >= 5 then
+foundry_FollowGo(v, f, 'follow given again: standing ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' for 5 s')
+elseif pveh ~= f.pveh then
+foundry_FollowGo(v, f, 'follow given again: the player ' .. (pveh == 'nil' and 'got out' or 'got in a vehicle'))
+end
+end
+f.pveh = pveh
+f.lx, f.lz = x, z
+end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) else bFoundryFollowTick = false end
 end
 -- 0.509: guarded ground, as retail's sw_sk2, each step logged
 tFoundryGuarded = tFoundryGuarded or {}
