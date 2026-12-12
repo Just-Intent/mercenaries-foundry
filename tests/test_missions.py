@@ -929,14 +929,14 @@ class MissionTests(unittest.TestCase):
                       "members = { 'idf_apache1', 'idf_apache2' }", lua)
         self.assertIn("target = 'pij_transport'", lua)
         self.assertIn("act = 'board', enc = 'camp', squad = 'Captives', vehicle = 'pij_transport', seat = 'passenger', "
-                      "members = { 'C1', 'C2' }", lua)
+                      "members = foundry_Sub({  }, { { 'camp', 'Captives', { 'C1', 'C2' } } })", lua)
         self.assertIn("to = 'corridor', speed = '0.6', oneway = true", lua)
         self.assertEqual(missions._anchor_field({"anchor": True}, "x"), ", anchor = 45")
         self.assertEqual(missions._anchor_field({"anchor": 30}, "x"), ", anchor = 30")
         self.assertEqual(missions._anchor_field({}, "x"), "")
         with self.assertRaises(ValueError):
             missions._anchor_field({"anchor": -1}, "x")
-        self.assertIn("act = 'attack', enc = 'camp', squad = 'Meet', faction = 'nk', members = { 'M1' }", lua)
+        self.assertIn("act = 'attack', enc = 'camp', squad = 'Meet', faction = 'nk', members = foundry_Sub({  }, { { 'camp', 'Meet', { 'M1' } } })", lua)
         self.assertIn("act = 'strike', enc = false, squad = 'barracks1, jammer', spacing = 1.5, scb = 'foundry_Strike9', "
                       "members = { 'barracks1', 'jammer' }, delay = 4", lua)
         self.assertIn("function foundry_Strike9() foundry_StrikeStep(tFoundryOrders[9]) end", lua)
@@ -989,7 +989,7 @@ class MissionTests(unittest.TestCase):
         self.assertIn("{ when = 'start', act = 'hold', enc = 'camp', squad = 'Guards' }", lua)
         self.assertIn("{ when = 'done', after = 'foundry1', act = 'attack', enc = 'camp', squad = 'Guards' }", lua)
         self.assertIn("{ when = 'zone', zone = 'ridge', act = 'path', enc = 'camp', squad = 'Patrol', to = 'foundry_path1', "
-                      "speed = '1.0', pargs = { 'loop', 'closestnode', 'hiPri' }, members = { 'P1' } }", lua)
+                      "speed = '1.0', pargs = { 'loop', 'closestnode', 'hiPri' }, members = foundry_Sub({  }, { { 'camp', 'Patrol', { 'P1' } } }) }", lua)
         # retail's own verbs
         self.assertIn("Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')", lua)

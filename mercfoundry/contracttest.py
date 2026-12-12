@@ -100,6 +100,7 @@ class BuildWorld:
         self.emails = {}            # mail id (lower) -> (subject key, body key)
         self.known = False          # the layers were read (else every name exists)
         self.vehicles = {}          # 0.501: name (lower) -> the game's Actor_GetType, from objectType
+        self.crews = {}             # 0.518: name (lower) -> [(seat, template)]: its RiderOccupant_X, by RiderType_X
 
     @classmethod
     def read(cls, folder):
@@ -112,9 +113,13 @@ class BuildWorld:
             w.layers.add(obj["layer"].lower())
             if obj["name"]:
                 w.actors.add(obj["name"].lower())
-                kind = VEHICLE_TYPES.get(str(dict(obj.get("properties") or []).get("objectType") or "").lower())
+                props = {str(k).lower(): str(v) for k, v in obj.get("properties") or []}
+                kind = VEHICLE_TYPES.get(props.get("objecttype", "").lower())
                 if kind:
                     w.vehicles[obj["name"].lower()] = kind
+                crew = _crew(props)
+                if crew:
+                    w.crews[obj["name"].lower()] = crew
         for arc in arcs:
             with arc.path.open("rb") as f:
                 for r in arc.records:
@@ -232,6 +237,10 @@ class ContractGame(Game):
         self.dead, self.subdued, self.captured, self.verified = set(), set(), set(), set()
         self.passengers, self.removed, self.spawned = set(), set(), set()
         self.riding = {}            # 0.504: who rides in which named vehicle (ActorVehicle_GetRiderList)
+        self.seats = {}             # 0.518: a rider's seat (driver, gunner; else passenger)
+        for n in getattr(world, "crews", {}):    # 0.518: placed crewed vehicles have their crews aboard
+            if not n.startswith("template_") and n in world.actors:
+                self.seat_crew(n, n)
         self.zones = {}             # actor -> {zones it's in}
         self.near = set()           # actors the player is near
         self.positions = {}         # 0.475: actor -> (x, y, z), where a command took them
@@ -486,6 +495,7 @@ class ContractGame(Game):
                 G.removed.discard(_s(name))
                 if len(a) >= 3 and all(isinstance(v, (int, float)) for v in a[:3]):
                     G.positions[_s(name)] = (float(a[0]), float(a[1]), float(a[2]))   # 0.512: where it's made
+                G.seat_crew(_s(name), _s(template))         # 0.518: made crewed, as its template says
             return ()
 
         def read_level(name=None, *_):
@@ -521,10 +531,12 @@ class ContractGame(Game):
             "Actor_IsAlive": lambda a=None, *_: (exists(a)[0] and _s(a) not in G.dead,),
             "Actor_IsSubdued": lambda a=None, *_: (_s(a) in G.subdued,),
             "Ai_IsPassenger": lambda a=None, *_: (_s(a) in G.passengers,),
-            # 0.504: drivers, gunners, passengers: everyone riding counts as a passenger here
-            "ActorVehicle_GetRiderList": lambda v=None, *_: (
-                LuaTable(), LuaTable(),
-                LuaTable({i: w for i, w in enumerate(sorted(w for w, x in G.riding.items() if x == _s(v)), 1)})),
+            # 0.518: one list, of the seats asked for (driver, gunner, passenger), as the game's
+            # (before, three lists with everyone in the last: a drop's riders came out empty)
+            "ActorVehicle_GetRiderList": lambda v=None, d=None, g=None, p=None, *_: (
+                LuaTable({i: w for i, w in enumerate(sorted(
+                    w for w, x in G.riding.items() if x == _s(v)
+                    and truthy({"driver": d, "gunner": g}.get(G.seats.get(w, "passenger"), p))), 1)}),),
             "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else 100.0,),
             "Actor_GetMaxHitPoints": lambda *_: (100.0,),
             "Actor_IsDetectedByFaction": lambda a=None, f=None, *_: (_s(f) in G.detected,),
@@ -855,7 +867,21 @@ class ContractGame(Game):
         self.zones.setdefault(who, set()).discard(zone)
         self.pulses.append(("left", who, zone))
 
+    def seat_crew(self, vehicle, template):
+        """0.518: a vehicle made or placed with its crew (RiderOccupant_X):
+        each rider <vehicle>_crew<k>, in its seat."""
+        for k, (seat, occ) in enumerate(self.world.crews.get((template or "").lower(), ()), 1):
+            r = f"{vehicle}_crew{k}"
+            self.spawned.add(r)
+            self.riding[r] = vehicle
+            self.seats[r] = seat
+            self.passengers.add(r)
+
     def get_out(self, who):
+        if who in self.riding:          # 0.518: a seated crewman gets out by the vehicle
+            v = self.riding.pop(who)
+            self.seats.pop(who, None)
+            self.positions[who] = self.positions.get(v, (0.0, 0.0, 0.0))
         if who in self.passengers:
             self.passengers.discard(who)
             self.pulses.append(("out", who))
@@ -1207,6 +1233,19 @@ def _mail_problems(g):
             elif g.world.strings and not g.world.strings.get(key.lower()):
                 out.append(f"the mail {a[0]}'s {part} ({key}) has no text: it shows blank")
     return sorted(set(out))
+
+
+def _crew(props):
+    """0.518: who a vehicle template or placed vehicle comes with: each
+    RiderOccupant_X (not none), seated by its RiderType_X (driver, gunner,
+    passenger), A to Z."""
+    out = []
+    for c in "abcdefghijklmnopqrstuvwxyz":
+        occ = props.get(f"rideroccupant_{c}", "").strip()
+        if occ and occ.lower() != "none":
+            seat = props.get(f"ridertype_{c}", "passenger").strip().lower()
+            out.append((seat if seat in ("driver", "gunner") else "passenger", occ))
+    return out
 
 
 def _names(globals_, world, made=()):

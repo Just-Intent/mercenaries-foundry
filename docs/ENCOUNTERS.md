@@ -414,6 +414,11 @@ objective's `"foes_dead"` needs its `"expect"` (foes in all). An attack on a squ
 attack that found the squad all down goes on when someone joins it. A `"spawn"` without `"path"` takes `"squad"`
 too. Retail's form for a crewed lorry (sw_sk1 SpawnAPC): an empty squad, a crewed template made on its path (a
 drive-in) and a drop on it with `"squad"`.
+0.518: squad orders (`exit`, `board`, `path`, `follow`, and an order with `"faction"`) read the squad as it runs too,
+so `{"do": "exit", "squad": "enc:Lorry1"}` reaches the riders a drop counted, even if the lorry stalls before it
+lands. The contract sim (`mod test-contracts`) seats a vehicle's crew as the game does: each `RiderOccupant_X` (not
+none) in its seat by `RiderType_X` (driver, gunner, else passenger), as `<vehicle>_crew<k>`, for vehicles made by
+Mission_Spawn and placed ones; ActorVehicle_GetRiderList gives one list of the seats asked for, as the game's.
 
 `"distance_log"` (0.514, a mission key): `{"squads": ["encounter:squad", ...], "to": ..., "every": 5}`. Every "every" seconds (1 to 60), for each listed squad that is up (a wave's once it has arrived), the log gets "distance: enc:squad, N alive, nearest X m, farthest Y m from <to>; moving M of N (over 0.5 m/s), <first member> S m/s", and "none alive" once when they're all down. "to" is a point set (`"A"`, of the first squad's encounter, or `"encounter:A"`; the build puts in its middle), an actor's name, or `[x, z]`. For a playtest: standing or advancing.
 

@@ -519,6 +519,43 @@ class ContractTestTests(unittest.TestCase):
             missions.objectives_script("sw_sk30", dict(doc, objectives=[{"type": "destroy", "text": "K", "squads": ["enc1:Lorry1"]}]),
                                        lambda n: members[n], [], lambda z: [1.0, 2.0, 3.0])
 
+    def test_crewed_spawn_drop_into_an_empty_squad(self):
+        """0.518: retail's SpawnAPC form in the sim: a template's crew is seated
+        as it's made (RiderOccupant_X by RiderType_X), the drop puts the
+        passengers in an empty squad, an exit order on that squad reaches them,
+        and a destroy with "expect" counts them."""
+        doc = {"objectives": [{"type": "destroy", "text": "Kill them", "squads": ["enc1:Lorry1"], "expect": 3}],
+               "actions": [{"when": "start", "do": "spawn", "template": "template_lorry", "path": "inpath",
+                            "name": "lorry1"},
+                           {"when": "start", "delay": 1, "do": "drop", "vehicle": "lorry1", "path": "inpath",
+                            "squad": "enc1:Lorry1", "node": "A"}],
+               "orders": [{"when": "start", "delay": 2, "squad": "enc1:Lorry1", "do": "exit"}]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: [], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.paths.add("inpath")
+        world.crews["template_lorry"] = [("driver", "template_d"), ("passenger", "template_s"),
+                                         ("passenger", "template_s"), ("gunner", "template_g")]
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(6)
+        notes = " | ".join(g.notes)
+        for s in ("driver lorry1_crew1, gunners 1 (lorry1_crew4), passengers 2 (lorry1_crew2 lorry1_crew3)",
+                  "squad: enc1:Lorry1 +lorry1_crew2 (aboard lorry1), 1 in it, 1 alive",
+                  "squad: enc1:Lorry1 +lorry1_crew3 (aboard lorry1), 2 in it, 2 alive",
+                  "order exit to enc1:Lorry1"):
+            self.assertIn(s, notes)
+        self.assertNotIn("lorry1_crew1 (aboard", notes)          # the driver isn't a rider of the drop
+        self.assertIn("act = 'exit', enc = 'enc1', squad = 'Lorry1', members = foundry_Sub({  }, { { 'enc1', 'Lorry1', {  } } })",
+                      scripts[name_hash("sw_sk30")])         # the exit order reads the squad as it runs
+        self.assertNotIn("lorry1_crew2", g.riding)               # out
+        self.assertEqual(g.riding.get("lorry1_crew1"), "lorry1")   # the driver stays
+        for r in ("lorry1_crew2", "lorry1_crew3"):
+            g.kill(r)
+        g.advance(3)
+        self.assertIn("foundry1: 2 of 3 down", " | ".join(g.notes))
+
     def test_attack_picks_a_foe_they_can_see(self):
         """0.515: "pick": "seen": the nearest foe one of them sees, else the
         nearest; picked again every 3 s; the player too with "player"."""

@@ -2200,7 +2200,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"{what}: \"faction\" is a faction name (allies, china, mafia, sk, nk, civ...)")
             row += f", faction = {_lua_str(faction.lower())}"
         if act in ("path", "follow", "board", "exit", "strike") or named or faction is not None or ", pick = true" in row:
-            row += f", members = {{ {', '.join(_lua_str(m) for m in members)} }}"
+            # 0.518: a squad's men as the mission runs (a drop's riders count from when it sets off)
+            if not named and ":" in str(o.get("squad") or ""):
+                row += f", members = {_roster_expr([], [o['squad']], squad_members)}"
+            else:
+                row += f", members = {{ {', '.join(_lua_str(m) for m in members)} }}"
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
