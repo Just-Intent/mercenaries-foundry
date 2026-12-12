@@ -357,7 +357,7 @@ GENERATED_KIND = 2
 def add_box_shape(cshp_body: bytes, material: int, joint: int, boxes, kind: int = GENERATED_KIND) -> bytes:
     """Append a box shape without a tree and update cinf counts.
 
-    boxes: [(centre, half)] in joint space."""
+    boxes: [(centre, half)] or (0.510) [(centre, half, rows)] in joint space."""
     items, pad_last = ucfb.split(cshp_body)
     if not items or items[0][0] != b"cinf":
         raise ValueError("collision block has no cinf header")
@@ -371,7 +371,7 @@ def add_box_shape(cshp_body: bytes, material: int, joint: int, boxes, kind: int 
         struct.pack_into("<H", cinf, 2, kind23 + 1)
     struct.pack_into("<H", cinf, 6, total + len(boxes))
     sinf = struct.pack("<4I", material, joint, kind | len(boxes) << 16, 0)
-    cbox = b"".join(pack_box(material, c, h) for c, h in boxes)
+    cbox = b"".join(pack_box(material, *box) for box in boxes)
     shap = ucfb.pack_children([(b"sinf", sinf), (b"CBOX", cbox)])
     items[0] = (b"cinf", bytes(cinf))
     items.append((b"shap", shap))

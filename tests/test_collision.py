@@ -82,6 +82,30 @@ class CollisionTests(unittest.TestCase):
         self.assertEqual([t for t, _ in items], [b"segm", b"cshp"])        # replaced, still last
         self.assertEqual(items[-1][1], body)
 
+    def test_own_boxes(self):
+        # 0.510: "collision": "boxes": the modder's boxes in the .glb's frame (x and z
+        # negated into the model's), on the root joint (its rest pose undone),
+        # turned by a 7th number about the box's vertical centre line
+        from mercfoundry.modbuild.models import _boxes_collision
+        mr = model_record("house", [joint("root", (0, 0, 0, 1), (0, 1, 0), "")])
+        sr = segments_record([segm(QUAD, [0, 1, 2, 3], "root"), cshp([box_shape(5, "root", [((0, 1, 0), (1, 2, 3))])], 1)])
+        block, n = _boxes_collision(mr, sr, [[0, 0, 0, 2, 3, 4], [-1, 0, -1, 1, 2, 3, 90]], "models/house.new.json")
+        self.assertEqual(n, 2)
+        (shape,) = collision.parse(block)
+        self.assertEqual((shape.material, shape.joint, len(shape.boxes)), (5, name_hash("root"), 2))
+        a, b = shape.boxes
+        corners = a.corners()
+        for k, (lo, hi) in enumerate(((-2, 0), (-1, 2), (-4, 0))):     # x, z negated; y less the root's 1 m
+            self.assertAlmostEqual(min(c[k] for c in corners), lo, places=5)
+            self.assertAlmostEqual(max(c[k] for c in corners), hi, places=5)
+        corners = b.corners()       # 2 x 2 x 4 m turned 90 degrees: 4 m along x, 2 m along z
+        self.assertAlmostEqual(max(c[0] for c in corners) - min(c[0] for c in corners), 4, places=5)
+        self.assertAlmostEqual(max(c[2] for c in corners) - min(c[2] for c in corners), 2, places=5)
+        self.assertAlmostEqual(sum(c[2] for c in corners) / 8, -1, places=5)
+        for bad in ([], [[0, 0, 0, 1, 1]], [[0, 0, 0, 0, 1, 1]], [[0, 0, 0, 1, 1, "x"]], [[0, 0, 0, 1, 1, 1]] * 65, None):
+            with self.assertRaises(ValueError):
+                _boxes_collision(mr, sr, bad, "models/house.new.json")
+
     def test_simplify_mesh(self):
         # 0.400: "collision": "mesh" keeps retail's size (404 triangles at
         # most): a dense 40 x 40 m bumpy sheet (3,200 triangles) comes down

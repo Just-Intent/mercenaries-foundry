@@ -189,11 +189,18 @@ def _new_models(data, folder, result):
                 all_lods |= p.lod_mask
             ns = model.set_lod_masks(ns, all_lods)
         keep_base_collision = str(spec_doc.get("collision") or "").lower() == "base"
-        if spec_doc.get("collision") not in (None, "base", "fitted", "mesh"):
+        if spec_doc.get("collision") not in (None, "base", "fitted", "mesh", "boxes"):
             raise ValueError(f"{where}: \"collision\" is \"base\" (keep the base model's), \"fitted\" "
-                             f"(boxes fitted to the new pieces; the default) or \"mesh\" (the pieces' own "
-                             f"triangles, as retail's rocks and buildings)")
-        if spec_doc.get("collision") == "mesh":
+                             f"(boxes fitted to the new pieces; the default), \"mesh\" (the pieces' own "
+                             f"triangles, as retail's rocks and buildings) or \"boxes\" (your own \"boxes\")")
+        if spec_doc.get("collision") != "boxes" and spec_doc.get("boxes") is not None:
+            raise ValueError(f"{where}: \"boxes\" go with \"collision\": \"boxes\"")
+        if spec_doc.get("collision") == "boxes":
+            # 0.510: the modder's own boxes (Gaza's L-shaped houses: one fitted
+            # box per piece filled the cut-out corner; a mesh was too big)
+            block, nboxes = _boxes_collision(nm, ns, spec_doc.get("boxes"), where)
+            ns = collision.segments_with_block(ns, block)
+        elif spec_doc.get("collision") == "mesh":
             # a triangle mesh of the coarsest level of detail's pieces (rocks,
             # rubble, landmarks: boxes square off round shapes and stand over
             # low ones as walls)
@@ -223,6 +230,7 @@ def _new_models(data, folder, result):
             result.changes.append(f"model {name}: joints moved ({', '.join(moved)})")
         result.changes.append(f"model {name}: new, from {f.name} on {base}'s skeleton: {len(report.added)} pieces, "
                               + (f"{base}'s own collision" if keep_base_collision else
+                                 f"{nboxes} collision boxes of its own (\"boxes\")" if spec_doc.get("collision") == "boxes" else
                                  f"a collision mesh of its own triangles ({len(model.decode(nm, ns).collision[0].triangles)})"
                                  if spec_doc.get("collision") == "mesh" else
                                  f"{report.collision_boxes} collision boxes")
@@ -231,7 +239,7 @@ def _new_models(data, folder, result):
                               + f" ({len(empty.pieces) - len(in_file)} of the base's pieces left out)"
                               + (", without the base's shadow" if dropped_shadow else ""))
         result.warnings += [f"model {name}: {w}" for w in report.warnings
-                            if not ((vehicle or spec_doc.get("collision") in ("base", "mesh")) and "solid collision box" in w)]
+                            if not ((vehicle or spec_doc.get("collision") in ("base", "mesh", "boxes")) and "solid collision box" in w)]
     return made
 
 def _texture_names(data):
@@ -355,6 +363,65 @@ def _is_skipped(piece, skip, tol=0.02):
     box = tuple(min(q[a] for q in piece.positions) for a in range(3)) + \
         tuple(max(q[a] for q in piece.positions) for a in range(3))
     return any(k == n and all(abs(x - y) <= tol for x, y in zip(b, box)) for k, b in skip)
+
+MAX_OWN_BOXES = 64
+
+
+def _to_root(root):
+    """Model space to the root joint's (its rest pose undone): a point, and a
+    direction (rotation only)."""
+    qx, qy, qz, qw = root.rotation
+    tx, ty, tz = root.translation
+    inv = (-qx, -qy, -qz, qw)
+
+    def point(p):
+        return model._qrot(inv, (p[0] - tx, p[1] - ty, p[2] - tz))
+
+    def direction(v):
+        return model._qrot(inv, v)
+    return point, direction
+
+
+def _boxes_collision(mr, sr, boxes, where):
+    """0.510: a box shape on the root joint from "boxes": [[x0, y0, z0, x1, y1,
+    z1(, yaw)], ...], corners in the .glb's own coordinates (as its vertices;
+    the import's half turn, x and z negated, applied here too), yaw in degrees
+    about the box's vertical centre line. The material is the one "fitted"
+    picks (the model's collision's most used; 7 without any). Returns
+    (block, how many)."""
+    import math
+    from .. import collision
+    if not isinstance(boxes, list) or not boxes:
+        raise ValueError(f"{where}: \"collision\": \"boxes\" needs \"boxes\": [[x0, y0, z0, x1, y1, z1], ...] "
+                         f"(the .glb's coordinates; a 7th number turns one, degrees about its vertical centre line)")
+    if len(boxes) > MAX_OWN_BOXES:
+        raise ValueError(f"{where}: {len(boxes)} boxes; at most {MAX_OWN_BOXES}")
+    m = model.decode(mr, sr)
+    materials = [sh.material for sh in m.collision]
+    material = 9 if 6 in materials else (max(set(materials), key=materials.count) if materials else 7)
+    point, direction = _to_root(m.joints[0])
+    out = []
+    for k, b in enumerate(boxes, 1):
+        if (not isinstance(b, list) or len(b) not in (6, 7)
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in b)):
+            raise ValueError(f"{where}: box {k} is [x0, y0, z0, x1, y1, z1] or with a 7th number, its yaw in degrees")
+        lo, hi = b[0:3], b[3:6]
+        if any(hi[a] - lo[a] < 0.01 for a in range(3)):
+            raise ValueError(f"{where}: box {k}: each of x1, y1, z1 must be more than x0, y0, z0 "
+                             f"(by 1 cm at least): {b[0:6]}")
+        yaw = math.radians(b[6]) if len(b) == 7 else 0.0
+        c, s = math.cos(yaw), math.sin(yaw)
+        centre = tuple((lo[a] + hi[a]) / 2 for a in range(3))
+        half = tuple((hi[a] - lo[a]) / 2 for a in range(3))
+        # the .glb's axes turned by yaw about +y, then into model space (x, z
+        # negated), then into the root joint's
+        axes = ((c, 0.0, -s), (0.0, 1.0, 0.0), (s, 0.0, c))
+        rows = []
+        for ax in axes:
+            rows += list(direction((-ax[0], ax[1], -ax[2])))
+        out.append((point((-centre[0], centre[1], -centre[2])), half, tuple(rows)))
+    return collision.new_block(material, name_hash(m.joints[0].name), out), len(out)
+
 
 def _mesh_collision(mr, sr, where, most=None, skip=()):
     """A triangle-mesh collision block from a model's own pieces: those drawn
