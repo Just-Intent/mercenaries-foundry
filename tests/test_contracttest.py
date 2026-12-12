@@ -474,6 +474,38 @@ class ContractTestTests(unittest.TestCase):
         g.advance(4)
         self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
 
+    def test_attack_picks_a_foe_they_can_see(self):
+        """0.515: "pick": "seen": the nearest foe one of them sees, else the
+        nearest; picked again every 3 s; the player too with "player"."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "squad": "enc:Att", "do": "attack", "target_squad": "enc:Def",
+                           "pick": "seen", "player": True}]}
+        members = {"enc:Def": ["d1", "d2"], "enc:Att": ["a1", "a2"]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"d1", "d2", "a1", "a2"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (200.0, 0.0, 0.0), "a1": (0.0, 0.0, 0.0), "a2": (10.0, 0.0, 0.0),
+                            "d1": (20.0, 0.0, 0.0), "d2": (60.0, 0.0, 0.0)})
+        g.sees.add("a1>d2")                       # d1 is nearer, behind a wall; d2 is in sight
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        self.assertIn("attack: enc:Att on d2 (seen), 50 m", " | ".join(g.notes))
+        g.sees.discard("a1>d2")                   # nobody in sight: the nearest
+        g.advance(4)
+        self.assertIn("attack: enc:Att on d1 (nearest), 10 m", " | ".join(g.notes))
+        g.kill("d1")
+        g.kill("d2")
+        g.advance(4)
+        self.assertIn("attack: enc:Att on player0 (nearest), 190 m", " | ".join(g.notes))
+        for bad in ({"pick": "first"}, {"pick": "seen", "target_squad": None, "target": "doc"},
+                    {"pick": "seen", "range": 5}, {"pick": "seen", "player": "yes"}):
+            o = dict(doc["orders"][0], **bad)
+            o = {k: v for k, v in o.items() if v is not None}
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_sk30", dict(doc, orders=[o]), lambda n: members[n], [], lambda z: [1.0, 2.0, 3.0])
+
     def test_a_big_destroy_marks_in_sets_and_counts_everyone(self):
         # 0.445 (a mod's defend contract): 23 targets, 2 dead before it starts;
         # the engine's marker slots are few, so at most 8 marked at once, each

@@ -1407,6 +1407,16 @@ export function createMissions(ctx) {
       bits.push(`<label title="Attack this squad's members one at a time, the next once the last is down">or squad
         <select data-o="${k}" data-k="target_squad" data-f="text"><option value="">(none)</option>${squads.map((s) =>
           `<option ${s === o.target_squad ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>`);
+      if (o.target_squad) {
+        // 0.515: the nearest foe one of them can see, picked again every 3 s
+        bits.push(`<label title="In list order: the first living member until he's down. Seen: every 3 s the nearest living one any of them can see (a clear line), else the nearest">Pick
+          <select data-o="${k}" data-k="pick" data-f="text">${['', 'seen'].map((s) =>
+            `<option value="${s}" ${(o.pick || '') === s ? 'selected' : ''}>${s || 'in list order'}</option>`).join('')}</select></label>`);
+        if (o.pick) {
+          bits.push(`<label title="The player is one of the foes too"><input data-o="${k}" data-k="player" data-f="bool" type="checkbox" ${o.player ? 'checked' : ''}> and the player</label>`);
+          bits.push(oNum(k, 'range', o.range, 'Look (m)', '150', 'How far they look for a foe (10 to 400)', 10));
+        }
+      }
     }
     if (o.do === 'follow') {
       bits.push(oText(k, 'target', o.target, 'Who to follow (player0)'));
@@ -1490,6 +1500,8 @@ export function createMissions(ctx) {
         if (l.length) { o[key] = l; if (key === 'targets') delete o.squad; } else delete o[key];
       } else if (v.trim()) o[key] = v.trim(); else delete o[key];
       if (key === 'target' && o.target) delete o.target_squad;
+      if (!o.target_squad) { delete o.pick; delete o.player; delete o.range; }
+      if (key === 'pick' && !o.pick) { delete o.player; delete o.range; }
       if (key === 'target_squad' && o.target_squad) delete o.target;
       if (f === 'bool' || e.target.tagName === 'SELECT') drawOrders();
       edited(); return;

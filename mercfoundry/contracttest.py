@@ -575,8 +575,9 @@ class ContractGame(Game):
                 G.positions.get("player0", (0.0, 0.0, 0.0))[2] - float(d or 0)),
             "Utility_GetTerrainHeightAtXZ": lambda *_: (0.0,),
             "Foundry_RemoveUnseen": lambda a=None, *r: rec("Foundry_RemoveUnseen", _s(a), *r) or (True,),
-            "Foundry_Sees": lambda a=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
-                                                if _s(a) in G.sees else (None, "30.0 m off, in the cone, line blocked")),
+            # (G.sees: a watcher who sees anyone, or "watcher>target" for one pair: 0.515)
+            "Foundry_Sees": lambda a=None, b=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
+                                                if _s(a) in G.sees or f"{_s(a)}>{_s(b)}" in G.sees else (None, "30.0 m off, in the cone, line blocked")),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
                 (_s(a) in G.player_hits[int(since or 0):],)),

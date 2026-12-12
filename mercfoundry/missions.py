@@ -1967,6 +1967,22 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 fwave = wave_of.get((tenc.lower(), tsq.lower()))
                 if fwave:
                     row += f", fwave = {_lua_str(fwave[1])}"
+            # 0.515: "pick": "seen" (Hold the Fence: attackers ran to the fence for a
+            # defender behind a wall and stood): every 3 s the nearest living foe
+            # one of them can see (Foundry_Sees, line of sight), else the nearest;
+            # Attack again when the pick changes, as retail's KillEmAll
+            pick = o.get("pick")
+            if pick is not None or o.get("player") is not None or o.get("range") is not None:
+                if pick != "seen":
+                    raise ValueError(f"{what}: \"pick\" is \"seen\" (the nearest foe one of them can see, looked at every 3 s)")
+                if o.get("target_squad") is None:
+                    raise ValueError(f"{what}: \"pick\" needs \"target_squad\" (the foes to pick from)")
+                if o.get("player", False) not in (True, False):
+                    raise ValueError(f"{what}: \"player\" is true (the player is one of the foes too) or false")
+                rng = o.get("range", 150)
+                if not isinstance(rng, (int, float)) or isinstance(rng, bool) or not 10 <= rng <= 400:
+                    raise ValueError(f"{what}: \"range\" is metres they look (10 to 400)")
+                row += f", pick = true, prange = {float(rng):g}" + (", pplayer = true" if o.get("player") else "")
         if act == "board":
             if not o.get("vehicle") or not re.fullmatch(r"[A-Za-z0-9_\-]+", str(o["vehicle"])):
                 raise ValueError(f"{what}: \"board\" needs \"vehicle\" (its name)")
@@ -1986,7 +2002,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not isinstance(faction, str) or not re.fullmatch(r"[A-Za-z]+", faction):
                 raise ValueError(f"{what}: \"faction\" is a faction name (allies, china, mafia, sk, nk, civ...)")
             row += f", faction = {_lua_str(faction.lower())}"
-        if act in ("path", "follow", "board", "exit", "strike") or named or faction is not None:
+        if act in ("path", "follow", "board", "exit", "strike") or named or faction is not None or ", pick = true" in row:
             row += f", members = {{ {', '.join(_lua_str(m) for m in members)} }}"
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
@@ -2518,7 +2534,7 @@ for j, a in ipairs(o.members) do if Utility_DoesActorExist(a) then Ai_SetFaction
 end
 if o.act == 'attack' and o.foes then
 o.hunting = true
-foundry_AttackNext(o)
+if o.pick then foundry_AttackPick(o) else foundry_AttackNext(o) end
 if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
 elseif o.act == 'attack' then foundry_AttackAt(o, o.target or 'player0')
 elseif o.act == 'hold' and o.enc then Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')
@@ -2708,12 +2724,68 @@ end
 foundry_Note('order attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. o.cur)
 foundry_AttackAt(o, o.cur)
 end
+-- 0.515: "pick": "seen": the nearest living foe one of the attackers can see
+-- (Foundry_Sees, any way they face, a clear line), else the nearest; Attack
+-- again when the pick changes, and every 12 s anyway (retail's KillEmAll
+-- gives it every 5 s)
+function foundry_AttackPick(o)
+if o.fwave and not tFoundryWaveUp[o.fwave] then return end
+local tAt = {{}}
+for j, a in ipairs(o.members) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+local x, y, z = Actor_GetPosition(a)
+if x then table.insert(tAt, {{ a, x, z }}) end
+end
+end
+local tFoes = {{}}
+for j, f in ipairs(o.foes) do
+if Utility_DoesActorExist(f) and Actor_IsAlive(f) then table.insert(tFoes, f) end
+end
+local nFoes = table.getn(tFoes)
+if o.pplayer then table.insert(tFoes, 'player0') end
+if nFoes == 0 and not o.pplayer then
+o.hunting = nil
+foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ', ' .. o.foesquad .. ' all down')
+return
+end
+if table.getn(tAt) == 0 then return end              -- none of them left (or not here yet)
+local best, bestd, seenb, seend = nil, nil, nil, nil
+for j, f in ipairs(tFoes) do
+local fx, fy, fz = Actor_GetPosition(f)
+if fx then
+local dd, seer = nil, nil
+for k, t in ipairs(tAt) do
+local e = (t[2] - fx) * (t[2] - fx) + (t[3] - fz) * (t[3] - fz)
+if not dd or e < dd then dd = e end
+if not seer and Foundry_Sees and e <= o.prange * o.prange and Foundry_Sees(t[1], f, o.prange, 360, 4, 1) then seer = t[1] end
+end
+if dd and (not bestd or dd < bestd) then best, bestd = f, dd end
+if seer and (not seend or dd < seend) then seenb, seend = f, dd end
+end
+end
+local how = 'nearest'
+if seenb then best, bestd, how = seenb, seend, 'seen' end
+if not best then return end
+o.ticks = (o.ticks or 0) + 1
+if best ~= o.cur or how ~= o.how then
+o.cur, o.how, o.ticks = best, how, 0
+foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. best .. ' (' .. how .. '), '
+             .. foundry_Tenths(foundry_Root(bestd)) .. ' m')
+foundry_AttackAt(o, best)
+elseif o.ticks >= 4 then
+o.ticks = 0
+foundry_AttackAt(o, best)
+end
+end
 function foundry_AttackTick()
 local bAny = false
 for i, o in ipairs(tFoundryOrders) do
-if o.hunting then
+if o.hunting and o.pick then foundry_AttackPick(o)
+elseif o.hunting then
 if not (o.cur and Utility_DoesActorExist(o.cur) and Actor_IsAlive(o.cur)) then foundry_AttackNext(o) end
-if o.hunting then bAny = true end
+end
+if o.hunting then
+bAny = true
 end
 end
 if bAny then Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) else bFoundryAttackTick = false end
