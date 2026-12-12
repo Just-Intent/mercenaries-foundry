@@ -483,6 +483,8 @@ class ContractGame(Game):
             if name is not None:
                 G.spawned.add(_s(name))
                 G.removed.discard(_s(name))
+                if len(a) >= 3 and all(isinstance(v, (int, float)) for v in a[:3]):
+                    G.positions[_s(name)] = (float(a[0]), float(a[1]), float(a[2]))   # 0.512: where it's made
             return ()
 
         def read_level(name=None, *_):
@@ -567,6 +569,12 @@ class ContractGame(Game):
             # 0.508: as the plugin: actors only (a placed marker is refused, as in game)
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
             # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z
+            # 0.512: a point behind the player (toward -z), the ground at 0
+            "Utility_GetPointBehindPlayer": lambda d=0.0, h=0.0, *_: (
+                G.positions.get("player0", (0.0, 0.0, 0.0))[0], G.positions.get("player0", (0.0, 0.0, 0.0))[1] + float(h or 0),
+                G.positions.get("player0", (0.0, 0.0, 0.0))[2] - float(d or 0)),
+            "Utility_GetTerrainHeightAtXZ": lambda *_: (0.0,),
+            "Foundry_RemoveUnseen": lambda a=None, *r: rec("Foundry_RemoveUnseen", _s(a), *r) or (True,),
             "Foundry_Sees": lambda a=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
                                                 if _s(a) in G.sees else (None, "30.0 m off, in the cone, line blocked")),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
@@ -1150,9 +1158,12 @@ def _results(g, cid, src_globals):
     for m in _items(src_globals.get("tFoundryDeleteMails")):
         if _s(m) not in deletes:
             bad.append(f"the mail {_s(m)} wasn't taken back")
-    for a in _items(src_globals.get("tFoundryRemove")):
-        if _s(a) not in removed and g.world.known and _s(a).lower() in g.world.actors:
-            bad.append(f"{_s(a)} wasn't removed")
+    queued = {a[0] for n, a in g.calls if n == "Foundry_RemoveUnseen"}
+    for r in _items(src_globals.get("tFoundryRemove")):
+        tb = _tbl(r)
+        a = _s(tb.get(1)) if tb else _s(r)
+        if a not in removed and a not in queued and g.world.known and a.lower() in g.world.actors:
+            bad.append(f"{a} wasn't removed")
     for u in _items(src_globals.get("tFoundryUnlocks")):
         if _s(u).lower() not in unlocked:
             bad.append(f"the shop item {_s(u)} wasn't unlocked")
@@ -1250,7 +1261,7 @@ def _names(globals_, world):
         if layer and layer.lower().strip("\\").split("\\")[-1] not in world.layers:
             out.add(f"wave {i}'s layer {layer!r} isn't in the build")
     for t in _items(globals_.get("tFoundryRemove")):
-        actor(_s(t), "\"remove\"")
+        actor(_s(_tbl(t).get(1)) if _tbl(t) else _s(t), "\"remove\"")
     return sorted(out)
 
 

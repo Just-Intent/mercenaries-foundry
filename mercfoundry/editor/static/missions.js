@@ -251,6 +251,7 @@ export function createMissions(ctx) {
       st.waves = [];
       st.support = [];
       st.unlocks = [];
+      st.removeRaw = [];
       $('ms-done-subject').value = '';
       $('ms-done-body').value = '';
       for (const id of ['ms-mail-subject', 'ms-mail-sender', 'ms-closes', 'ms-intel-suit', 'ms-intel-mark', 'ms-delete-mails', 'ms-remove']) $(id).value = '';
@@ -294,7 +295,9 @@ export function createMissions(ctx) {
       $('ms-intel-mark').value = ri && typeof ri === 'object' && ri.mark ? ri.mark : '';
       $('ms-deck-mail').checked = m.doc.deck_mail !== false;
       $('ms-delete-mails').value = (m.doc.delete_mails || []).join(', ');
-      $('ms-remove').value = (m.doc.remove || []).join(', ');
+      // 0.512: entries may be {"targets": [...], "when", "near", "far"}: shown as names, kept as they are
+      st.removeRaw = m.doc.remove || [];
+      $('ms-remove').value = removeNames(st.removeRaw).join(', ');
       st.start = m.doc.start ? {...m.doc.start} : null;
       st.giver = giverFrom(m.doc.contact, m.doc.hq);
       st.requires = [...(m.doc.requires || [])];
@@ -1952,8 +1955,19 @@ export function createMissions(ctx) {
       closes_after: splitNames($('ms-closes').value),
       requires_intel: $('ms-intel-suit').value ? {suit: $('ms-intel-suit').value, mark: +$('ms-intel-mark').value || 80} : null,
       deck_mail: $('ms-deck-mail').checked,
-      delete_mails: splitNames($('ms-delete-mails').value), remove: splitNames($('ms-remove').value),
+      delete_mails: splitNames($('ms-delete-mails').value), remove: removeKept(splitNames($('ms-remove').value)),
     }};
+  }
+  const removeNames = (raw) => raw.flatMap((r) => (typeof r === 'string' ? [r] : r.targets || []));
+  // names typed in the field; an entry with options kept while all its names still are
+  function removeKept(names) {
+    const out = [], left = new Set(names);
+    for (const r of st.removeRaw || []) {
+      if (typeof r !== 'string' && (r.targets || []).every((n) => left.has(n))) {
+        out.push(r); for (const n of r.targets) left.delete(n);
+      }
+    }
+    return [...names.filter((n) => left.has(n)), ...out];
   }
   async function saved(done) {
     st.dirty = false;

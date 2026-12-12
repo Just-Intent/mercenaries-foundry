@@ -755,14 +755,19 @@ class MissionTests(unittest.TestCase):
         tidy = missions.objectives_script("sw_allies11", {**doc, "delete_mails": ["sw_allies10_done"],
                                                          "remove": ["sw_allies11_officer"]}, lambda squad: [])
         self.assertIn("tFoundryDeleteMails = { 'sw_allies10_done' }", tidy)
-        self.assertIn("tFoundryRemove = { 'sw_allies11_officer' }", tidy)
+        self.assertIn("tFoundryRemove = { { 'sw_allies11_officer', true, 25, 80 } }", tidy)
         done = tidy[tidy.index("function post_MissionComplete()"):]
         done = done[:done.index("\nend\n\n")]
         self.assertIn("for i, s in ipairs(tFoundryDeleteMails) do Mail_Delete(s) end", done)
-        self.assertIn("if Utility_DoesActorExist(s) then Objective_Remove(s) Actor_Remove(s) end", done)
+        self.assertIn("if r[2] and Foundry_RemoveUnseen and Foundry_RemoveUnseen(s, r[3], r[4]) then", done)
+        self.assertIn("Objective_Remove(s) Actor_Remove(s)", done)
+        now = missions.objectives_script("sw_allies11", {**doc, "remove": [{"targets": ["a", "b"], "when": "now", "far": 120}]},
+                                         lambda squad: [])
+        self.assertIn("tFoundryRemove = { { 'a', false, 25, 120 }, { 'b', false, 25, 120 } }", now)
         from mercfoundry import luacheck
         self.assertEqual(luacheck.check(tidy), [])
-        for bad in ({"remove": "officer"}, {"delete_mails": ["a b"]}):
+        for bad in ({"remove": "officer"}, {"delete_mails": ["a b"]}, {"remove": [{"targets": ["a"], "when": "later"}]},
+                    {"remove": [{"targets": ["a"], "near": 90, "far": 80}]}):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", {**doc, **bad}, lambda squad: [])
         plain = missions.objectives_script("sw_allies11", {"objectives": doc["objectives"]}, lambda squad: [])

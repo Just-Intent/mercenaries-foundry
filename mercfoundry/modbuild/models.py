@@ -384,16 +384,19 @@ def _to_root(root):
 
 def _boxes_collision(mr, sr, boxes, where):
     """0.510: a box shape on the root joint from "boxes": [[x0, y0, z0, x1, y1,
-    z1(, yaw)], ...], corners in the .glb's own coordinates (as its vertices;
-    the import's half turn, x and z negated, applied here too), yaw in degrees
-    about the box's vertical centre line. The material is the one "fitted"
+    z1(, yaw(, pitch))], ...], corners in the .glb's own coordinates (as its
+    vertices; the import's half turn, x and z negated, applied here too), yaw
+    in degrees about the box's vertical centre line; 0.512: pitch in degrees
+    about the box's own x axis after the yaw, positive lifting its +z end (a
+    walk-in landmark's stair ramp). The material is the one "fitted"
     picks (the model's collision's most used; 7 without any). Returns
     (block, how many)."""
     import math
     from .. import collision
     if not isinstance(boxes, list) or not boxes:
         raise ValueError(f"{where}: \"collision\": \"boxes\" needs \"boxes\": [[x0, y0, z0, x1, y1, z1], ...] "
-                         f"(the .glb's coordinates; a 7th number turns one, degrees about its vertical centre line)")
+                         f"(the .glb's coordinates; a 7th number turns one, degrees about its vertical centre line; "
+                         f"an 8th tilts it, degrees about its own x axis, + lifting its +z end)")
     if len(boxes) > MAX_OWN_BOXES:
         raise ValueError(f"{where}: {len(boxes)} boxes; at most {MAX_OWN_BOXES}")
     m = model.decode(mr, sr)
@@ -402,20 +405,26 @@ def _boxes_collision(mr, sr, boxes, where):
     point, direction = _to_root(m.joints[0])
     out = []
     for k, b in enumerate(boxes, 1):
-        if (not isinstance(b, list) or len(b) not in (6, 7)
+        if (not isinstance(b, list) or len(b) not in (6, 7, 8)
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in b)):
-            raise ValueError(f"{where}: box {k} is [x0, y0, z0, x1, y1, z1] or with a 7th number, its yaw in degrees")
+            raise ValueError(f"{where}: box {k} is [x0, y0, z0, x1, y1, z1], with a 7th number its yaw in degrees, "
+                             f"an 8th its pitch in degrees")
+        if len(b) == 8 and not -89 <= b[7] <= 89:
+            raise ValueError(f"{where}: box {k}: pitch {b[7]} degrees; -89 to 89")
         lo, hi = b[0:3], b[3:6]
         if any(hi[a] - lo[a] < 0.01 for a in range(3)):
             raise ValueError(f"{where}: box {k}: each of x1, y1, z1 must be more than x0, y0, z0 "
                              f"(by 1 cm at least): {b[0:6]}")
-        yaw = math.radians(b[6]) if len(b) == 7 else 0.0
+        yaw = math.radians(b[6]) if len(b) >= 7 else 0.0
+        pitch = math.radians(b[7]) if len(b) == 8 else 0.0
         c, s = math.cos(yaw), math.sin(yaw)
+        cp, sp = math.cos(pitch), math.sin(pitch)
         centre = tuple((lo[a] + hi[a]) / 2 for a in range(3))
         half = tuple((hi[a] - lo[a]) / 2 for a in range(3))
-        # the .glb's axes turned by yaw about +y, then into model space (x, z
-        # negated), then into the root joint's
-        axes = ((c, 0.0, -s), (0.0, 1.0, 0.0), (s, 0.0, c))
+        # the .glb's axes turned by yaw about +y, then pitched about the box's
+        # own x (its z end lifted), then into model space (x, z negated), then
+        # into the root joint's
+        axes = ((c, 0.0, -s), (-s * sp, cp, -c * sp), (s * cp, sp, c * cp))
         rows = []
         for ax in axes:
             rows += list(direction((-ax[0], ax[1], -ax[2])))

@@ -106,6 +106,20 @@ class CollisionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _boxes_collision(mr, sr, bad, "models/house.new.json")
 
+    def test_own_boxes_pitch(self):
+        # 0.512: an 8th number pitches a box about its own x, + lifting its
+        # +z end (a stair ramp); the .glb's +z is the model's -z
+        from mercfoundry.modbuild.models import _boxes_collision
+        mr = model_record("block", [joint("root", (0, 0, 0, 1), (0, 0, 0), "")])
+        sr = segments_record([segm(QUAD, [0, 1, 2, 3], "root")])
+        block, _ = _boxes_collision(mr, sr, [[0, 0, 0, 2, 0.2, 6, 0, 30]], "m")
+        corners = collision.parse(block)[0].boxes[0].corners()
+        low_z = min(corners, key=lambda c: c[2])      # the .glb's +z end
+        high_z = max(corners, key=lambda c: c[2])
+        self.assertAlmostEqual(low_z[1] - high_z[1], 6 * 0.5 - 0.2 * 0.866, places=2)
+        with self.assertRaises(ValueError):
+            _boxes_collision(mr, sr, [[0, 0, 0, 2, 0.2, 6, 0, 95]], "m")
+
     def test_own_boxes_tree(self):
         # 0.510: 25 boxes or more get retail's kind-3 shape with a CMOP tree
         # (sinf, CBOX, CMOP; cinf 1 shape, 1 box shape, 1 tree, the boxes, the

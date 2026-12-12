@@ -327,7 +327,8 @@ AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # Mission_SpawnAirplaneFlyby, Traffic_*, Player_AdjustMoney,
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
-                "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear")
+                "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear",
+                "pursue")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -730,6 +731,53 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                     + ", ".join(f"{{ {_lua_str(s.split(':')[0])}, {_lua_str(s.split(':')[1])} }}" for s in squads)
                     + f" }}, beyond = {float(beyond):g}, view = {float(view) if a.get('unseen', True) is not False else 0.0:g}, "
                     f"retry = {float(retry):g}, ccb = 'foundry_Clear{k}'")
+        elif act == "pursue":
+            # 0.512: a pursuit that engages every run (Gaza's The Exchange: the
+            # IDF's Humvees lost the player in seconds on a second run): named
+            # vehicles or people and/or ones made round the player (helicopters
+            # 250 to 400 m out and 50 m up, as retail's nw_china6 Hind and
+            # allies5 Little Bird; ground ones on his route back), on a side,
+            # Attack given again every "every" s while within "range", brought
+            # up from "catch_up" m behind, each logged every 3 s
+            targets = a.get("targets") or []
+            if not isinstance(targets, list) or not all(isinstance(n, str) and name_re.fullmatch(n) for n in targets):
+                raise ValueError(f"{what}: \"targets\" is a list of names (vehicles or people already in the world)")
+            spawns = a.get("spawn") or []
+            if not isinstance(spawns, list):
+                raise ValueError(f"{what}: \"spawn\" is a list of {{\"template\", \"count\", \"air\"}}")
+            srows = []
+            for s in spawns:
+                st = s.get("template") if isinstance(s, dict) else None
+                if not isinstance(st, str) or not st.lower().startswith("template_"):
+                    raise ValueError(f"{what}: each \"spawn\" has a \"template\" (template_..., a crewed vehicle or a person)")
+                sc = s.get("count", 1)
+                if not isinstance(sc, int) or isinstance(sc, bool) or not 1 <= sc <= 6:
+                    raise ValueError(f"{what}: a spawn's \"count\" is 1 to 6")
+                air = s.get("air", False)
+                if air not in (True, False):
+                    raise ValueError(f"{what}: a spawn's \"air\" is true (a helicopter, made flying) or false")
+                srows.append(f"{{ template = {_lua_str(st)}, count = {sc}, air = {'true' if air else 'false'} }}")
+            if not targets and not srows:
+                raise ValueError(f"{what}: a pursuit needs \"targets\" or \"spawn\"")
+            ptarget = a.get("target", "player0")
+            if not isinstance(ptarget, str) or not name_re.fullmatch(ptarget):
+                raise ValueError(f"{what}: \"target\" is who they chase (player0, the default)")
+            side = a.get("faction")
+            if side is not None and side not in RELATION_FACTIONS:
+                raise ValueError(f"{what}: \"faction\" is one of {', '.join(RELATION_FACTIONS)}: their side "
+                                 f"(killing them then counts against it, not their own)")
+            secs = num(a, "seconds", what, 5, 60, 900)
+            prange = num(a, "range", what, 50, 400, 3000)
+            every = num(a, "every", what, 2, 4, 30)
+            pcatch = a.get("catch_up", 300)
+            if pcatch is not False and (not isinstance(pcatch, (int, float)) or isinstance(pcatch, bool) or pcatch < 100):
+                raise ValueError(f"{what}: \"catch_up\" is metres behind (100 or more) before a ground pursuer is brought up, or false")
+            later_cbs.append(f"function foundry_Pursue{k}() foundry_PursueTick(tFoundryActions[{k}]) end")
+            row += (f", targets = {lua_list(targets)}, spawns = {{ {', '.join(srows)} }}, target = {_lua_str(ptarget)}, "
+                    + (f"side = {_lua_str(side)}, " if side else "")
+                    + f"seconds = {float(secs):g}, range = {float(prange):g}, every = {float(every):g}, "
+                    f"catch = {float(pcatch) if pcatch is not False else 0:g}, prefix = {_lua_str(f'{asset_id.lower()}_p{k}_')}, "
+                    f"pcb = 'foundry_Pursue{k}'")
         elif act == "spawn":
             t = a.get("template")
             if not isinstance(t, str) or not t.lower().startswith("template_"):
@@ -1880,7 +1928,28 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if not isinstance(v, list) or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9_.]+", n) for n in v):
             raise ValueError(f"\"{field}\" is a list of names ([\"sw_allies20_done\", ...])")
         return v
-    delete_mails, removes = names("delete_mails"), names("remove")
+    delete_mails = names("delete_mails")
+    # 0.512: "remove" entries wait until the player can't see them go (the
+    # Foundry Console plugin's Foundry_RemoveUnseen; without it, at once):
+    # names, or {"targets": [...], "when": "unseen" (default) | "now",
+    # "near": 25, "far": 80}
+    removes = []
+    if not isinstance(doc.get("remove") or [], list):
+        raise ValueError("\"remove\" is a list of names, or of {\"targets\": [names], \"when\": \"unseen\" | \"now\"}")
+    for r in doc.get("remove") or []:
+        if isinstance(r, str):
+            r = {"targets": [r]}
+        if not isinstance(r, dict) or not isinstance(r.get("targets"), list) or not all(
+                isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9_.]+", n) for n in r["targets"]):
+            raise ValueError("\"remove\" is a list of names, or of {\"targets\": [names], \"when\": \"unseen\" | \"now\"}")
+        when = r.get("when", "unseen")
+        if when not in ("unseen", "now"):
+            raise ValueError(f"\"remove\": \"when\" is \"unseen\" (once the player can't see it go; the default) or \"now\", not {when!r}")
+        near, far = r.get("near", 25), r.get("far", 80)
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (near, far)) or not 0 <= near <= far <= 500:
+            raise ValueError("\"remove\": \"near\" and \"far\" are metres, near up to far (at most 500)")
+        for n in r["targets"]:
+            removes.append(f"{{ {_lua_str(n)}, {'true' if when == 'unseen' else 'false'}, {float(near):g}, {float(far):g} }}")
     loads ="".join(f"Utility_ReadLevelFile({_lua_str(n)})   -- its squads or zones\n" for n in layers)
     start = doc.get("start") or {}
     if start.get("position"):     # where the player begins (on foot, as retail missions move the player)
@@ -1952,7 +2021,7 @@ tFoundryIdentify = {{}}     -- 0.461: identify objectives started (their dead an
 tFoundryUnlocks = {{ {", ".join(_lua_str(u) for u in unlocks)} }}   -- shop items unlocked on completion
 sFoundryDoneMail = {_lua_str(done[0]) if done else "nil"}   -- the follow-up mail
 tFoundryDeleteMails = {{ {", ".join(_lua_str(m) for m in delete_mails)} }}   -- mails taken from the inbox on completion
-tFoundryRemove = {{ {", ".join(_lua_str(a) for a in removes)} }}   -- actors removed on completion
+tFoundryRemove = {{ {", ".join(removes)} }}   -- actors removed on completion (name, unseen, near, far)
 
 function ScriptInit()
 Utility_LoadUtilityScript('mission')
@@ -2115,6 +2184,8 @@ if a.when == 'zone' then Event_ActorInBoundary('foundry_ActionZone', 'b', 'playe
 if a.untilWhen == 'zone' then Event_ActorInBoundary('foundry_ActionZone', 'b', 'player0', a.untilZone, true) end
 end
 foundry_WatchMoments()
+-- 0.512: a pursuit's ground vehicles come up on the player's route back
+for i, a in ipairs(tFoundryActions) do if a.act == 'pursue' then foundry_CrumbsFor('player0') end end
 for i, w in ipairs(tFoundryWaves) do
 if w.when == 'zone' then Event_ActorInBoundary('foundry_WaveZone', 'b', 'player0', w.zone, true) end
 end
@@ -4026,8 +4097,18 @@ foundry_NormalWeather()
 for i, s in ipairs(tFoundryUnlocks) do Shop_UnlockItem(s) end
 if sFoundryDoneMail then Mail_Post(sFoundryDoneMail) end
 for i, s in ipairs(tFoundryDeleteMails) do Mail_Delete(s) end
-for i, s in ipairs(tFoundryRemove) do
-if Utility_DoesActorExist(s) then Objective_Remove(s) Actor_Remove(s) end
+-- 0.512: by default once the player can't see it go (Foundry_RemoveUnseen
+-- keeps the list after this script closes, and logs each wait)
+for i, r in ipairs(tFoundryRemove) do
+local s = r[1]
+if Utility_DoesActorExist(s) then
+if r[2] and Foundry_RemoveUnseen and Foundry_RemoveUnseen(s, r[3], r[4]) then
+foundry_Note('remove: ' .. s .. ' to go once the player cannot see it (within ' .. r[3] .. ' m, or ' .. r[4] .. ' m in sight, it waits)')
+else
+Objective_Remove(s) Actor_Remove(s)
+foundry_Note('remove: ' .. s .. ' removed now' .. (r[2] and ' (no Foundry Console plugin to wait until unseen)' or ''))
+end
+end
 end
 end
 
@@ -4412,6 +4493,8 @@ a.made = 0
 foundry_SpawnStep(a)
 elseif a.act == 'clear' then
 foundry_Clear(a)
+elseif a.act == 'pursue' then
+foundry_Pursue(a)
 end
 end
 -- 0.471: a squad's survivors removed quietly ("clear"): no death events (the
@@ -4610,9 +4693,13 @@ foundry_Note('follow: ' .. v .. ' following ' .. o.target .. ' at ' .. foundry_T
 if not bFoundryFollowTick then bFoundryFollowTick = true Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) end
 return true
 end
+-- 'foot', or the player's vehicle as a number (Utility_GetActorsVehicle gives
+-- the player himself on foot, as retail's checks read it)
 function foundry_FollowVehicle(t)
-if t == 'player0' and Utility_GetActorsVehicle then return tostring(Utility_GetActorsVehicle('player0')) end
-return ''
+if t ~= 'player0' or not Utility_GetActorsVehicle then return '' end
+local v = Utility_GetActorAsInt(Utility_GetActorsVehicle('player0'))
+if not v or v == Utility_GetActorAsInt(Utility_GetActor('player0')) then return 'foot' end
+return tostring(v)
 end
 function foundry_FollowDist(x, z, x2, z2)
 if not (x and x2) then return 0 end
@@ -4625,7 +4712,28 @@ Ai_CommandDefault(v, 'Follow', f.t, f.dist, 'medPri')
 f.state, f.still = 'following', 0
 foundry_Note('follow: ' .. v .. ' ' .. why)
 end
--- the target's route: where it was each 2 s (the last 90), and its speed
+-- the target's route: where it was each 2 s (the last 90), and its speed,
+-- kept by its own 1 s timer (0.512: a pursuit's too)
+function foundry_CrumbsFor(t)
+if not tFoundryCrumbs[t] then tFoundryCrumbs[t] = { pts = {}, age = 1, speed = 0 } end
+if not bFoundryCrumbTick then bFoundryCrumbTick = true Event_RelativeTimer('foundry_CrumbTick', 'b', 1.0) end
+end
+function foundry_CrumbTick()
+foundry_FollowCrumbs()
+if bFoundryOver then bFoundryCrumbTick = false else Event_RelativeTimer('foundry_CrumbTick', 'b', 1.0) end
+end
+-- the newest point of t's route from lo to hi m back from where t is
+function foundry_CrumbBack(t, lo, hi)
+local c = tFoundryCrumbs[t]
+if not c or not Utility_DoesActorExist(t) then return nil end
+local tx, ty, tz = Actor_GetPosition(t)
+for k = table.getn(c.pts), 1, -1 do
+local q = c.pts[k]
+local qd = foundry_FollowDist(q[1], q[3], tx, tz)
+if qd >= lo and qd <= hi then return q, qd end
+end
+return nil
+end
 function foundry_FollowCrumbs()
 for t, c in pairs(tFoundryCrumbs) do
 local x, y, z = Actor_GetPosition(t)
@@ -4643,10 +4751,7 @@ end
 end
 function foundry_FollowTick()
 local any = false
-for v, f in pairs(tFoundryFollows) do
-if not tFoundryCrumbs[f.t] then tFoundryCrumbs[f.t] = { pts = {}, age = 1, speed = 0 } end
-end
-foundry_FollowCrumbs()
+for v, f in pairs(tFoundryFollows) do foundry_CrumbsFor(f.t) end
 for v, f in pairs(tFoundryFollows) do
 any = true
 if bFoundryOver then
@@ -4677,13 +4782,7 @@ foundry_Note('follow: ' .. v .. ' parked at ' .. foundry_Tenths(d) .. ' m from '
              .. foundry_Tenths(tspeed) .. ' m/s)')
 elseif f.o.catch > 0 and d > f.o.catch then
 -- brought up on the target's route, 60 to 120 m back (the newest such point)
-local put = nil
-local pts = c and c.pts or {}
-for k = table.getn(pts), 1, -1 do
-local q = pts[k]
-local qd = foundry_FollowDist(q[1], q[3], tx, tz)
-if qd >= 60 and qd <= 120 then put = q break end
-end
+local put = foundry_CrumbBack(f.t, 60, 120)
 if put then
 Actor_SetPosition(v, put[1], put[2] + 0.5, put[3])
 foundry_FollowGo(v, f, 'caught up: ' .. foundry_Tenths(d) .. ' m behind ' .. f.t .. ', put on its route at ('
@@ -4701,7 +4800,7 @@ if d > f.dist + 15 and moved < 1 then f.still = f.still + 1 else f.still = 0 end
 if f.still >= 5 then
 foundry_FollowGo(v, f, 'follow given again: standing ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' for 5 s')
 elseif pveh ~= f.pveh then
-foundry_FollowGo(v, f, 'follow given again: the player ' .. (pveh == 'nil' and 'got out' or 'got in a vehicle'))
+foundry_FollowGo(v, f, 'follow given again: the player ' .. (pveh == 'foot' and 'got out' or 'got in a vehicle'))
 end
 end
 f.pveh = pveh
@@ -4709,6 +4808,127 @@ f.lx, f.lz = x, z
 end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) else bFoundryFollowTick = false end
+end
+-- 0.512: a pursuit (the "pursue" action). Made ones: helicopters behind
+-- the player (Utility_GetPointBehindPlayer) 250 m on, 50 m over the ground,
+-- given Attack at once (retail's nw_china6 Hind); ground ones on the
+-- player's route 120 to 250 m back, else 150 m behind him. All kept awake,
+-- put on "side" (riders too), Attack hiPri again every "every" s while
+-- within "range", for "seconds"; a ground one past "catch" m is put on
+-- the route back. Every 3 s a line each: where, how far, its order, engaging.
+function foundry_PursueSide(a, n)
+if not a.side then return end
+Ai_SetFaction(n, a.side)
+if ActorVehicle_GetRiderList then
+local t = ActorVehicle_GetRiderList(n, true, true, true)
+if type(t) == 'table' then for i, r in pairs(t) do Ai_SetFaction(r, a.side) end end
+end
+end
+function foundry_Pursue(a)
+a.list, a.air, a.gone, a.far, a.given, a.t, a.nextorder = {}, {}, {}, {}, {}, 0, 0
+for j, n in ipairs(a.targets) do
+if Utility_DoesActorExist(n) then table.insert(a.list, n)
+else foundry_Note('pursue: ' .. n .. ' is not in the world, left out') end
+end
+local px, py, pz = Actor_GetPosition('player0')
+local yaw = Actor_GetYaw and Actor_GetYaw('player0') or 0
+for j, s in ipairs(a.spawns) do
+for c = 1, s.count do
+local n = a.prefix .. j .. '_' .. c
+local x, y, z, how
+if s.air then
+local d = 250 + 50 * (c - 1)
+if d > 400 then d = 400 end
+x, y, z = Utility_GetPointBehindPlayer(d, 0)
+local g = Utility_GetTerrainHeightAtXZ and Utility_GetTerrainHeightAtXZ(x, z) or py
+y = (g or py) + 50
+how = 'flying 50 m up, ' .. foundry_Tenths(foundry_FollowDist(x, z, px, pz)) .. ' m behind the player'
+else
+local q = foundry_CrumbBack('player0', 120 + 15 * (c - 1), 250 + 15 * (c - 1))
+if q then
+x, y, z = q[1], q[2] + 0.5, q[3]
+how = 'on the route of the player, ' .. foundry_Tenths(foundry_FollowDist(x, z, px, pz)) .. ' m back'
+else
+x, y, z = Utility_GetPointBehindPlayer(150 + 15 * (c - 1), 0)
+local g = Utility_GetTerrainHeightAtXZ and Utility_GetTerrainHeightAtXZ(x, z) or py
+y = (g or py) + 1
+how = foundry_Tenths(foundry_FollowDist(x, z, px, pz)) .. ' m behind the player (no route of his that far back yet)'
+end
+end
+if x then
+Mission_Spawn(s.template, n, x, y, z, yaw)
+table.insert(a.list, n)
+a.air[n] = s.air
+foundry_Note('pursue: ' .. n .. ' (' .. s.template .. ') made ' .. how)
+end
+end
+end
+for j, n in ipairs(a.list) do
+if Utility_DoesActorExist(n) then
+Utility_SetSporeAllowHibernation(n, false)
+foundry_PursueSide(a, n)
+local ty = Actor_GetType(n)
+if ty == 'TYPE_VEHICLE_HELICOPTER_GENERAL' or ty == 'TYPE_VEHICLE_AIRPLANE_GENERAL' then a.air[n] = true end
+end
+end
+foundry_Note('pursue: ' .. table.getn(a.list) .. ' after ' .. a.target .. (a.side and (' as ' .. a.side) or '') .. ' for '
+             .. a.seconds .. ' s (Attack every ' .. a.every .. ' s within ' .. a.range .. ' m'
+             .. (a.catch > 0 and (', ground ones brought up from ' .. a.catch .. ' m behind') or '') .. ')')
+foundry_PursueTick(a)
+end
+function foundry_PursueTick(a)
+if bFoundryOver then return end
+local tx, ty, tz = Actor_GetPosition(a.target)
+local order = a.t >= a.nextorder and a.t < a.seconds
+if order then a.nextorder = a.t + a.every end
+local report = a.t >= (a.nextreport or 0)
+if report then a.nextreport = a.t + 3 end
+local alive = 0
+for j, n in ipairs(a.list) do
+if a.gone[n] then
+elseif not Utility_DoesActorExist(n) then
+a.gone[n] = true
+foundry_Note('pursue: ' .. n .. ' LOST: gone from the world (despawned or removed)')
+elseif not Actor_IsAlive(n) then
+a.gone[n] = true
+foundry_Note('pursue: ' .. n .. ' destroyed')
+else
+alive = alive + 1
+if a.t <= 2 then foundry_PursueSide(a, n) end
+local x, y, z = Actor_GetPosition(n)
+local d = foundry_FollowDist(x, z, tx, tz)
+if d > a.range then
+if not a.far[n] then a.far[n] = true foundry_Note('pursue: ' .. n .. ' ' .. foundry_Tenths(d) .. ' m from ' .. a.target .. ', beyond ' .. a.range .. ' m: no Attack') end
+else
+a.far[n] = nil
+end
+if a.catch > 0 and not a.air[n] and d > a.catch and a.t < a.seconds then
+local q = foundry_CrumbBack(a.target, 120, 250)
+if q then
+Actor_SetPosition(n, q[1], q[2] + 0.5, q[3])
+foundry_Note('pursue: ' .. n .. ' caught up: ' .. foundry_Tenths(d) .. ' m behind ' .. a.target .. ', put on its route at ('
+             .. foundry_Tenths(q[1]) .. ', ' .. foundry_Tenths(q[3]) .. '), ' .. foundry_Tenths(foundry_FollowDist(q[1], q[3], tx, tz)) .. ' m back')
+x, z = q[1], q[3]
+d = foundry_FollowDist(x, z, tx, tz)
+end
+end
+if order and not a.far[n] then
+Ai_Command(n, 'Attack', a.target, 'hiPri')
+a.given[n] = a.t
+end
+if report then
+local eng = Foundry_IsEngaging and Foundry_IsEngaging(n)
+foundry_Note('pursue: ' .. n .. ' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. '), ' .. foundry_Tenths(d)
+             .. ' m from ' .. a.target .. ', ' .. (a.given[n] and ('Attack ' .. (a.t - a.given[n]) .. ' s ago') or 'no Attack yet')
+             .. ', ' .. (eng == nil and 'engaging ?' or (eng and 'engaging' or 'not engaging')))
+end
+end
+end
+if alive == 0 and table.getn(a.list) > 0 then foundry_Note('pursue: over, all ' .. table.getn(a.list) .. ' down or gone') return end
+if a.t == a.seconds then foundry_Note('pursue: ' .. a.seconds .. ' s up, ' .. alive .. ' left on their last orders') end
+if a.t >= a.seconds + 30 then return end
+a.t = a.t + 1
+Event_RelativeTimer(a.pcb, 'b', 1.0)
 end
 -- 0.509: guarded ground, as retail's sw_sk2, each step logged
 tFoundryGuarded = tFoundryGuarded or {}

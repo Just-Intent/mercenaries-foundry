@@ -1452,6 +1452,8 @@ static void pool_check(const char *when)
 }
 
 static void fly_update(double dt);     /* Foundry_FlyLoop's, below */
+static void unseen_poll(double dt);    /* Foundry_RemoveUnseen's, below */
+static unsigned unseen_count;
 static unsigned flyer_count;
 static void pool_watch(double dt)
 {
@@ -1480,6 +1482,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     hq_dump_poll(u->wall_delta_seconds);
     if (host->in_gameplay(host->context)) ground_probe_poll(u->wall_delta_seconds);
     if (host->in_gameplay(host->context)) heli_trace_poll(u->wall_delta_seconds);
+    if (sample_playing) unseen_poll(u->wall_delta_seconds);
     /* F7 toggles the window while this game (or the console) has focus. */
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -4396,6 +4399,12 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     pool_check("as the level unloads");   /* before the unload walks the lists */
     pool_level_time = 0;
     flyer_count = 0;                           /* the map's script sets its loops again */
+    if (unseen_count) {
+        char line[96];
+        snprintf(line, sizeof(line), "remove: %u left in the world as the level unloads", unseen_count);
+        host->log(host->context, line);
+        unseen_count = 0;
+    }
     memset(card_seen, 0, sizeof(card_seen));   /* handles are reused on the next level */
     /* so are handles and object addresses together: a level loaded after
      * another kept the first level's models for them (a mod's pagers, never
@@ -5754,6 +5763,129 @@ static int MERC_PLUGIN_CALL cmd_fly_loop(void *ud, uint32_t L)
     return 1;
 }
 
+/* 0.512: Foundry_RemoveUnseen(actor[, near, far]): an actor taken away
+ * once the player can't see it go, after its contract has ended (Gaza's The
+ * Exchange: the transport and its captives were to vanish after the
+ * contract, not in front of him). The contract's script is closed by then,
+ * so the plugin keeps the list and checks each once a second in a script
+ * still loaded (the newest): kept while the player is in it or rides with
+ * it, within `near` m (default 25), or within `far` m (default 80) and in
+ * his sight (Foundry_Sees: 140 degrees, a clear line); else
+ * Objective_Remove and Actor_Remove. Each wait's reason is logged when it
+ * changes and every 15 s; forgotten as a level loads. Up to 64. */
+#define UNSEEN_MAX 64
+typedef struct { char name[48]; float near_, far_; char why[96]; double logged, waited; } Unseen;
+static Unseen unseen[UNSEEN_MAX];
+
+static int MERC_PLUGIN_CALL cmd_remove_unseen(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    char name[48] = {0};
+    uint32_t args[2] = {L, 1};
+    int n = (int)lua_call(MF_FN_lua_gettop, 1, args), ok = 0;
+    if (n >= 1 && guest(MF_FN_Lua_ArgString, 0, 2, args, &c) && c.eax)
+        for (unsigned i = 0; i < sizeof(name) - 1; i++)
+            if (!host->read_guest(host->context, c.eax + i, &name[i], 1) || !name[i]) break;
+    float near_ = 25, far_ = 80;
+    args[1] = 2;
+    if (n >= 2 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) near_ = (float)c.st0;
+    args[1] = 3;
+    if (n >= 3 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) far_ = (float)c.st0;
+    int bad = !name[0];
+    for (const char *s = name; *s; s++) if (*s == '\'' || *s == '\\') bad = 1;
+    if (!bad) {
+        unsigned i = 0;
+        while (i < unseen_count && _stricmp(unseen[i].name, name)) i++;
+        if (i == unseen_count && unseen_count < UNSEEN_MAX) unseen_count++;
+        if (i < unseen_count) {
+            memset(&unseen[i], 0, sizeof(unseen[i]));
+            snprintf(unseen[i].name, sizeof(unseen[i].name), "%s", name);
+            unseen[i].near_ = near_;
+            unseen[i].far_ = far_;
+            ok = 1;
+            char line[128];
+            snprintf(line, sizeof(line), "remove: %s queued, to go once the player can't see it", name);
+            host->log(host->context, line);
+        }
+    }
+    uint32_t out[2] = {L, (uint32_t)ok};
+    lua_call(MF_FN_Lua_PushBool, 2, out);
+    return 1;
+}
+
+/* a line of Lua in the newest script still loaded */
+static int lua_line_any(const char *line, char *result, size_t rsize)
+{
+    unsigned serials[64], n = 0;
+    EnterCriticalSection(&lock);
+    for (unsigned i = 0; i < script_count && n < 64; i++) serials[n++] = scripts[i].serial;
+    LeaveCriticalSection(&lock);
+    int expression = 0, status = -1;
+    snprintf(result, rsize, "no script loaded");
+    while (n) {
+        unsigned best = 0;
+        for (unsigned i = 1; i < n; i++) if (serials[i] > serials[best]) best = i;
+        status = lua_line((int)serials[best], line, result, rsize, &expression);
+        if (status >= 0) return status;
+        serials[best] = serials[--n];
+    }
+    return status;
+}
+
+static void unseen_poll(double dt)
+{
+    static double since;
+    if (!unseen_count || (since += dt) < 1.0) return;
+    for (unsigned i = 0; i < unseen_count; i++) { unseen[i].logged += since; unseen[i].waited += since; }
+    since = 0;
+    for (unsigned i = 0; i < unseen_count;) {
+        Unseen *u = &unseen[i];
+        char lua[1200], res[256], line[300];
+        snprintf(lua, sizeof(lua),
+            "local n = '%s' if not Utility_DoesActorExist(n) then return 'gone' end "
+            "local I = Utility_GetActorAsInt local p = I(Utility_GetActor('player0')) "
+            "local pv = I(Utility_GetActorsVehicle('player0')) "
+            "if pv == I(Utility_GetActor(n)) then return 'wait|the player is in it' end "
+            "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then return 'wait|it rides with the player' end "
+            "local x, y, z = Actor_GetPosition(n) local px, py, pz = Actor_GetPosition('player0') "
+            "local dd = (x - px) * (x - px) + (z - pz) * (z - pz) "
+            "if dd < %.0f then return 'near|' .. dd end "
+            "if dd < %.0f and Foundry_Sees('player0', n, %.0f, 140, 0, 1) then return 'seen|' .. dd end "
+            "Objective_Remove(n) Actor_Remove(n) return 'removed|' .. dd",
+            u->name, u->near_ * u->near_, u->far_ * u->far_, u->far_);
+        int st = lua_line_any(lua, res, sizeof(res));
+        char why[96];
+        const char *bar = strchr(res, '|');
+        float m = bar ? sqrtf((float)atof(bar + 1)) : 0;
+        if (st > 0 || st < 0) snprintf(why, sizeof(why), "can't check: %.80s", res);
+        else if (!strcmp(res, "gone")) snprintf(why, sizeof(why), "gone already");
+        else if (!strncmp(res, "wait|", 5)) snprintf(why, sizeof(why), "%.80s", res + 5);
+        else if (!strncmp(res, "near|", 5)) snprintf(why, sizeof(why), "the player within %.0f m (%.0f m)", u->near_, m);
+        else if (!strncmp(res, "seen|", 5)) snprintf(why, sizeof(why), "in the player's sight, %.0f m", m);
+        else if (!strncmp(res, "removed|", 8)) why[0] = 0;
+        else snprintf(why, sizeof(why), "can't check: %.80s", res);
+        int done = !strncmp(res, "removed|", 8) || !strcmp(res, "gone");
+        if (done) {
+            if (!strcmp(res, "gone")) snprintf(line, sizeof(line), "remove: %s already gone", u->name);
+            else snprintf(line, sizeof(line), "remove: %s removed, the player %.0f m off and not looking (waited %.0f s)",
+                          u->name, m, u->waited);
+            host->log(host->context, line);
+            unseen[i] = unseen[--unseen_count];
+            continue;
+        }
+        /* the reason's kind (before any number) changed, or 15 s on */
+        size_t k = strcspn(why, "(0123456789");
+        if (strncmp(why, u->why, k) || strlen(u->why) < k || u->logged >= 15) {
+            snprintf(line, sizeof(line), "remove: %s waits: %s", u->name, why);
+            host->log(host->context, line);
+            snprintf(u->why, sizeof(u->why), "%s", why);
+            u->logged = 0;
+        }
+        i++;
+    }
+}
+
 /* Foundry_RemoveObject(handle): takes away an object Foundry_FindPlaced
  * found (a thrown pager once a placed one stands in for it). True if it
  * could. */
@@ -7099,6 +7231,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_AiLookAt", cmd_ai_look_at, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_RemoveUnseen", cmd_remove_unseen, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ActorTemplate", cmd_actor_template, NULL) ||
         !h->add_lua_command(h->context, "Foundry_SpawnTemplate", cmd_spawn_template, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ActorModel", cmd_actor_model, NULL) ||

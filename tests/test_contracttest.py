@@ -804,6 +804,37 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, actions=[{"when": "start", "do": "zones", "zones": ["z"], "guards": True}]))
 
+    def test_pursuit_spawns_sides_attacks_catches_up(self):
+        """0.512: a pursuit: named and made pursuers, on a side, Attack given
+        again while in range, a ground one brought up, every 3 s a line each."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "pursue", "targets": ["hum1"], "faction": "nk",
+                            "spawn": [{"template": "template_gaza_allies_apache", "count": 2, "air": True},
+                                      {"template": "template_gaza_allies_humvee"}], "seconds": 20}]}
+        scripts, world = build(doc)
+        world.actors |= {"hum1"}
+        world.vehicles.update({"hum1": "TYPE_VEHICLE_CAR_GENERAL"})
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "hum1": (30.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        for x in range(0, 900, 60):                     # the player drives off east; hum1 stays
+            g.positions["player0"] = (float(x), 0.0, 0.0)
+            g.advance(1)
+        g.advance(30)
+        steps = " | ".join(g.notes)
+        for s in ("pursue: sw_sk30_p1_1_1 (template_gaza_allies_apache) made flying 50 m up, 250 m behind the player",
+                  "pursue: sw_sk30_p1_1_2 (template_gaza_allies_apache) made flying 50 m up, 300 m behind the player",
+                  "pursue: sw_sk30_p1_2_1 (template_gaza_allies_humvee) made 150 m behind the player (no route of his",
+                  "pursue: 4 after player0 as nk for 20 s (Attack every 4 s within 400 m, ground ones brought up from 300 m behind)",
+                  "pursue: hum1 at (30, 0), 30 m from player0, Attack 0 s ago, engaging ?",
+                  "pursue: hum1 caught up: ", "beyond 400 m: no Attack", "pursue: 20 s up, 4 left on their last orders"):
+            self.assertIn(s, steps)
+        self.assertIn("pursue: sw_sk30_p1_1_1 at (0, -250), 250 m from player0, Attack 0 s ago", steps)
+        self.assertEqual(g.stubbed_calls.get("Ai_SetFaction")[1], "nk")
+        for bad in ({"faction": "idf"}, {"targets": [], "spawn": []}, {"spawn": [{"template": "x"}]}, {"catch_up": 50}):
+            with self.assertRaises(ValueError):
+                build(dict(doc, actions=[dict(doc["actions"][0], **bad)]))
+
     def test_vehicle_follow_parks_resumes_catches_up(self):
         """0.511: vehicles following park round the target, resume when it's
         off, are brought up on its route when far behind, and losses are logged."""
