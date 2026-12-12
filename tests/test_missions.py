@@ -992,7 +992,7 @@ class MissionTests(unittest.TestCase):
         # retail's own verbs
         self.assertIn("Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')", lua)
-        self.assertIn("Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, 'hiPri')", lua)
+        self.assertIn("Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, o.mpri or 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')", lua)
         self.assertIn("h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs))", lua)
         self.assertIn("foundry_Orders('start')", lua)

@@ -254,6 +254,17 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
                 return [sum(p[k] for p in pts) / len(pts) for k in range(3)]
         return None
 
+    def point_centre(enc, name):
+        # 0.514: the middle of an encounter's point set ("distance_log" "to")
+        for _, ldoc in layers:
+            for e in ldoc.get("encounters", []):
+                if str(e.get("name", "")).lower() == enc.lower():
+                    pts = (e.get("points") or {}).get(name)
+                    if pts:
+                        return [sum(p[k] for p in pts) / len(pts) for k in range(3)]
+        return None
+    zone_centre.point = point_centre
+
     return squad_members, zone_centre, used, layers
 
 def check_mission(folder, asset_id, known=None):

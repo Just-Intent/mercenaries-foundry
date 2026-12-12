@@ -943,6 +943,99 @@ def _alive_lua(doc, squad_members):
             "end\n")
 
 
+DISTLOG_LUA = """function foundry_DistLog()
+if bFoundryOver then return end
+local d = tFoundryDist
+local tx, tz = d.x, d.z
+if d.actor then
+if not Utility_DoesActorExist(d.actor) then
+foundry_Note('distance: ' .. d.actor .. ' is not in the world')
+Event_RelativeTimer('foundry_DistLog', 'b', d.every)
+return
+end
+local ax, ay, az = Actor_GetPosition(d.actor)
+tx, tz = ax, az
+end
+for i, s in ipairs(d.squads) do
+local n, near, far, moving, first, fspeed, seen = 0, nil, nil, 0, nil, 0, false
+for j, m in ipairs(s.members) do
+if Utility_DoesActorExist(m) then
+seen = true
+if Actor_IsAlive(m) then
+n = n + 1
+local x, y, z = Actor_GetPosition(m)
+local dd = 0
+if x and tx then dd = (x - tx) * (x - tx) + (z - tz) * (z - tz) end
+if not near or dd < near then near = dd end
+if not far or dd > far then far = dd end
+local v = Actor_GetVelocity(m) or 0
+if v > 0.5 then moving = moving + 1 end
+if not first then first, fspeed = m, v end
+end
+end
+end
+if seen and not s.up then s.up = true end
+if s.up and not s.gone then
+if n == 0 then
+s.gone = true
+foundry_Note('distance: ' .. s.name .. ', none alive')
+else
+foundry_Note('distance: ' .. s.name .. ', ' .. n .. ' alive, nearest ' .. foundry_Tenths(foundry_Root(near))
+.. ' m, farthest ' .. foundry_Tenths(foundry_Root(far)) .. ' m from ' .. d.toName .. '; moving ' .. moving .. ' of ' .. n
+.. ' (over 0.5 m/s), ' .. first .. ' ' .. foundry_Tenths(fspeed) .. ' m/s')
+end
+end
+end
+Event_RelativeTimer('foundry_DistLog', 'b', d.every)
+end
+"""
+
+
+def _distlog_lua(doc, squad_members, zone_centre):
+    """0.514: "distance_log": {"squads": ["enc:squad", ...], "to": ..., "every": 5}.
+    Every "every" s, for each listed squad that's up (waves too): how many are
+    alive, the nearest and farthest from "to", and how many are moving.
+    "to": a point set ("A": of the first squad's encounter, or "enc:A"), an
+    actor's name, or [x, z]."""
+    dl = doc.get("distance_log")
+    if dl is None:
+        return "function foundry_DistLog() end   -- no \"distance_log\"\n"
+    what = "\"distance_log\""
+    if not isinstance(dl, dict):
+        raise ValueError(f"{what} is {{\"squads\": [\"encounter:squad\", ...], \"to\": a point set, actor or [x, z], \"every\": seconds}}")
+    sqs = dl.get("squads")
+    if (not isinstance(sqs, list) or not sqs
+            or not all(isinstance(s, str) and s.count(":") >= 1 and all(s.rpartition(":")[::2]) for s in sqs)):
+        raise ValueError(f"{what}: \"squads\" is a list of \"encounter:squad\"")
+    every = dl.get("every", 5)
+    if not isinstance(every, (int, float)) or isinstance(every, bool) or not 1 <= every <= 60:
+        raise ValueError(f"{what}: \"every\" is seconds (1 to 60)")
+    to = dl.get("to")
+    point = getattr(zone_centre, "point", None) if zone_centre else None
+    fields = ""
+    if (isinstance(to, list) and len(to) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in to)):
+        fields = f"x = {float(to[0]):g}, z = {float(to[1]):g}, toName = '{float(to[0]):g}, {float(to[1]):g}'"
+    elif isinstance(to, str) and re.fullmatch(r"[A-Za-z0-9_\-]+(:[A-Za-z0-9_\-]+)?", to):
+        enc, _, pset = to.rpartition(":")
+        enc = enc or sqs[0].rpartition(":")[0]
+        c = point(enc, pset) if point else None
+        if c:
+            fields = (f"x = {c[0]:.1f}, z = {c[2]:.1f}, "
+                      f"toName = {_lua_str(f'{enc} point {pset} ({c[0]:.0f}, {c[2]:.0f})')}")
+        elif ":" in to:
+            if point:
+                raise ValueError(f"{what}: no point set {pset!r} in encounter {enc!r}")
+            fields = f"x = 0, z = 0, toName = {_lua_str(to)}"
+        else:
+            fields = f"actor = {_lua_str(to)}, toName = {_lua_str(to)}"   # not a point set: an actor
+    else:
+        raise ValueError(f"{what}: \"to\" is a point set (\"A\", or \"encounter:A\"), an actor's name or [x, z]")
+    rows = [f"{{ name = {_lua_str(s)}, members = {{ {', '.join(_lua_str(m) for m in squad_members(s))} }} }}" for s in sqs]
+    return (f"tFoundryDist = {{ every = {float(every):g}, {fields},   -- 0.514: \"distance_log\"\n"
+            f"  squads = {{ {', '.join(rows)} }} }}\n" + DISTLOG_LUA)
+
+
 def people_warnings(doc, squad_members):
     """0.471: the build's warnings about a contract's people: more of its own
     than "max_alive" (before any "clear"), and a "clear" of a squad a main
@@ -1791,6 +1884,17 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not o.get("to"):
                 raise ValueError(f"{what}: \"{act}\" needs \"to\" (a point set letter, or a path's name)")
             row += f", to = {_lua_str(o['to'])}"
+        if act == "move":
+            # 0.514: "priority": "none" queues the move with no priority, as
+            # retail's sw_sk1 MoveAPCSquads (Squad_CommandQueue ... 'TacticalMove',
+            # 'M'): they fight whoever they meet on the way. A hiPri move (the
+            # default) walks through fire.
+            pri = str(o.get("priority") or "hi")
+            pri = {"hipri": "hi", "medpri": "med", "lopri": "lo"}.get(pri.lower(), pri)
+            if pri not in ("hi", "med", "lo", "none"):
+                raise ValueError(f"{what}: \"priority\" is hi (the default: walks through fire), med, lo "
+                                 f"or none (retail's advance: fights on the way)")
+            row += f", mpri = '{pri}Pri'" if pri != "none" else ", mpri = false"
         if act == "path":
             speed = o.get("speed", 1.0)
             if not isinstance(speed, (int, float)) or isinstance(speed, bool) or not 0 < speed <= 4:
@@ -1887,7 +1991,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
-    alive_lua = _alive_lua(doc, squad_members)
+    alive_lua = _alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
     action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
                                                            squad_members, later_cbs, delay_of))
     later_lua_near = []
@@ -2190,6 +2294,7 @@ foundry_WatchSquads(nil)
 foundry_WatchNear(nil)
 foundry_SetupFail()
 foundry_CountAlive()      -- 0.471: "max_alive"
+foundry_DistLog()         -- 0.514: "distance_log"
 for i, r in ipairs(tFoundryRadio) do
 if r.when == 'zone' then Event_ActorInBoundary('foundry_RadioZone', 'b', 'player0', r.zone, true) end
 end
@@ -2417,7 +2522,13 @@ foundry_AttackNext(o)
 if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
 elseif o.act == 'attack' then foundry_AttackAt(o, o.target or 'player0')
 elseif o.act == 'hold' and o.enc then Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')
-elseif o.act == 'move' then Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, 'hiPri')
+elseif o.act == 'move' and o.mpri == false then
+-- 0.514: no priority, as retail's advances: they fight on the way
+Squad_CommandQueue(o.enc, o.squad, 'TacticalMove', o.to)
+foundry_Note('order move: ' .. o.enc .. ':' .. o.squad .. ' TacticalMove ' .. o.to .. ', queued, no priority')
+elseif o.act == 'move' then
+Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, o.mpri or 'hiPri')
+foundry_Note('order move: ' .. o.enc .. ':' .. o.squad .. ' TacticalMove ' .. o.to .. ', ' .. (o.mpri or 'hiPri'))
 elseif o.act == 'close' then Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')
 elseif o.act == 'strike' then
 o.i = 0

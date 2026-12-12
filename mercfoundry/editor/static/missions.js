@@ -1436,6 +1436,11 @@ export function createMissions(ctx) {
         `<option value="${s}" ${(o.node || '') === s ? 'selected' : ''}>${s || 'closest'}</option>`).join('')}</select></label>`);
       bits.push(`<label title="Ai_Command (replaces what it's doing) instead of Ai_CommandQueue (after it)"><input data-o="${k}" data-k="now" data-f="bool" type="checkbox" ${o.now ? 'checked' : ''}> At once</label>`);
     }
+    if (o.do === 'move') {
+      // 0.514: no priority, as retail's advances (they fight whoever they meet on the way)
+      bits.push(`<label title="hi (default): they walk through fire. none: queued with no priority, as retail's advances, so they fight on the way">Priority <select data-o="${k}" data-k="priority" data-f="text">${['', 'med', 'lo', 'none'].map((s) =>
+        `<option value="${s}" ${(o.priority || '') === s ? 'selected' : ''}>${s || 'hi'}</option>`).join('')}</select></label>`);
+    }
     if (o.do === 'strike') bits.push(oNum(k, 'spacing', o.spacing, 'Seconds apart', '1', 'Between one blast and the next', 0.5));
     bits.push(`<label title="They change sides first (a friendly party turning on the player)">Side <select data-o="${k}" data-k="faction" data-f="text">
       <option value="">(as they are)</option>${['allies', 'china', 'mafia', 'sk', 'nk', 'civ'].map((f) =>

@@ -834,6 +834,43 @@ class RetailMechanicsTests(unittest.TestCase):
             build({"objectives": doc["objectives"], "orders": [
                 {"when": "start", "targets": ["tech1"], "do": "path", "to": "drive1", "priority": "top"}]})
 
+    def test_distance_log_and_unprioritised_move(self):
+        """0.514: "distance_log" every N s for each squad that's up; a "move"
+        with "priority": "none" is queued with no priority (retail's advances)."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "distance_log": {"squads": ["enc1:att"], "to": [100, 0], "every": 5}}
+        scripts, world = build(doc, squads={"enc1:att": ["a1", "a2"]})
+        world.actors |= {"a1", "a2"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "a1": (70.0, 0.0, 0.0), "a2": (100.0, 0.0, 40.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(12)
+        steps = " | ".join(g.notes)
+        self.assertIn("distance: enc1:att, 2 alive, nearest 30 m, farthest 40 m from 100, 0; moving 0 of 2 (over 0.5 m/s), a1 0 m/s", steps)
+        # a point set, resolved by the build: "A" of the first squad's encounter
+        zc = lambda z: [1.0, 2.0, 3.0]
+        zc.point = lambda enc, s: [604.0, 0.0, -163.0] if (enc, s) == ("enc1", "A") else None
+        lua = missions.objectives_script("sw_sk30", dict(doc, distance_log={"squads": ["enc1:att"], "to": "A"}),
+                                         lambda n: ["a1"], [], zc)
+        self.assertIn("x = 604.0, z = -163.0, toName = 'enc1 point A (604, -163)'", lua)
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_sk30", dict(doc, distance_log={"squads": ["enc1:att"], "to": "enc1:Q"}),
+                                       lambda n: ["a1"], [], zc)
+        for bad in ({"squads": ["att"], "to": "A"}, {"squads": ["e:a"], "to": "A", "every": 0}, {"squads": ["e:a"]}):
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_sk30", dict(doc, distance_log=bad), lambda n: ["a1"], [], zc)
+        # moves: none queued with no priority; the default still hiPri
+        orders = [{"when": "start", "squad": "enc1:att", "do": "move", "to": "A", "priority": "none"},
+                  {"when": "start", "squad": "enc1:att", "do": "move", "to": "B"}]
+        lua = missions.objectives_script("sw_sk30", {"objectives": doc["objectives"], "orders": orders},
+                                         lambda n: ["a1"], [], zc)
+        self.assertIn("to = 'A', mpri = false", lua)
+        self.assertIn("to = 'B', mpri = 'hiPri'", lua)
+        self.assertIn("Squad_CommandQueue(o.enc, o.squad, 'TacticalMove', o.to)\n", lua)
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_sk30", {"objectives": doc["objectives"], "orders": [dict(orders[0], priority="top")]},
+                                       lambda n: ["a1"], [], zc)
+
     def test_pursuit_spawns_sides_attacks_catches_up(self):
         """0.512: a pursuit: named and made pursuers, on a side, Attack given
         again while in range, a ground one brought up, every 3 s a line each."""
