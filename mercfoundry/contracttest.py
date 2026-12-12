@@ -241,6 +241,7 @@ class ContractGame(Game):
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
         self.sees = set()           # 0.494: actors that see the player (Foundry_Sees)
+        self.squads = {}            # 0.517: "enc:squad" -> who's in it as it runs (Ai_SetSquad, Squad_GetAllActors)
         self.calls = []             # (name, args) of the calls the checks look at
         self.stubbed_calls = {}
         self.missing_text = set()
@@ -575,6 +576,12 @@ class ContractGame(Game):
                 G.positions.get("player0", (0.0, 0.0, 0.0))[2] - float(d or 0)),
             "Utility_GetTerrainHeightAtXZ": lambda *_: (0.0,),
             "Foundry_RemoveUnseen": lambda a=None, *r: rec("Foundry_RemoveUnseen", _s(a), *r) or (True,),
+            # 0.517: squads gain men as it runs
+            "Ai_SetSquad": lambda a=None, e=None, q=None, *_: (
+                G.squads.setdefault(f"{_s(e)}:{_s(q)}", []).append(_s(a)) if _s(a) not in G.squads.get(f"{_s(e)}:{_s(q)}", []) else None, ())[1],
+            "Squad_GetAllActors": lambda e=None, q=None, *_: (
+                (LuaTable({i: m for i, m in enumerate(G.squads[f"{_s(e)}:{_s(q)}"], 1)}),)
+                if f"{_s(e)}:{_s(q)}" in G.squads else ()),
             # (G.sees: a watcher who sees anyone, or "watcher>target" for one pair: 0.515)
             "Foundry_Sees": lambda a=None, b=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
                                                 if _s(a) in G.sees or f"{_s(a)}>{_s(b)}" in G.sees else (None, "30.0 m off, in the cone, line blocked")),
@@ -1202,14 +1209,16 @@ def _mail_problems(g):
     return sorted(set(out))
 
 
-def _names(globals_, world):
-    """Names the contract's tables give that the build's layers don't have."""
+def _names(globals_, world, made=()):
+    """Names the contract's tables give that the build's layers don't have
+    (0.517: or that the contract made as it ran: a squad's joiners)."""
     if not world.known:
         return []
     out = set()
+    made = {m.lower() for m in made}
 
     def actor(n, what):
-        if n and n.lower() not in world.actors:
+        if n and n.lower() not in world.actors and n.lower() not in made:
             out.add(f"{what} {n!r} isn't in the build's layers")
 
     def zone(n, what):
@@ -1318,7 +1327,7 @@ def test_contract(cid, scripts, world, retail, rows):
         if row and row.get("play") and g.scribble.get(f"foundry_done_{cid}") is None:
             rep.problems.append("done, but foundry_contracts didn't note it (foundry_done_" + cid + ")")
     rep.problems += _mail_problems(g)
-    rep.problems += _names(mg, world)
+    rep.problems += _names(mg, world, g.spawned)
     rep.problems += _code_problems(g, retail["engine"])
     if g.missing_text:
         rep.notes.append("text it asks for that the build doesn't have: " + ", ".join(sorted(g.missing_text)[:6]))

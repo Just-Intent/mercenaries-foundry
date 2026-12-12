@@ -840,7 +840,8 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                     row += f", rcb = 'foundry_Respawn{k}'"
             else:
                 row += (place(a, what) + f", template = {_lua_str(t)}, count = {count}, yaw = {float(num(a, 'heading', what, -360, 0, 360)):g}, "
-                        f"prefix = {_lua_str(f'{asset_id.lower()}_s{k}_')}" + (", attack = true" if a.get("attack", True) else ""))
+                        f"prefix = {_lua_str(f'{asset_id.lower()}_s{k}_')}" + (", attack = true" if a.get("attack", True) else "")
+                        + _squad_field(a, what, "vsq"))      # 0.517: each one made joins it
             if every is not None:
                 later_cbs.append(f"function foundry_Respawn{k}() foundry_SpawnStep(tFoundryActions[{k}]) end")
                 row += f", every = {float(every):g}, rcb = 'foundry_Respawn{k}'"
@@ -974,6 +975,142 @@ def _alive_lua(doc, squad_members):
             "end\n")
 
 
+ROSTER_LUA = """-- 0.517: squads read as the mission runs (Gaza's Hold the Fence: lorries
+-- made crewed, their riders put in a squad on the drop, as retail's sw_sk1
+-- SpawnAPC). Each squad a destroy, morale, attack, distance log or squad
+-- moment names has a roster: its placed members, then anyone the game lists
+-- in it (Squad_GetAllActors, every 3 s) or the contract puts in it
+-- (Ai_SetSquad: a drop's riders, a drive-in, a spawn). Those lists are the
+-- roster's own live tables (foundry_Sub), so a joiner counts for all of them.
+tFoundryRoster = {}
+function foundry_RosterOf(enc, sq)
+local k = enc .. ':' .. sq
+local r = tFoundryRoster[k]
+if not r then
+r = { enc = enc, sq = sq, key = k, list = {}, has = {}, ids = {}, idOf = {}, subs = {} }
+tFoundryRoster[k] = r
+end
+return r
+end
+function foundry_Name(a)
+if type(a) == 'string' then return a end
+return 'actor ' .. tostring(Utility_GetActorAsInt(a))
+end
+function foundry_RosterKnows(r, a)
+if r.has[a] then return true end
+if type(a) == 'string' and not Utility_DoesActorExist(a) then return false end
+local id = Utility_GetActorAsInt(a)
+if not id then return false end
+if r.ids[id] then return true end
+for j, m in ipairs(r.list) do
+if not r.idOf[m] and Utility_DoesActorExist(m) then
+local mid = Utility_GetActorAsInt(m)
+if mid then r.idOf[m] = mid r.ids[mid] = true end
+end
+end
+return r.ids[id] == true
+end
+function foundry_RosterAdd(r, a)
+r.has[a] = true
+table.insert(r.list, a)
+for j, s in ipairs(r.subs) do
+if not s.set[a] then s.set[a] = true table.insert(s.t, a) end
+end
+end
+-- a list read as the mission runs: tExtra (named), then each squad's members
+-- ({ enc, squad, { its placed members } }), growing as they gain men
+function foundry_Sub(tExtra, tSquads)
+local t, set = {}, {}
+for j, a in ipairs(tExtra) do if not set[a] then set[a] = true table.insert(t, a) end end
+for j, q in ipairs(tSquads) do
+local r = foundry_RosterOf(q[1], q[2])
+for i, a in ipairs(q[3] or {}) do if not r.has[a] then foundry_RosterAdd(r, a) end end
+for i, a in ipairs(r.list) do if not set[a] then set[a] = true table.insert(t, a) end end
+table.insert(r.subs, { t = t, set = set })
+end
+return t
+end
+-- someone joins a squad as the mission runs: its lists gain him, and the
+-- squad's moments ("dead:", "near:") watch him too
+function foundry_Join(enc, sq, a, sHow)
+if not a then return end
+local r = foundry_RosterOf(enc, sq)
+if foundry_RosterKnows(r, a) then return end
+foundry_RosterAdd(r, a)
+local alive = 0
+for j, m in ipairs(r.list) do if Utility_DoesActorExist(m) and Actor_IsAlive(m) then alive = alive + 1 end end
+foundry_Note('squad: ' .. r.key .. ' +' .. foundry_Name(a) .. ' (' .. sHow .. '), ' .. table.getn(r.list) .. ' in it, ' .. alive .. ' alive')
+for i, d in ipairs(tFoundryDead or {}) do
+if d.rk == r.key and d.watching and not d.gone and Utility_DoesActorExist(a) then
+d.left = d.left + 1
+tFoundryDeadOf[Utility_GetActorAsInt(a)] = d
+Event_ActorHitPointsLessThan('foundry_SquadMemberDown', 'b', a, 1)
+end
+end
+-- an attack on this squad that found nobody left goes on (0.517)
+for i, o in ipairs(tFoundryOrders or {}) do
+if o.foesquad == r.key and o.given and not o.pending and not o.hunting and o.act == 'attack' then
+o.hunting, o.cur, o.how = true, nil, nil
+foundry_Note('attack: ' .. o.foesquad .. ' has someone again, the attack goes on')
+if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
+end
+end
+for i, n in ipairs(tFoundryNear or {}) do
+if n.rk == r.key and n.watching and n.kind ~= 'spotted' and not n.hit and Utility_DoesActorExist(a) then
+Event_ActorToActorProximity(n.cb, 'b', a, 'player0', n.metres, true)
+end
+end
+end
+-- the contract puts someone in a squad (retail's Ai_SetSquad), and counts him
+function foundry_SetSquad(a, enc, sq, sHow)
+if not a or not Utility_DoesActorExist(a) then return end
+Ai_SetSquad(a, enc, sq)
+foundry_Join(enc, sq, a, sHow)
+foundry_RosterStart()
+end
+function foundry_RosterStart()
+if bFoundryRosterTick or not next(tFoundryRoster) then return end
+bFoundryRosterTick = true
+Event_RelativeTimer('foundry_RosterTick', 'b', 3.0)
+end
+-- how many a destroy (or the like) needs: "need", else all of them, or
+-- "expect" while fewer have joined so far
+function foundry_Need(o)
+local n = table.getn(o.targets)
+if o.expect and o.expect > n then n = o.expect end
+return o.need or n
+end
+function foundry_RosterTick()
+if bFoundryOver then return end
+for k, r in pairs(tFoundryRoster) do
+local t = Squad_GetAllActors and Squad_GetAllActors(r.enc, r.sq)
+if type(t) == 'table' then
+for i, a in pairs(t) do foundry_Join(r.enc, r.sq, a, 'listed in the squad') end
+end
+end
+Event_RelativeTimer('foundry_RosterTick', 'b', 3.0)
+end
+"""
+
+
+def _roster_expr(extra, squads, squad_members):
+    """0.517: Lua for a list of actors read as the mission runs: the named
+    `extra`, then each "encounter:squad" in `squads` (its placed members to
+    start with, then whoever joins it). A bare squad name (every squad of that
+    name) stays the build's list."""
+    extra = list(extra)
+    rows = []
+    for s in squads:
+        enc, _, sq = s.rpartition(":")
+        if enc:
+            rows.append(f"{{ {_lua_str(enc)}, {_lua_str(sq)}, {{ {', '.join(_lua_str(m) for m in squad_members(s))} }} }}")
+        else:
+            extra += [m for m in squad_members(s) if m not in extra]
+    if not rows:
+        return f"{{ {', '.join(_lua_str(m) for m in extra)} }}"
+    return f"foundry_Sub({{ {', '.join(_lua_str(m) for m in extra)} }}, {{ {', '.join(rows)} }})"
+
+
 DISTLOG_LUA = """function foundry_DistLog()
 if bFoundryOver then return end
 local d = tFoundryDist
@@ -1013,7 +1150,7 @@ foundry_Note('distance: ' .. s.name .. ', none alive')
 else
 foundry_Note('distance: ' .. s.name .. ', ' .. n .. ' alive, nearest ' .. foundry_Tenths(foundry_Root(near))
 .. ' m, farthest ' .. foundry_Tenths(foundry_Root(far)) .. ' m from ' .. d.toName .. '; moving ' .. moving .. ' of ' .. n
-.. ' (over 0.5 m/s), ' .. first .. ' ' .. foundry_Tenths(fspeed) .. ' m/s')
+.. ' (over 0.5 m/s), ' .. foundry_Name(first) .. ' ' .. foundry_Tenths(fspeed) .. ' m/s')
 end
 end
 end
@@ -1062,7 +1199,7 @@ def _distlog_lua(doc, squad_members, zone_centre):
             fields = f"actor = {_lua_str(to)}, toName = {_lua_str(to)}"   # not a point set: an actor
     else:
         raise ValueError(f"{what}: \"to\" is a point set (\"A\", or \"encounter:A\"), an actor's name or [x, z]")
-    rows = [f"{{ name = {_lua_str(s)}, members = {{ {', '.join(_lua_str(m) for m in squad_members(s))} }} }}" for s in sqs]
+    rows = [f"{{ name = {_lua_str(s)}, members = {_roster_expr([], [s], squad_members)} }}" for s in sqs]
     return (f"tFoundryDist = {{ every = {float(every):g}, {fields},   -- 0.514: \"distance_log\"\n"
             f"  squads = {{ {', '.join(rows)} }} }}\n" + DISTLOG_LUA)
 
@@ -1374,11 +1511,34 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 head += f", reveal = '{when[0]}'" + squad_after(when)
         if kind in ("destroy", "escort", "subdue", "use", "verify", "board"):
             targets = list(o.get("targets") or [])
-            if o.get("squad"):
-                targets += squad_members(o["squad"])
-            if not targets:
+            dsquads = ([o["squad"]] if o.get("squad") else [])
+            if o.get("squads") is not None:
+                # 0.517: several squads, men who join them as it runs counted too
+                if (kind != "destroy" or not isinstance(o["squads"], list) or not o["squads"]
+                        or not all(isinstance(q, str) and re.fullmatch(r"[A-Za-z0-9_\-]+:[A-Za-z0-9_\-]+", q) for q in o["squads"])):
+                    raise ValueError(f"objective {i}: \"squads\" (destroy) is a list of \"encounter:squad\"")
+                dsquads += [q for q in o["squads"] if q not in dsquads]
+            for q in dsquads:
+                targets += [m for m in squad_members(q) if m not in targets]
+            expect = o.get("expect")
+            if expect is not None:
+                if kind != "destroy" or not dsquads:
+                    raise ValueError(f"objective {i}: \"expect\" (destroy) needs \"squad\" or \"squads\"")
+                if not isinstance(expect, int) or isinstance(expect, bool) or not len(targets) <= expect <= 500 or expect < 1:
+                    raise ValueError(f"objective {i}: \"expect\" is how many there will be in all, men who join "
+                                     f"the squads as it runs included ({max(1, len(targets))} to 500)")
+            if not targets and not expect:
+                if kind == "destroy" and any(":" in q for q in dsquads):
+                    raise ValueError(f"objective {i}: its squads have no placed men: give \"expect\" (how many "
+                                     f"will join them), or it would be done at the first death")
                 raise ValueError(f"objective {i}: nothing to {kind} (give \"targets\" or \"squad\")")
-            row = f"{head}, targets = {{ {', '.join(_lua_str(t) for t in targets)} }}"
+            if kind == "destroy" and any(":" in q for q in dsquads):
+                row = f"{head}, targets = {_roster_expr(o.get('targets') or [], dsquads, squad_members)}"
+                if expect:
+                    row += f", expect = {expect}"
+                    targets = targets + [None] * (expect - len(targets))     # (for "need")
+            else:
+                row = f"{head}, targets = {{ {', '.join(_lua_str(t) for t in targets)} }}"
             if kind in ("destroy", "escort") and o.get("need"):
                 # destroy: done after this many; escort (0.425): done once this many have arrived,
                 # failed once fewer than this many can
@@ -1587,8 +1747,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 out = []
                 for s in v:
                     out += [m for m in squad_members(s) if m not in out]
-                return out
-            foes, friends = squads("foes"), squads("friends")
+                return out, v
+            (foes, foe_sqs), (friends, friend_sqs) = squads("foes"), squads("friends")
+            # 0.517: "expect": foes there will be in all (men who join "foes" as it runs)
+            mexpect = o.get("expect")
+            if mexpect is not None and (not isinstance(mexpect, int) or isinstance(mexpect, bool) or not 1 <= mexpect <= 500
+                                        or not foe_sqs):
+                raise ValueError(f"objective {i}: \"expect\" is how many foes there will be in all (1 to 500; needs \"foes\")")
             nums = {}
             for k, d in MORALE_DEFAULTS.items():
                 v = o.get(k, None if k == "start" else d)
@@ -1604,10 +1769,12 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"objective {i}: \"foes_dead\" is true or false")
             if not seconds and not o.get("foes_dead"):
                 raise ValueError(f"objective {i}: a morale objective ends after \"seconds\" or with \"foes_dead\": true")
-            if o.get("foes_dead") and not foes:
-                raise ValueError(f"objective {i}: \"foes_dead\" needs \"foes\"")
-            row = (f"{head}, foes = {{ {', '.join(_lua_str(m) for m in foes)} }}, "
-                   f"friends = {{ {', '.join(_lua_str(m) for m in friends)} }}, "
+            if o.get("foes_dead") and not foes and not mexpect:
+                raise ValueError(f"objective {i}: \"foes_dead\" needs \"foes\"" + (" (their squads have no placed men: "
+                                 "give \"expect\")" if foe_sqs else ""))
+            row = (f"{head}, foes = {_roster_expr([], foe_sqs, squad_members)}, "
+                   f"friends = {_roster_expr([], friend_sqs, squad_members)}, "
+                   + (f"expect = {mexpect}, " if mexpect else "")
                    + ", ".join(f"{k} = {v:g}" for k, v in nums.items())
                    + f", meter = {_lua_str(objective_key(asset_id, i) + '.meter')}"
                    + f", lost = {_lua_str(escort_lost_key(asset_id, i))}")
@@ -1993,8 +2160,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 tenc, _, tsq = ts.rpartition(":")
                 if not tenc or not tsq:
                     raise ValueError(f"{what}: \"target_squad\" is \"encounter:squad\"")
-                foes = squad_members(ts)
-                row += f", foesquad = {_lua_str(ts)}, foes = {{ {', '.join(_lua_str(m) for m in foes)} }}"
+                row += f", foesquad = {_lua_str(ts)}, foes = {_roster_expr([], [ts], squad_members)}"
                 fwave = wave_of.get((tenc.lower(), tsq.lower()))
                 if fwave:
                     row += f", fwave = {_lua_str(fwave[1])}"
@@ -2046,7 +2212,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
     for name, members in dead_sets.items():
         enc, _, sq = name.rpartition(":")
         wave = wave_of.get((enc.lower(), sq.lower()))
-        dead_rows.append(f"{{ squad = {_lua_str(name)}, members = {{ {', '.join(_lua_str(m) for m in members)} }}"
+        dead_rows.append(f"{{ squad = {_lua_str(name)}, members = {_roster_expr([], [name], squad_members)}"
+                         + (f", rk = {_lua_str(name)}" if enc else "")
                          + (f", wave = {_lua_str(wave[1])}" if wave else "") + " }")
     dead_table = ",\n".join("  " + r for r in dead_rows)
     near_rows = []
@@ -2055,7 +2222,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         enc, _, sq = name.rpartition(":")
         wave = wave_of.get((enc.lower(), sq.lower()))
         near_rows.append(f"{{ kind = '{nkind}', key = {_lua_str(key)}, metres = {metres}, cb = 'foundry_Near{k}', "
-                         f"members = {{ {', '.join(_lua_str(m) for m in members)} }}" + gate_fields(key)
+                         f"members = {_roster_expr([], [name], squad_members)}" + (f", rk = {_lua_str(name)}" if enc else "")
+                         + gate_fields(key)
                          + (f", wave = {_lua_str(wave[1])}" if wave else "") + " }")
         later_lua_near.append(f"function foundry_Near{k}() foundry_NearHit({k}) end")
     near_table = ",\n".join("  " + r for r in near_rows)
@@ -2131,7 +2299,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         loads += f"Actor_SetPosition('player0', {x:.2f}, {y:.2f}, {z:.2f})\n"
         loads += f"Actor_SetYaw('player0', {player_yaw(start.get('heading')):.1f})   -- heading {float(start.get('heading') or 0):g}\n"
     return f"""-- {asset_id}: written by mercfoundry from missions/{asset_id}.json "objectives".
-tFoundryObjectives = {{    -- main objectives, in order
+{ROSTER_LUA}tFoundryObjectives = {{    -- main objectives, in order
 {main_table}
 }}
 tSupport = {{              -- support items for the mission (retail's: mission.lua adds them, and resets after)
@@ -2281,7 +2449,7 @@ if Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Actor_IsSubdued(a) the
 -- or, within the metres, why not (each guard at most every 5 s, 40 lines)
 local d, why, wx, wz, px, pz = Foundry_Sees(a, 'player0', n.metres, 120, 4, 1, true)
 if d then
-foundry_Note('spotted: ' .. a .. ' saw the player at ' .. foundry_Tenths(d) .. ' m (' .. tostring(why)
+foundry_Note('spotted: ' .. foundry_Name(a) .. ' saw the player at ' .. foundry_Tenths(d) .. ' m (' .. tostring(why)
              .. '), he at (' .. foundry_Tenths(wx) .. ', ' .. foundry_Tenths(wz) .. '), the player at ('
              .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. ')')
 foundry_NearHit(i)
@@ -2293,7 +2461,7 @@ iFoundrySpotSaid = iFoundrySpotSaid or 0
 if iFoundrySpotSaid < 40 and (not n.said[a] or now - n.said[a] >= 5) then
 n.said[a] = now
 iFoundrySpotSaid = iFoundrySpotSaid + 1
-foundry_Note('spotted: ' .. a .. ' does not see the player: ' .. why)
+foundry_Note('spotted: ' .. foundry_Name(a) .. ' does not see the player: ' .. why)
 end
 end
 end
@@ -2342,6 +2510,7 @@ foundry_WatchNear(nil)
 foundry_SetupFail()
 foundry_CountAlive()      -- 0.471: "max_alive"
 foundry_DistLog()         -- 0.514: "distance_log"
+foundry_RosterStart()     -- 0.517: squads read as the mission runs
 for i, r in ipairs(tFoundryRadio) do
 if r.when == 'zone' then Event_ActorInBoundary('foundry_RadioZone', 'b', 'player0', r.zone, true) end
 end
@@ -2749,10 +2918,10 @@ if Utility_DoesActorExist(a) and Actor_IsAlive(a) then o.cur = a break end
 end
 if not o.cur then
 o.hunting = nil
-foundry_Note('order attack: ' .. o.foesquad .. ' all down')
+foundry_Note('order attack: ' .. o.foesquad .. (table.getn(o.foes) == 0 and ' has nobody yet' or ' all down'))
 return
 end
-foundry_Note('order attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. o.cur)
+foundry_Note('order attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. foundry_Name(o.cur))
 foundry_AttackAt(o, o.cur)
 end
 -- 0.515: "pick": "seen": the nearest living foe one of the attackers can see
@@ -2776,7 +2945,11 @@ local nFoes = table.getn(tFoes)
 if o.pplayer then table.insert(tFoes, 'player0') end
 if nFoes == 0 and not o.pplayer then
 o.hunting = nil
+if table.getn(o.foes) == 0 then       -- 0.517: nobody in it yet: again when someone joins (foundry_Join)
+foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ', ' .. o.foesquad .. ' has nobody yet')
+else
 foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ', ' .. o.foesquad .. ' all down')
+end
 return
 end
 if table.getn(tAt) == 0 then return end              -- none of them left (or not here yet)
@@ -2800,7 +2973,7 @@ if not best then return end
 o.ticks = (o.ticks or 0) + 1
 if best ~= o.cur or how ~= o.how then
 o.cur, o.how, o.ticks = best, how, 0
-foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. best .. ' (' .. how .. '), '
+foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' on ' .. foundry_Name(best) .. ' (' .. how .. '), '
              .. foundry_Tenths(foundry_Root(bestd)) .. ' m')
 foundry_AttackAt(o, best)
 elseif o.ticks >= 4 then
@@ -3493,7 +3666,7 @@ elseif o.kind == 'destroy' then
 o.objType, o.targetType = sObjType, sTargetType
 -- 0.445: the line first: targets already dead count as it arms
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
-                  tCounter = {{ vCurr = 0, vLim = o.need or table.getn(o.targets) }}, sObjective = o.name }}
+                  tCounter = {{ vCurr = 0, vLim = foundry_Need(o) }}, sObjective = o.name }}
 foundry_DestroyArm(o)
 foundry_DestroyWatch()
 else
@@ -3541,11 +3714,11 @@ if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 o.seen[a] = true
 if bFoe and o.zone and o.breach > 0 and not o.breached[a] and foundry_InZone(a, o.zone) then
 o.breached[a] = true
-foundry_MoraleAdd(o, -o.breach, a .. ' got into ' .. o.zone)
+foundry_MoraleAdd(o, -o.breach, foundry_Name(a) .. ' got into ' .. o.zone)
 end
 elseif o.seen[a] and not o.gone[a] then
 o.gone[a] = true
-if fEach ~= 0 then foundry_MoraleAdd(o, fEach, a .. ' down') end
+if fEach ~= 0 then foundry_MoraleAdd(o, fEach, foundry_Name(a) .. ' down') end
 end
 if not o.gone[a] then iLeft = iLeft + 1 end
 end
@@ -3594,7 +3767,7 @@ elseif o.seconds and now - o.since >= o.seconds then
 foundry_Note(o.name .. ': held out')
 foundry_MoraleEnd(o)
 foundry_Done(o)
-elseif o.foesdead and iFoes == 0 then
+elseif o.foesdead and iFoes == 0 and table.getn(o.foes) >= (o.expect or 0) then
 foundry_Note(o.name .. ': every foe down')
 foundry_MoraleEnd(o)
 foundry_Done(o)
@@ -4272,7 +4445,7 @@ if o.dzone then
 if o.got[sActor] then return end
 o.got[sActor] = true
 end
-local iAll = o.need or table.getn(o.targets)        -- "need": done after that many
+local iAll = foundry_Need(o)        -- "need": done after that many
 o.down = o.down + 1
 foundry_Note(o.name .. ': ' .. o.down .. ' of ' .. iAll .. ' down')
 if o.down >= iAll then
@@ -4724,6 +4897,11 @@ end
 Ai_CommandClearAll(a.vehicle)
 local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
 foundry_DriveStart(a.vehicle, h, 'drop along ' .. a.path, a.anchor)
+-- 0.517: its riders count for the squad from now (killed aboard, they count as down)
+if a.dsq then
+for j, r in pairs(ActorVehicle_GetRiderList(a.vehicle, false, false, true) or {}) do foundry_Join(a.dsq[1], a.dsq[2], r, 'aboard ' .. a.vehicle) end
+foundry_RosterStart()
+end
 if Actor_GetType(a.vehicle) == 'TYPE_VEHICLE_HELICOPTER_GENERAL' then
 h = Ai_CommandQueue(a.vehicle, 'Land', 'touchdown', 'hiPri')
 Ai_CommandQueue(a.vehicle, 'Wait', 3.0, 'hiPri')
@@ -5428,7 +5606,7 @@ foundry_Note('drop: ' .. a.vehicle .. "'s riders join " .. a.dsq[1] .. ':' .. a.
              .. (a.dnode and (', then TacticalMove ' .. a.dnode) or ''))
 end
 for j, r in pairs(tRiders or {}) do
-if a.dsq then Ai_SetSquad(r, a.dsq[1], a.dsq[2]) end
+if a.dsq then foundry_SetSquad(r, a.dsq[1], a.dsq[2], 'out of ' .. a.vehicle) end
 Ai_CommandQueue(r, 'Exit', 'hiPri')
 if a.dsq and a.dnode then Ai_CommandQueue(r, 'TacticalMove', a.dsq[1], a.dnode) end
 if a.attack then Ai_CommandQueue(r, 'Attack', 'player0', 'hiPri') end
@@ -5458,6 +5636,7 @@ iFoundrySpawned = iFoundrySpawned + 1
 a.made = a.made + 1
 local sName = a.prefix .. iFoundrySpawned
 Mission_Spawn(a.template, sName, x + n * 1.5, y, z, a.yaw)
+if a.vsq then foundry_SetSquad(sName, a.vsq[1], a.vsq[2], 'spawned') end      -- 0.517
 if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0', 'hiPri') end
 end
 end
@@ -5502,8 +5681,8 @@ foundry_Note('drive-in: ' .. sName .. ' (' .. a.template .. ') made ' .. where .
              .. foundry_Tenths(z) .. '), PathMove ' .. a.path .. ' ' .. a.pspeed .. ' oneway closestnode, no priority')
 -- 0.516: in a squad, as retail's SpawnVeh (Ai_SetSquad after its PathMove)
 if a.vsq then
-Ai_SetSquad(sName, a.vsq[1], a.vsq[2])
 foundry_Note('drive-in: ' .. sName .. ' joins squad ' .. a.vsq[1] .. ':' .. a.vsq[2])
+foundry_SetSquad(sName, a.vsq[1], a.vsq[2], 'drive-in')
 end
 foundry_DriveStart(sName, h, 'drive-in ' .. a.path, a.anchor)
 if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0') end

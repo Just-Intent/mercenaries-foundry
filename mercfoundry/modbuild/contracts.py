@@ -174,7 +174,7 @@ def mission_drafts(doc):
     """What a mission file has left unfinished (no squad, zone, time...): the
     build writes no script for it until these are done."""
     drafts = [f"objective {i}" for i, o in enumerate(doc.get("objectives") or [], 1)
-              if (o.get("type") in ("destroy", "escort", "subdue", "use", "verify") and not (o.get("squad") or o.get("targets")))
+              if (o.get("type") in ("destroy", "escort", "subdue", "use", "verify") and not (o.get("squad") or o.get("targets") or o.get("squads")))
               or (o.get("type") in ("goto", "escort", "deliver", "hold") and not o.get("zone"))
               or (o.get("type") in ("hold", "fast") and not o.get("seconds"))
               or (o.get("type") == "deliver" and not o.get("vehicle"))
@@ -218,16 +218,19 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
     def squad_members(name):
         # "encounter:squad", or a squad name alone (every squad of that name).
         enc, _, sq = name.rpartition(":")
-        found = []
+        found, there = [], False
         for stem, ldoc in layers:
             sqs = [(e["name"], s) for e in ldoc.get("encounters", []) for s in e.get("squads", [])]
             sqs += [(s.get("encounter", ""), s) for s in ldoc.get("game_squads", [])]
-            got = [mm["name"] for en, s in sqs
-                   if s.get("name", "").lower() == sq.lower() and (not enc or en.lower() == enc.lower())
-                   for mm in s.get("members", [])]
-            if got and stem.lower() != asset_id:
+            hits = [s for en, s in sqs if s.get("name", "").lower() == sq.lower() and (not enc or en.lower() == enc.lower())]
+            got = [mm["name"] for s in hits for mm in s.get("members", [])]
+            if hits and stem.lower() != asset_id:
                 used.add(stem)
+            there = there or bool(hits)
             found += got
+        if not found and there and enc:
+            # 0.517: a squad with no placed men (its men join as the mission runs)
+            return []
         if not found:
             raise ValueError(f"missions/{fname}: no squad {name!r} in encounters/{asset_id}.json "
                              "or a layer of this mod that loads with the map")

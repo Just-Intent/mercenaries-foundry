@@ -403,6 +403,18 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   (`"zone:<zone>"`, `"near:30:<encounter>:<squad>"`): `{"when": "zone:section3", "do": "clear", "squad":
   "sw_allies21_enc:Section1"}`.
 
+Squads read as the mission runs (0.517): a squad named by a destroy (`"squad"`, `"squads"`), a morale objective's
+`"foes"`/`"friends"`, an attack's `"target_squad"`, `"distance_log"` or a squad moment (`dead:`, `near:`, `spotted:`)
+starts with its placed members and gains anyone who joins it: whoever the game lists in it (Squad_GetAllActors,
+looked at every 3 s) and whoever the contract puts in it (a drop's `"squad"`: its riders from the moment it sets off,
+so men killed aboard count; a drive-in's or a spawn's `"squad"`). Logged "squad: enc:squad +<name> (how), N in it, M
+alive". A squad may have no placed men at all (`"members"` empty in its encounter): then a destroy on it needs
+`"expect"`, how many there will be in all (it's done once that many are down; the tray counts to it), and a morale
+objective's `"foes_dead"` needs its `"expect"` (foes in all). An attack on a squad with nobody in it yet waits, and an
+attack that found the squad all down goes on when someone joins it. A `"spawn"` without `"path"` takes `"squad"`
+too. Retail's form for a crewed lorry (sw_sk1 SpawnAPC): an empty squad, a crewed template made on its path (a
+drive-in) and a drop on it with `"squad"`.
+
 `"distance_log"` (0.514, a mission key): `{"squads": ["encounter:squad", ...], "to": ..., "every": 5}`. Every "every" seconds (1 to 60), for each listed squad that is up (a wave's once it has arrived), the log gets "distance: enc:squad, N alive, nearest X m, farthest Y m from <to>; moving M of N (over 0.5 m/s), <first member> S m/s", and "none alive" once when they're all down. "to" is a point set (`"A"`, of the first squad's encounter, or `"encounter:A"`; the build puts in its middle), an actor's name, or `[x, z]`. For a playtest: standing or advancing.
 
 `"max_alive"` (0.471, a mission key): how many of the contract's own people may be alive at once. The build

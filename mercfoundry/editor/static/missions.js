@@ -363,6 +363,7 @@ export function createMissions(ctx) {
       <label title="Once the player has been in it, more than 5 s away lowers morale every second (blank: the zone)">Stay in ${zsel('stay', '(the zone)')}</label>
       ${fieldNum(i, 'seconds', o.seconds, 'Hold out for (s)', 'blank: until the foes are dead', 'Done after this long', 10)}
       ${fieldBool(i, 'foes_dead', o.foes_dead, 'Done when every foe is dead', 'With seconds too: whichever comes first')}
+      ${fieldNum(i, 'expect', o.expect, 'Foes in all', 'as placed', '0.517: how many foes there will be, men who join their squads as it runs included (needed when they have no placed men)')}
       ${fieldNum(i, 'start', o.start, 'Start at', 'carry on', 'Where the bar starts (1-100); blank: from the last morale objective (100 for the first)')}
       ${fieldNum(i, 'drain', o.drain, 'Drain/s', '0.5', 'Lost every second', 0.1)}
       ${fieldNum(i, 'gain', o.gain, 'Per foe', '2', 'Gained per foe killed', 0.5)}
@@ -499,6 +500,9 @@ export function createMissions(ctx) {
         : o.type === 'verify' ? squadPick + targets + verify
         : o.type === 'subdue' ? squadPick + targets + extract
         : o.type === 'destroy' ? squadPick + targets
+          // 0.517: more squads, and men who join them as it runs
+          + `<span class="ms-sub">or squads ${fieldList(i, 'squads', o.squads, 'encounter:squad, ...', 'Every man in these squads, those who join them as the mission runs included (a drop\'s riders, a drive-in)', 'ms-squad-names')}`
+          + `${fieldNum(i, 'expect', o.expect, 'In all', 'as placed', 'How many there will be, men who join the squads as it runs included (needed for squads with no placed men)')}</span>`
         : o.type === 'defend' ? squadPick + targets + seconds
         : o.type === 'collect' ? targets
         : o.type === 'kill' ? kinds
@@ -1626,7 +1630,11 @@ export function createMissions(ctx) {
                // 0.516: retail SpawnVeh's Ai_SetSquad
                aText(k, 'squad', a.squad, 'joins squad (enc:squad)', 'The vehicle joins this squad (Ai_SetSquad), as retail\'s drive-ins'));
         b.push(aBool(k, 'attack', a.attack === true, 'They attack', 'The vehicle also attacks the player'));
-      } else b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
+      } else {
+        b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
+        // 0.517: each one made joins a squad (counted by its destroy, morale, attack...)
+        b.push(aText(k, 'squad', a.squad, 'joins squad (enc:squad)', 'Each one made joins this squad (Ai_SetSquad), and counts for it'));
+      }
     } else if (a.do === 'mail') {
       // 0.439: a mail in the PDA's inbox mid-contract (retail's Mail_Post), new or one the game has
       b.push(aText(k, 'subject', a.subject, 'subject', 'The new mail\'s subject'));

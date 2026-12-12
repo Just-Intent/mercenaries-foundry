@@ -203,7 +203,7 @@ class ContractTestTests(unittest.TestCase):
         doc = dict(DOC, radio=[{"when": "spotted:25:house:Guards", "text": "They saw you!"}])
         src = missions.objectives_script("sw_sk30", doc, lambda n: ["tank1"], [], lambda z: [1.0, 2.0, 3.0])
         self.assertIn("{ kind = 'spotted', key = '25:house:Guards', metres = 25, cb = 'foundry_Near1', "
-                      "members = { 'tank1' } }", src)
+                      "members = foundry_Sub({  }, { { 'house', 'Guards', { 'tank1' } } }), rk = 'house:Guards' }", src)
         self.assertIn("local d, why, wx, wz, px, pz = Foundry_Sees(a, 'player0', n.metres, 120, 4, 1, true)", src)
         scripts, world = build(doc)
         scripts[name_hash("sw_sk30")] = src
@@ -474,6 +474,51 @@ class ContractTestTests(unittest.TestCase):
         g.advance(4)
         self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
 
+    def test_squads_read_as_the_mission_runs(self):
+        """0.517: a squad with no placed men gains them as it runs (the game's
+        list, a spawn's "squad"); destroy "squads" with "expect", the attack,
+        the distance log and the squad's dead: moment all count them."""
+        doc = {"objectives": [{"type": "destroy", "text": "Kill them", "squads": ["enc1:Lorry1"], "expect": 3}],
+               "radio": [{"when": "dead:enc1:Lorry1", "text": "All down"}],
+               "orders": [{"when": "start", "squad": "enc1:Fence", "do": "attack", "target_squad": "enc1:Lorry1",
+                           "pick": "seen"}],
+               "actions": [{"when": "start", "delay": 4, "do": "spawn", "template": "template_x", "at": [50, 0, 0],
+                            "attack": False, "squad": "enc1:Lorry1"}],
+               "distance_log": {"squads": ["enc1:Lorry1"], "to": [0, 0], "every": 5}}
+        members = {"enc1:Lorry1": [], "enc1:Fence": ["f1"]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"f1", "r1", "r2"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "f1": (0.0, 0.0, 0.0), "r1": (30.0, 0.0, 0.0), "r2": (40.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        self.assertNotIn("foundry1 done", " | ".join(g.notes))
+        g.squads["enc1:Lorry1"] = ["r1", "r2"]          # the game now lists two in it (a drop's riders)
+        g.advance(8)
+        notes = " | ".join(g.notes)
+        for s in ("squad: enc1:Lorry1 +r1 (listed in the squad), 1 in it, 1 alive",
+                  "squad: enc1:Lorry1 +sw_sk30_s1_1 (spawned)",
+                  "attack: enc1:Fence on r1 (nearest), 30 m",
+                  "distance: enc1:Lorry1, 3 alive"):
+            self.assertIn(s, notes)
+        g.kill("r1")
+        g.kill("r2")
+        g.advance(4)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry1: 2 of 3 down", notes)
+        self.assertNotIn("squad wiped out: enc1:Lorry1", notes)
+        g.kill("sw_sk30_s1_1")
+        g.advance(4)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry1: 3 of 3 down", notes)
+        self.assertIn("squad wiped out: enc1:Lorry1", notes)
+        # no placed men and no "expect": refused (it would be done at the first death)
+        with self.assertRaises(ValueError):
+            missions.objectives_script("sw_sk30", dict(doc, objectives=[{"type": "destroy", "text": "K", "squads": ["enc1:Lorry1"]}]),
+                                       lambda n: members[n], [], lambda z: [1.0, 2.0, 3.0])
+
     def test_attack_picks_a_foe_they_can_see(self):
         """0.515: "pick": "seen": the nearest foe one of them sees, else the
         nearest; picked again every 3 s; the player too with "player"."""
@@ -647,7 +692,7 @@ end
         doc = {"objectives": [{"type": "morale", "text": "A", "foes": "enc:Foes", "foes_dead": True, "start": 50},
                               {"type": "morale", "text": "B", "seconds": 10, "drain": 1}]}
         lua = missions.objectives_script("sw_sk30", doc, lambda n: ["f1"], [], lambda z: [1.0, 2.0, 3.0])
-        self.assertIn("foes = { 'f1' }, friends = {  }, start = 50, drain = 0.5, gain = 2, loss = 3, breach = 12.5, "
+        self.assertIn("foes = foundry_Sub({  }, { { 'enc', 'Foes', { 'f1' } } }), friends = {  }, start = 50, drain = 0.5, gain = 2, loss = 3, breach = 12.5, "
                       "abandon = 10, meter = 'sw.sk30.obj.foundry1.meter'", lua)
         self.assertIn("foesdead = true", lua)
         self.assertIn("drain = 1, gain = 2", lua)

@@ -338,7 +338,8 @@ class MissionTests(unittest.TestCase):
         self.assertIn("kinds = { 'nk_hum_soldier', 'nk_hum_heavy' }, need = 10 }", lua)
         self.assertIn("Event_OdfHitPointsLessThan('foundry_KindDown', 'b', k, 1, true)", lua)
         # one watch for the moment, shared by the order, the radio line and the fail condition
-        self.assertIn("{ kind = 'near', key = '25:camp:Runner', metres = 25, cb = 'foundry_Near1', members = { 'Run1' } }", lua)
+        self.assertIn("{ kind = 'near', key = '25:camp:Runner', metres = 25, cb = 'foundry_Near1', "
+                      "members = foundry_Sub({  }, { { 'camp', 'Runner', { 'Run1' } } }), rk = 'camp:Runner' }", lua)
         self.assertEqual(lua.count("foundry_Near2"), 0)
         self.assertIn("function foundry_Near1() foundry_NearHit(1) end", lua)
         self.assertIn("Event_ActorToActorProximity(n.cb, 'b', a, 'player0', n.metres, true)", lua)
@@ -695,10 +696,10 @@ class MissionTests(unittest.TestCase):
                               {"type": "escort", "text": "Bring them", "squad": "camp:Guards", "zone": "lz", "need": "2"},
                               {"type": "destroy", "text": "All", "squad": "camp:Guards", "need": 3}]}
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: ["g1", "g2", "g3"])
-        self.assertIn("targets = { 'g1', 'g2', 'g3' }, need = 2 }", lua)
+        self.assertIn("targets = foundry_Sub({  }, { { 'camp', 'Guards', { 'g1', 'g2', 'g3' } } }), need = 2 }", lua)
         self.assertIn("targets = { 'g1', 'g2', 'g3' }, need = 2, zone = 'lz'", lua)
-        self.assertIn("key = 'sw.allies11.obj.foundry3', targets = { 'g1', 'g2', 'g3' } }", lua)    # 3 of 3: all
-        self.assertIn("local iAll = o.need or table.getn(o.targets)", lua)
+        self.assertIn("key = 'sw.allies11.obj.foundry3', targets = foundry_Sub({  }, { { 'camp', 'Guards', { 'g1', 'g2', 'g3' } } }) }", lua)    # 3 of 3: all
+        self.assertIn("local iAll = foundry_Need(o)", lua)
         self.assertIn("if table.getn(o.targets) - o.dead < (o.need or 1) then foundry_Fail(o.lost)", lua)
         for bad in (4, "x", -1):
             with self.assertRaises(ValueError):
@@ -815,8 +816,8 @@ class MissionTests(unittest.TestCase):
         self.assertIn("reveal = 'dead', after = 'camp:Guards'", lua)
         self.assertIn("{ when = 'dead', after = 'camp:Guards', layer = 'sw_allies11_w1' }", lua)
         self.assertIn("from = 'dead', after = 'camp:Guards'", lua)
-        self.assertIn("{ squad = 'camp:Guards', members = { 'g1', 'g2' } }", lua)
-        self.assertIn("{ squad = 'camp:Ambush', members = { 'x1' }, wave = 'sw_allies11_w1' }", lua)   # watched once it's there
+        self.assertIn("{ squad = 'camp:Guards', members = foundry_Sub({  }, { { 'camp', 'Guards', { 'g1', 'g2' } } }), rk = 'camp:Guards' }", lua)
+        self.assertIn("{ squad = 'camp:Ambush', members = foundry_Sub({  }, { { 'camp', 'Ambush', { 'x1' } } }), rk = 'camp:Ambush', wave = 'sw_allies11_w1' }", lua)   # watched once it's there
         self.assertIn("foundry_WatchSquads(w.layer)", lua)
         self.assertIn("foundry_Note('started')\nfoundry_WatchSquads(nil)", lua)
         rest, _ = missions.split_waves("sw_allies11", doc, layer)
@@ -1002,7 +1003,8 @@ class MissionTests(unittest.TestCase):
         lua = missions.objectives_script("sw_allies11", dict(doc, orders=[
             {"when": "start", "targets": ["tank1"], "do": "attack", "target_squad": "camp:Patrol"},
             {"when": "start", "squad": "camp:Guards", "do": "attack", "target": "boss"}]), lambda squad: members[squad])
-        self.assertIn("act = 'attack', enc = false, squad = 'tank1', foesquad = 'camp:Patrol', foes = { 'P1' }, "
+        self.assertIn("act = 'attack', enc = false, squad = 'tank1', foesquad = 'camp:Patrol', "
+                      "foes = foundry_Sub({  }, { { 'camp', 'Patrol', { 'P1' } } }), "
                       "members = { 'tank1' } }", lua)
         self.assertIn("act = 'attack', enc = 'camp', squad = 'Guards', target = 'boss' }", lua)
         self.assertIn("foundry_AttackAt(o, o.target or 'player0')", lua)
