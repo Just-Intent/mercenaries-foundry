@@ -328,7 +328,7 @@ AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
                 "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear",
-                "pursue")
+                "pursue", "drive_test")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -731,6 +731,16 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                     + ", ".join(f"{{ {_lua_str(s.split(':')[0])}, {_lua_str(s.split(':')[1])} }}" for s in squads)
                     + f" }}, beyond = {float(beyond):g}, view = {float(view) if a.get('unseen', True) is not False else 0.0:g}, "
                     f"retry = {float(retry):g}, ccb = 'foundry_Clear{k}'")
+        elif act == "drive_test":
+            # 0.513: why a scripted vehicle won't drive a path (Gaza: placed and
+            # dropped vehicles at command status 2, crawling): one vehicle given
+            # each form of order in turn from the same spot, each logged
+            dv, dp = a.get("vehicle"), a.get("path")
+            if not isinstance(dv, str) or not name_re.fullmatch(dv) or not isinstance(dp, str) or not name_re.fullmatch(dp):
+                raise ValueError(f"{what}: a drive test needs \"vehicle\" (a crewed vehicle) and \"path\"")
+            later_cbs.append(f"function foundry_DriveTest{k}() foundry_DriveTestTick(tFoundryActions[{k}]) end")
+            row += (f", vehicle = {_lua_str(dv)}, path = {_lua_str(dp)}, "
+                    f"seconds = {float(num(a, 'seconds', what, 4, 12, 60)):g}, tcb = 'foundry_DriveTest{k}'")
         elif act == "pursue":
             # 0.512: a pursuit that engages every run (Gaza's The Exchange: the
             # IDF's Humvees lost the player in seconds on a second run): named
@@ -1788,6 +1798,19 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             # (a string, as the path order always gave it: '1.0', tried in game)
             row += f", speed = '{float(speed):.2g}'".replace("'1'", "'1.0'") + (", oneway = true" if o.get("oneway") else "")
             row += _anchor_field(o, what)
+            # 0.513: PathMove's words, as the game reads them (Lua_ArgAiCommand
+            # 0x11F920): path, speed, then a mode ('roundtrip', 'loop', any other
+            # word one way), then 'closestnode' (any other: the first node);
+            # the priority last. Before 0.513 a looping order passed 'hiPri' as
+            # its mode, so it drove once and stopped.
+            pri = o.get("priority", "hi")
+            if pri not in ("hi", "med", "lo", "none"):
+                raise ValueError(f"{what}: \"priority\" is hi, med, lo or none (retail's drive-ins give none)")
+            node = o.get("node", "closest")
+            if node not in ("closest", "first"):
+                raise ValueError(f"{what}: \"node\" is closest (from the path's nearest point) or first")
+            words = ["oneway" if o.get("oneway") else "loop", f"{node}node"] + ([f"{pri}Pri"] if pri != "none" else [])
+            row += f", pargs = {{ {', '.join(_lua_str(w) for w in words)} }}" + (", now = true" if o.get("now") else "")
         if act == "follow":
             target = str(o.get("target") or "player0")
             if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
@@ -2406,11 +2429,15 @@ if o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
 -- a vehicle takes it itself, its crew driving or flying (retail's convoys and helicopters)
 elseif o.act == 'path' and o.oneway then
 -- 0.498: from the path's nearest node, as retail's drive-ins (SpawnVeh, APCDrop)
-local h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'closestnode', 'hiPri')
+local h = nil
+if o.now then h = Ai_Command(a, 'PathMove', o.to, o.speed, unpack(o.pargs))
+else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
 foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)
 elseif o.act == 'path' then
-local h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'hiPri')
+local h = nil
+if o.now then h = Ai_Command(a, 'PathMove', o.to, o.speed, unpack(o.pargs))
+else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
 foundry_DriveStart(a, h, 'path ' .. o.to .. ' (looping)', nil)
 -- 0.396: their standing behaviour, as retail's followers (admnd's pilots, the
 -- deliver verb): a queued Follow ended and the wingmen went their own way
@@ -4495,6 +4522,8 @@ elseif a.act == 'clear' then
 foundry_Clear(a)
 elseif a.act == 'pursue' then
 foundry_Pursue(a)
+elseif a.act == 'drive_test' then
+foundry_DriveTest(a)
 end
 end
 -- 0.471: a squad's survivors removed quietly ("clear"): no death events (the
@@ -4808,6 +4837,95 @@ f.lx, f.lz = x, z
 end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) else bFoundryFollowTick = false end
+end
+-- 0.513: a drive test ("drive_test"): one crewed vehicle put back where it
+-- stood before each form of order, given it, and watched "seconds" s: moved,
+-- top speed (Actor_GetVelocity, m/s), the command's status (2 running, 3
+-- done, 4 failed), the handle. First what the path is to the game
+-- (Utility_GetDistantSpawnPointOnPath: found or not, its heading there).
+function foundry_DriveTestForms()
+local function drv(v)
+local t = ActorVehicle_GetRiderList(v, true, false, false)
+if type(t) == 'table' then for i, r in pairs(t) do return r end end
+return nil
+end
+return {
+{ 'queued PathMove 1.0 oneway closestnode hiPri (Foundry before 0.513)', function(v, p) return Ai_CommandQueue(v, 'PathMove', p, 1.0, 'oneway', 'closestnode', 'hiPri') end },
+{ "PathMove '1.0' medPri (most common in retail, allies2_tank01)", function(v, p) return Ai_Command(v, 'PathMove', p, '1.0', 'medPri') end },
+{ 'PathMove 1.0 oneway firstnode medPri', function(v, p) return Ai_Command(v, 'PathMove', p, 1.0, 'oneway', 'firstnode', 'medPri') end },
+{ 'PathMove 1.0 oneway closestnode, no priority (retail drive-in, SpawnVeh)', function(v, p) return Ai_Command(v, 'PathMove', p, 1.0, 'oneway', 'closestnode') end },
+{ 'PathMove with nothing more (defaults: speed 0.5, one way, first node)', function(v, p) return Ai_Command(v, 'PathMove', p) end },
+{ 'PathMove 1.0 oneway closestnode hiPri to the DRIVER', function(v, p) local d = drv(v) return d and Ai_Command(d, 'PathMove', p, 1.0, 'oneway', 'closestnode', 'hiPri') end },
+{ 'MoveToActor player0 1.0 within 10 m hiPri (control)', function(v, p) return Ai_Command(v, 'MoveToActor', 'player0', 1.0, 10, 'hiPri') end },
+{ 'Follow player0 10 m hiPri (control: Follow drives in Gaza)', function(v, p) return Ai_Command(v, 'Follow', 'player0', 10, 'hiPri') end },
+}
+end
+function foundry_DriveTest(a)
+local v, p = a.vehicle, a.path
+if not Utility_DoesActorExist(v) then foundry_Note('drive test: ' .. v .. ' is not in the world') return end
+a.x0, a.y0, a.z0 = Actor_GetPosition(v)
+a.yaw0 = Actor_GetYaw and Actor_GetYaw(v) or 0
+a.forms, a.i, a.results = foundry_DriveTestForms(), 0, {}
+Utility_SetSporeAllowHibernation(v, false)
+local t = ActorVehicle_GetRiderList(v, true, false, false)
+local d = nil
+if type(t) == 'table' then for i, r in pairs(t) do d = r break end end
+foundry_Note('drive test: ' .. v .. ' (' .. tostring(Actor_GetType(v)) .. ') at (' .. foundry_Tenths(a.x0) .. ', '
+             .. foundry_Tenths(a.z0) .. ') yaw ' .. foundry_Tenths(a.yaw0) .. ', driver ' .. tostring(d)
+             .. ', dormant ' .. tostring(Actor_IsDormant and Actor_IsDormant(v)) .. '; ' .. table.getn(a.forms) .. ' forms, '
+             .. a.seconds .. ' s each, on ' .. p)
+for k, dist in ipairs({ 0, 50, 200 }) do
+local ok, px, py, pz, pyaw = Utility_GetDistantSpawnPointOnPath(p, a.x0, a.y0, a.z0, dist)
+foundry_Note('drive test: path ' .. p .. ', a point ' .. dist .. ' m on: ' .. (ok and ('(' .. foundry_Tenths(px) .. ', '
+             .. foundry_Tenths(py) .. ', ' .. foundry_Tenths(pz) .. ') heading ' .. foundry_Tenths(pyaw)) or ('NONE (' .. tostring(ok) .. ')')))
+end
+foundry_DriveTestNext(a)
+end
+function foundry_DriveTestNext(a)
+local v = a.vehicle
+a.i = a.i + 1
+local f = a.forms[a.i]
+if not f or not Utility_DoesActorExist(v) or not Actor_IsAlive(v) then
+foundry_Note('drive test: done; ' .. table.getn(a.results) .. ' forms tried')
+for k, r in ipairs(a.results) do foundry_Note('drive test result ' .. r) end
+return
+end
+Ai_CommandClearAll(v)
+Ai_Unanchor(v)
+Actor_SetPosition(v, a.x0, a.y0 + 0.3, a.z0)
+if Actor_SetYaw then Actor_SetYaw(v, a.yaw0) end
+a.t, a.top, a.far, a.h, a.st = -1, 0, 0, nil, nil
+Event_RelativeTimer(a.tcb, 'b', 1.0)
+end
+function foundry_DriveTestTick(a)
+if bFoundryOver then return end
+local v, f = a.vehicle, a.forms[a.i]
+if not Utility_DoesActorExist(v) or not Actor_IsAlive(v) then foundry_DriveTestNext(a) return end
+if a.t < 0 then
+a.h = f[2](v, a.path)
+a.t = 0
+foundry_Note('drive test ' .. a.i .. ': ' .. f[1] .. ': handle ' .. tostring(a.h))
+Event_RelativeTimer(a.tcb, 'b', 1.0)
+return
+end
+a.t = a.t + 1
+local x, y, z = Actor_GetPosition(v)
+local m = foundry_Root((x - a.x0) * (x - a.x0) + (z - a.z0) * (z - a.z0))
+if m > a.far then a.far = m end
+local sp = Actor_GetVelocity and Actor_GetVelocity(v) or 0
+if sp and sp > a.top then a.top = sp end
+a.st = a.h and Ai_CommandStatus and Ai_CommandStatus(v, a.h)
+if a.t == 2 or a.t == a.seconds then
+foundry_Note('drive test ' .. a.i .. ' at ' .. a.t .. ' s: ' .. foundry_Tenths(m) .. ' m from the start, '
+             .. foundry_Tenths(sp) .. ' m/s, status ' .. tostring(a.st) .. ', yaw ' .. foundry_Tenths(Actor_GetYaw and Actor_GetYaw(v)))
+end
+if a.t >= a.seconds then
+table.insert(a.results, a.i .. ': ' .. (a.far >= 10 and 'DROVE' or 'did not drive') .. ' ' .. foundry_Tenths(a.far)
+             .. ' m (top ' .. foundry_Tenths(a.top) .. ' m/s, status ' .. tostring(a.st) .. ', handle ' .. tostring(a.h) .. '): ' .. f[1])
+foundry_DriveTestNext(a)
+else
+Event_RelativeTimer(a.tcb, 'b', 1.0)
+end
 end
 -- 0.512: a pursuit (the "pursue" action). Made ones: helicopters behind
 -- the player (Utility_GetPointBehindPlayer) 250 m on, 50 m over the ground,

@@ -1429,6 +1429,12 @@ export function createMissions(ctx) {
       bits.push(oNum(k, 'speed', o.speed, 'Speed', '1', '0 to 4 (1: their normal pace)'));
       bits.push(`<label title="Drive it once to the end, not round and round"><input data-o="${k}" data-k="oneway" data-f="bool" type="checkbox" ${o.oneway ? 'checked' : ''}> One way</label>`);
       if (o.oneway) bits.push(oNum(k, 'anchor', o.anchor, 'Anchor (m)', 'none', 'A vehicle held within so many metres of where it stops (retail: 45)', 5));
+      // 0.513: PathMove's words (the priority, where on the path it starts, given at once or queued)
+      bits.push(`<label title="hiPri (default), medPri, loPri, or none (retail's drive-ins give none)">Priority <select data-o="${k}" data-k="priority" data-f="text">${['', 'med', 'lo', 'none'].map((s) =>
+        `<option value="${s}" ${(o.priority || '') === s ? 'selected' : ''}>${s || 'hi'}</option>`).join('')}</select></label>`);
+      bits.push(`<label title="From the path's nearest point (default) or its first">Start <select data-o="${k}" data-k="node" data-f="text">${['', 'first'].map((s) =>
+        `<option value="${s}" ${(o.node || '') === s ? 'selected' : ''}>${s || 'closest'}</option>`).join('')}</select></label>`);
+      bits.push(`<label title="Ai_Command (replaces what it's doing) instead of Ai_CommandQueue (after it)"><input data-o="${k}" data-k="now" data-f="bool" type="checkbox" ${o.now ? 'checked' : ''}> At once</label>`);
     }
     if (o.do === 'strike') bits.push(oNum(k, 'spacing', o.spacing, 'Seconds apart', '1', 'Between one blast and the next', 0.5));
     bits.push(`<label title="They change sides first (a friendly party turning on the player)">Side <select data-o="${k}" data-k="faction" data-f="text">

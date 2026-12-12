@@ -804,6 +804,36 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, actions=[{"when": "start", "do": "zones", "zones": ["z"], "guards": True}]))
 
+    def test_drive_test_tries_each_form(self):
+        """0.513: a drive test: the path as the game finds it, then each form of
+        order from the same spot, each summed up; path orders' PathMove words."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "drive_test", "vehicle": "tech1", "path": "drive1", "seconds": 4}]}
+        scripts, world = build(doc)
+        world.actors |= {"tech1"}
+        world.vehicles.update({"tech1": "TYPE_VEHICLE_CAR_GENERAL"})
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "tech1": (30.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(60)
+        steps = " | ".join(g.notes)
+        for s in ("drive test: tech1 (TYPE_VEHICLE_CAR_GENERAL) at (30, 0) yaw ", "8 forms, 4 s each, on drive1",
+                  "drive test: path drive1, a point 200 m on: (230, 0, 0) heading 90",
+                  "drive test 1: queued PathMove 1.0 oneway closestnode hiPri (Foundry before 0.513): handle",
+                  "drive test 8 at 4 s: 0 m from the start", "drive test: done; 8 forms tried",
+                  "drive test result 2: did not drive 0 m", "Follow player0 10 m hiPri (control"):
+            self.assertIn(s, steps)
+        # path orders: the mode word, then the node, then the priority
+        lua = build({"objectives": doc["objectives"], "orders": [
+            {"when": "start", "targets": ["tech1"], "do": "path", "to": "drive1", "oneway": True, "priority": "none",
+             "node": "first", "now": True},
+            {"when": "start", "targets": ["tech1"], "do": "path", "to": "drive1"}]})[0][name_hash("sw_sk30")]
+        self.assertIn("pargs = { 'oneway', 'firstnode' }, now = true", lua)
+        self.assertIn("pargs = { 'loop', 'closestnode', 'hiPri' }", lua)
+        with self.assertRaises(ValueError):
+            build({"objectives": doc["objectives"], "orders": [
+                {"when": "start", "targets": ["tech1"], "do": "path", "to": "drive1", "priority": "top"}]})
+
     def test_pursuit_spawns_sides_attacks_catches_up(self):
         """0.512: a pursuit: named and made pursuers, on a side, Attack given
         again while in range, a ground one brought up, every 3 s a line each."""

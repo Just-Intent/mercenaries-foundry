@@ -942,7 +942,7 @@ class MissionTests(unittest.TestCase):
         # retail's calls
         for call in ("Ai_SetFaction(a, o.faction)", "Ai_CommandClearAll(a)",
                      "Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')", "Ai_Command(a, 'Exit', 'hiPri')", "Ai_CommandDefault(a, 'Follow', o.target, 'medPri')",
-                     "Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'oneway', 'closestnode', 'hiPri')",
+                     "h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs))",
                      # 0.498: vehicles kept awake while they drive, and watched
                      "foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)", "Utility_SetSporeAllowHibernation(v, false)",
                      "Utility_SetSporeAllowHibernation(v, true)", "if d.anchor then Ai_Anchor(v, d.anchor) end",
@@ -988,13 +988,13 @@ class MissionTests(unittest.TestCase):
         self.assertIn("{ when = 'start', act = 'hold', enc = 'camp', squad = 'Guards' }", lua)
         self.assertIn("{ when = 'done', after = 'foundry1', act = 'attack', enc = 'camp', squad = 'Guards' }", lua)
         self.assertIn("{ when = 'zone', zone = 'ridge', act = 'path', enc = 'camp', squad = 'Patrol', to = 'foundry_path1', "
-                      "speed = '1.0', members = { 'P1' } }", lua)
+                      "speed = '1.0', pargs = { 'loop', 'closestnode', 'hiPri' }, members = { 'P1' } }", lua)
         # retail's own verbs
         self.assertIn("Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, 'hiPri')", lua)
         self.assertIn("Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')", lua)
-        self.assertIn("Ai_CommandQueue(a, 'PathMove', o.to, o.speed, 'hiPri')", lua)
+        self.assertIn("h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs))", lua)
         self.assertIn("foundry_Orders('start')", lua)
         self.assertIn("foundry_Orders('done', o.name)", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
