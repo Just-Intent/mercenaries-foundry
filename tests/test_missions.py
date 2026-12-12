@@ -1323,7 +1323,8 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         self.assertIn("beyond = 40, view = 0, retry = 0, ccb = 'foundry_Clear2'", src)
         self.assertIn("function foundry_Clear1() foundry_Clear(tFoundryActions[1]) end", src)
         self.assertIn("Actor_IsFacing('player0', m)", src)
-        self.assertIn("function foundry_SquadMemberDown(aActor)\nif tFoundryCleared and tFoundryCleared", src)
+        self.assertIn("function foundry_SquadMemberDown(aActor)\nlocal id = foundry_Id(aActor)", src)
+        self.assertIn("if tFoundryCleared and tFoundryCleared[id] then return end", src)
         # "max_alive": the contract counts its own living people and notes each peak over it
         def members(name):
             return ["m1", "m2"]

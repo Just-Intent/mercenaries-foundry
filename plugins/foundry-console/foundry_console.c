@@ -2627,6 +2627,40 @@ static int MERC_PLUGIN_CALL cmd_set_handling(void *ud, uint32_t L)
 #define TRAFFIC_MANAGER 0x3DC970u
 #define TRAFFIC_ZONE_SIZE 0x294u
 
+/* 0.521: Foundry_PathFound(name): whether the game finds a path by that name
+ * now (PathManager_FindPath on g_PathManager, as PathMove and Patrol look it
+ * up), its node count (the path's +0x28), and the path list's count and
+ * capacity: found, nodes, count, capacity. Gaza's contracts log their own
+ * paths with it at the start, to prove they loaded. */
+static void push_number(uint32_t L, double v);
+
+static int MERC_PLUGIN_CALL cmd_path_found(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    char name[96] = {0};
+    uint32_t args[2] = {L, 1};
+    if (guest(MF_FN_Lua_ArgString, 0, 2, args, &c) && c.eax)
+        for (unsigned i = 0; i < sizeof(name) - 1; i++)
+            if (!host->read_guest(host->context, c.eax + i, &name[i], 1) || !name[i]) break;
+    uint32_t m = 0, path = 0, count = 0, cap = 0;
+    int16_t nodes = 0;
+    host->read_guest(host->context, MF_VAR_g_PathManager, &m, 4);
+    if (m && name[0]) {
+        uint32_t hash = hash_name(name);
+        if (guest(MF_FN_PathManager_FindPath, m, 1, &hash, &c)) path = c.eax;
+        host->read_guest(host->context, m + PATHS_COUNT, &count, 4);
+        host->read_guest(host->context, m + PATHS_CAPACITY, &cap, 4);
+    }
+    if (path) host->read_guest(host->context, path + 0x28, &nodes, 2);
+    uint32_t b[2] = {L, path ? 1u : 0u};
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    push_number(L, nodes);
+    push_number(L, count);
+    push_number(L, cap);
+    return 4;
+}
+
 static int MERC_PLUGIN_CALL cmd_traffic_zone(void *ud, uint32_t L)
 {
     (void)ud;
@@ -7259,6 +7293,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
     if (!MERC_PLUGIN_HOST_HAS(h, add_lua_command) ||
         !h->add_lua_command(h->context, "Foundry_TrafficZone", cmd_traffic_zone, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Range", cmd_range, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_PathFound", cmd_path_found, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Sample", cmd_sample, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Label", cmd_label, NULL) ||
         !h->add_lua_command(h->context, "Foundry_SetHandling", cmd_set_handling, NULL) ||

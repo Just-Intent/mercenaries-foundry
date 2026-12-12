@@ -212,6 +212,8 @@ class _Interp(Interpreter):
 
     def stub(self, name, args):
         self.game.stubbed_calls.setdefault(name, args)
+        if self.game.exists_fn:
+            self.game.check_gone(name, args)
         if name in ("Ai_CommandQueue", "Ai_Command"):
             self.game.ai_command(self, args)       # 0.475: the moves the world models
         if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
@@ -240,6 +242,8 @@ class ContractGame(Game):
         self.passengers, self.removed, self.spawned = set(), set(), set()
         self.riding = {}            # 0.504: who rides in which named vehicle (ActorVehicle_GetRiderList)
         self.seats = {}             # 0.518: a rider's seat (driver, gunner; else passenger)
+        self.gone_calls = set()     # 0.521: calls given a gone man's handle
+        self.exists_fn = None
         for n in getattr(world, "crews", {}):    # 0.518: placed crewed vehicles have their crews aboard
             if not n.startswith("template_") and n in world.actors:
                 self.seat_crew(n, n)
@@ -619,7 +623,19 @@ class ContractGame(Game):
                      "Event_AiInNamedVehicle"):
             if name not in engine:
                 engine[name] = register(name)
+        # 0.521: a call (other than Utility_DoesActorExist) given the handle of
+        # a man no longer in the world is noted as a problem: Gaza asked that
+        # nothing be asked of one who's gone (after the 0.518 crash)
+        for name, fn in list(engine.items()):
+            if callable(fn) and name != "Utility_DoesActorExist":
+                engine[name] = (lambda *a, _f=fn, _n=name: (G.check_gone(_n, a), _f(*a))[1])
+        G.exists_fn = exists
         g.update(engine)
+
+    def check_gone(self, name, args):
+        for v in args:
+            if isinstance(v, Handle) and not self.exists_fn(v)[0]:
+                self.gone_calls.add(f"{name} on {v.name}, no longer in the world")
 
     def _hook_mission(self, lua):
         """The mission's post_MissionComplete and post_InitialNotifications,
@@ -1325,6 +1341,7 @@ def _code_problems(g, known_engine):
             out.append(f"calls {name}, which the game doesn't have")
     out += [f"an event calls back {c}, which isn't defined" for c in sorted(g.missing_cbs)]
     out += [f"Lua error: {e}" for e in g.errors]
+    out += [f"asks the game about a man who's gone: {c}" for c in sorted(g.gone_calls)]
     return out
 
 

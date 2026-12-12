@@ -477,6 +477,46 @@ class ContractTestTests(unittest.TestCase):
         g.advance(4)
         self.assertIn("order attack: enc:Foes all down", " | ".join(g.notes))
 
+    def test_stage_starts_with_joined_men_dead_and_gone(self):
+        """0.521 (Gaza's 0.518 crash): men joined a squad, then one died and one
+        was removed before a destroy on it started; morale, the distance log, an
+        attack and a dead: moment read the squad all along. Nothing is asked of
+        the game about the one who's gone (only Utility_DoesActorExist), the
+        dead one counts, and no Lua error."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "z1"},
+                              {"type": "destroy", "text": "Kill them", "squads": ["enc1:Lorry1"], "expect": 3}],
+               "radio": [{"when": "dead:enc1:Lorry1", "text": "All down"}],
+               "orders": [{"when": "start", "squad": "enc1:Fence", "do": "attack", "target_squad": "enc1:Lorry1",
+                           "pick": "seen"}],
+               "distance_log": {"squads": ["enc1:Lorry1"], "to": [0, 0], "every": 3}}
+        members = {"enc1:Lorry1": [], "enc1:Fence": ["f1"]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: members[n], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.actors |= {"f1", "r1", "r2", "r3"}
+        world.zones.add("z1")
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "f1": (0.0, 0.0, 0.0), "r1": (30.0, 0.0, 0.0),
+                            "r2": (40.0, 0.0, 0.0), "r3": (50.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.squads["enc1:Lorry1"] = ["r1", "r2", "r3"]
+        g.advance(7)
+        g.kill("r1")
+        g.removed.add("r2")                   # gone from the world (despawned, removed)
+        g.advance(7)
+        g.enter("player0", "z1")              # the destroy starts now
+        g.advance(8)
+        notes = " | ".join(g.notes)
+        self.assertEqual(g.errors, [])
+        self.assertEqual(sorted(g.gone_calls), [])
+        self.assertIn("foundry2 (destroy) starts", notes)
+        self.assertIn("foundry2: 2 of 3 down", notes)             # r1 dead, r2 gone (seen before): both count
+        g.kill("r3")
+        g.advance(4)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2 done", notes)
+        self.assertEqual(sorted(g.gone_calls), [])
+
     def test_squads_read_as_the_mission_runs(self):
         """0.517: a squad with no placed men gains them as it runs (the game's
         list, a spawn's "squad"); destroy "squads" with "expect", the attack,
@@ -826,9 +866,11 @@ class RetailMechanicsTests(unittest.TestCase):
         rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, PathMove handle 3, kept awake, "
+        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, PathMove handle 4, kept awake, "
                   "anchored 45 m at the end); driver none, gunners 0, passengers 0, seats ? of ?",
-                  "drop: heli1 unloaded 0 at (0, 0)", "drive: heli1 landed at (0, 0)"):
+                  "drop: heli1 unloaded 0 at (0, 0)", "drive: heli1 landed at (0, 0)",
+                  # 0.521: the contract's paths looked up at the start (no Foundry Console here)
+                  "paths (start): 1 of 1 of the contract's paths found; by spawn points (no Foundry Console)"):
             self.assertIn(s, steps)
         self.assertNotIn("drive: doc", steps)        # people aren't watched
 

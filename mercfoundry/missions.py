@@ -992,25 +992,46 @@ tFoundryRoster[k] = r
 end
 return r
 end
+-- 0.521: an actor's number (Utility_GetActorAsInt), asked of the game only
+-- while it's in the world, and kept: after that, the kept number or nil.
+-- Every look-up of a roster's man goes through here, so nothing is asked
+-- about a man who's gone (Gaza asked, after the 0.518 crash).
+tFoundryIdOf = {}
+function foundry_Id(a)
+if a == nil then return nil end
+local id = tFoundryIdOf[a]
+if id then return id end
+if not Utility_DoesActorExist(a) then return nil end
+id = Utility_GetActorAsInt(a)
+if id then tFoundryIdOf[a] = id end
+return id
+end
 function foundry_Name(a)
 if type(a) == 'string' then return a end
-return 'actor ' .. tostring(Utility_GetActorAsInt(a))
+local id = foundry_Id(a)
+if id then return 'actor ' .. tostring(id) end
+return 'a man no longer in the world'
 end
 function foundry_RosterKnows(r, a)
 if r.has[a] then return true end
-if type(a) == 'string' and not Utility_DoesActorExist(a) then return false end
-local id = Utility_GetActorAsInt(a)
+local id = foundry_Id(a)
 if not id then return false end
 if r.ids[id] then return true end
 for j, m in ipairs(r.list) do
-if not r.idOf[m] and Utility_DoesActorExist(m) then
-local mid = Utility_GetActorAsInt(m)
+if not r.idOf[m] then
+local mid = foundry_Id(m)
 if mid then r.idOf[m] = mid r.ids[mid] = true end
 end
 end
 return r.ids[id] == true
 end
 function foundry_RosterAdd(r, a)
+local id = foundry_Id(a)
+if id then
+r.idOf[a] = id r.ids[id] = true
+-- 0.521: he was in the world: gone later, a destroy counts him down
+if tFoundryEverSeen then tFoundryEverSeen[a] = true end
+end
 r.has[a] = true
 table.insert(r.list, a)
 for j, s in ipairs(r.subs) do
@@ -1043,7 +1064,7 @@ foundry_Note('squad: ' .. r.key .. ' +' .. foundry_Name(a) .. ' (' .. sHow .. ')
 for i, d in ipairs(tFoundryDead or {}) do
 if d.rk == r.key and d.watching and not d.gone and Utility_DoesActorExist(a) then
 d.left = d.left + 1
-tFoundryDeadOf[Utility_GetActorAsInt(a)] = d
+tFoundryDeadOf[foundry_Id(a)] = d
 Event_ActorHitPointsLessThan('foundry_SquadMemberDown', 'b', a, 1)
 end
 end
@@ -1080,6 +1101,44 @@ local n = table.getn(o.targets)
 if o.expect and o.expect > n then n = o.expect end
 return o.need or n
 end
+-- 0.521: the contract's own paths (drive-ins, drops, path orders, drive tests)
+-- looked up as the game does, to prove its layer's paths loaded (Gaza: none
+-- did, past the game's 1,024). Foundry_PathFound asks PathManager_FindPath and
+-- gives the node count and the path list's count; without Foundry Console, a
+-- point 0 m on the path from the player (Utility_GetDistantSpawnPointOnPath).
+function foundry_PathCheck(sWhen)
+local tNames, tSeen = {}, {}
+local function add(p)
+if type(p) == 'string' and p ~= '' and not tSeen[p] then tSeen[p] = true table.insert(tNames, p) end
+end
+for i, a in ipairs(tFoundryActions or {}) do add(a.path) add(a.out) end
+for i, o in ipairs(tFoundryOrders or {}) do if o.act == 'path' then add(o.to) end end
+if table.getn(tNames) == 0 then return end
+local found, missing, sizes, count, cap = 0, '', '', nil, nil
+local px, py, pz = Actor_GetPosition('player0')
+for i, p in ipairs(tNames) do
+local ok, nodes = false, nil
+if Foundry_PathFound then
+local c, k
+ok, nodes, c, k = Foundry_PathFound(p)
+count, cap = c, k
+elseif px then
+ok = Utility_GetDistantSpawnPointOnPath(p, px, py, pz, 0)
+end
+if ok then
+found = found + 1
+if nodes then sizes = sizes .. (sizes == '' and '' or ', ') .. p .. ' ' .. nodes end
+else
+missing = missing .. (missing == '' and '' or ', ') .. p
+end
+end
+foundry_Note('paths (' .. sWhen .. '): ' .. found .. ' of ' .. table.getn(tNames) .. " of the contract's paths found"
+             .. (missing ~= '' and (' (missing: ' .. missing .. ')') or '')
+             .. (sizes ~= '' and ('; nodes: ' .. sizes) or '')
+             .. (count and ("; the game's path list holds " .. count .. ' of ' .. cap) or
+                 (Foundry_PathFound and '' or '; by spawn points (no Foundry Console)')))
+end
+function foundry_PathCheckLater() foundry_PathCheck('10 s in') end
 function foundry_RosterTick()
 if bFoundryOver then return end
 for k, r in pairs(tFoundryRoster) do
@@ -2413,10 +2472,16 @@ function foundry_WatchSquads(sWave)
 for i, d in ipairs(tFoundryDead) do
 if d.wave == sWave and not d.watching then
 d.watching = true
-d.left = table.getn(d.members)
+-- 0.521: only those in the world and alive are watched (and counted): nothing
+-- is asked about one already gone
+d.left = 0
 for j, a in ipairs(d.members) do
-tFoundryDeadOf[Utility_GetActorAsInt(a)] = d
+local id = foundry_Id(a)
+if id and Actor_IsAlive(a) then
+d.left = d.left + 1
+tFoundryDeadOf[id] = d
 Event_ActorHitPointsLessThan('foundry_SquadMemberDown', 'b', a, 1)
+end
 end
 end
 end
@@ -2434,7 +2499,9 @@ bFoundrySpotTick = true
 Event_RelativeTimer('foundry_SpotTick', 'b', 0.5)
 end
 else
-for j, a in ipairs(n.members) do Event_ActorToActorProximity(n.cb, 'b', a, 'player0', n.metres, true) end
+for j, a in ipairs(n.members) do
+if Utility_DoesActorExist(a) then Event_ActorToActorProximity(n.cb, 'b', a, 'player0', n.metres, true) end
+end
 end
 end
 end
@@ -2490,8 +2557,10 @@ foundry_Orders(k, n.key)
 foundry_Actions(k, n.key)
 end
 function foundry_SquadMemberDown(aActor)
-if tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"
-local d = tFoundryDeadOf[Utility_GetActorAsInt(aActor)]
+local id = foundry_Id(aActor)          -- 0.521: nothing asked of one already gone
+if not id then return end
+if tFoundryCleared and tFoundryCleared[id] then return end   -- removed by a "clear"
+local d = tFoundryDeadOf[id]
 if not d or d.gone then return end
 d.left = d.left - 1
 if d.left > 0 then return end
@@ -2515,6 +2584,8 @@ foundry_SetupFail()
 foundry_CountAlive()      -- 0.471: "max_alive"
 foundry_DistLog()         -- 0.514: "distance_log"
 foundry_RosterStart()     -- 0.517: squads read as the mission runs
+foundry_PathCheck('start') -- 0.521: the contract's paths, as the game finds them
+Event_RelativeTimer('foundry_PathCheckLater', 'b', 10.0)
 for i, r in ipairs(tFoundryRadio) do
 if r.when == 'zone' then Event_ActorInBoundary('foundry_RadioZone', 'b', 'player0', r.zone, true) end
 end
@@ -4409,7 +4480,7 @@ Objective_SetType(sPart, o.objType)
 end
 for i, a in ipairs(handles) do
 Objective_SetTargetActor(sPart, a, '', o.targetType, 'scope', true, true, true, 0)
-tFoundryHandleTarget[Utility_GetActorAsInt(a)] = {{ o = o, a = a,
+tFoundryHandleTarget[foundry_Id(a)] = {{ o = o, a = a,
   ev = Event_ActorHitPointsLessThan('foundry_HandleDown', 'b', a, 1) }}
 end
 end
@@ -4453,7 +4524,7 @@ end
 
 -- 0.520: a joined man (a handle) Foundry marked itself is down
 function foundry_HandleDown(aActor)
-local id = Utility_GetActorAsInt(aActor)
+local id = foundry_Id(aActor)
 local t = tFoundryHandleTarget[id]
 if not t then return end
 foundry_TargetDown(t.a, false, t.o.name, true)
@@ -4471,8 +4542,8 @@ o.live = o.live - 1
 if type(sActor) ~= 'string' then
 -- 0.520: a handle Foundry marked: its marker and its event off here (retail's verb would
 -- concatenate it)
-local id = Utility_GetActorAsInt(sActor)
-local t = tFoundryHandleTarget[id]
+local id = foundry_Id(sActor)
+local t = id and tFoundryHandleTarget[id]
 if t then
 tFoundryHandleTarget[id] = nil
 Event_CancelEvent(t.ev)
