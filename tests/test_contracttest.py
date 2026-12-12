@@ -204,12 +204,14 @@ class ContractTestTests(unittest.TestCase):
         src = missions.objectives_script("sw_sk30", doc, lambda n: ["tank1"], [], lambda z: [1.0, 2.0, 3.0])
         self.assertIn("{ kind = 'spotted', key = '25:house:Guards', metres = 25, cb = 'foundry_Near1', "
                       "members = { 'tank1' } }", src)
-        self.assertIn("local d = Foundry_Sees(a, 'player0', n.metres, 120, 4)", src)
+        self.assertIn("local d, why, wx, wz, px, pz = Foundry_Sees(a, 'player0', n.metres, 120, 4, 1, true)", src)
         scripts, world = build(doc)
         scripts[name_hash("sw_sk30")] = src
         rep = self.run_one(scripts, world)
         steps = " | ".join(rep.steps)
-        self.assertIn("spotted: tank1 saw the player at 5 m", steps)
+        # 0.509: why it counts and where they both stand
+        self.assertIn("spotted: tank1 saw the player at 5 m (in the 120 degree cone, line clear), he at (0, 0), "
+                      "the player at (5, 0)", steps)
         self.assertIn("player spotted: 25:house:Guards", steps)
         # 0.495: a "destroyed:" moment on the same guard doesn't kill him before he can see the player
         doc2 = dict(DOC, radio=[{"when": "spotted:25:house:Guards", "text": "They saw you!"},
@@ -755,6 +757,52 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn("on = true, faction = 'allies'", build(doc)[0][name_hash("sw_sk30")])
         with self.assertRaises(ValueError):
             build(dict(doc, actions=[dict(doc["actions"][0], faction="martians")]))
+
+    def test_guarded_zone_warns_attacks_stands_down(self):
+        """0.509: retail sw_sk2's trespass, sure and logged: seen inside, warned;
+        still in after "warn" s, the faction's people near attack; out "calm" s, stood down."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "zones", "zones": ["idf_ground"], "faction": "allies",
+                            "guards": True, "warn": 4, "calm": 2, "warn_voice": "aso.1aso"}]}
+        scripts, world = build(doc)
+        world.zones |= {"idf_ground"}
+        world.actors |= {"guard1", "guard2", "farmer"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("guard = true, gwarn = 4, gsee = 40, grange = 60, gcalm = 2, gmembers = {  }, gsquads = {  }, "
+                      "gfaction = true, gvoice = 'aso.1aso'", src)
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.near_people = ("guard1", "guard2", "farmer")
+        g.factions = {"guard1": "allies", "guard2": "allies", "farmer": "civ"}
+        g.sees = {"guard1"}
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        g.enter("player0", "idf_ground")
+        g.advance(8)
+        g.leave("player0", "idf_ground")
+        g.advance(5)
+        steps = " | ".join(g.notes)
+        for s in ("trespass: idf_ground guarded by allies's people within 60 m of the player",
+                  "trespass: idf_ground: warned by guard1 (5 m, in the 120 degree cone, line clear, he at (0, 0), "
+                  "the player at (5, 0)); 4 s to leave, 2 guards",
+                  "trespass: idf_ground: hostile while inside (still in 4 s after the warning)",
+                  "trespass: idf_ground: hostile while inside, 2 guards attacking (2 new)",
+                  "trespass: idf_ground: stood down (left, out 2 s), 2 guards back to their own"):
+            self.assertIn(s, steps)
+        self.assertLess(steps.index("warned by"), steps.index("hostile while inside ("))
+        # leaving inside the warning: no attack
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.near_people, g.factions, g.sees = ("guard1",), {"guard1": "allies"}, {"guard1"}
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        g.enter("player0", "idf_ground")
+        g.advance(2)
+        g.leave("player0", "idf_ground")
+        g.advance(6)
+        steps = " | ".join(g.notes)
+        self.assertIn("left before the warning ran out", steps)
+        self.assertNotIn("hostile while inside", steps)
+        with self.assertRaises(ValueError):
+            build(dict(doc, actions=[{"when": "start", "do": "zones", "zones": ["z"], "guards": True}]))
 
     def test_informants_mechanics(self):
         """0.504: a bonus with no target kept to the end unless lost; an escape

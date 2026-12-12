@@ -5235,13 +5235,78 @@ static int MERC_PLUGIN_CALL cmd_player_hit(void *ud, uint32_t L)
     return 1;
 }
 
-/* 0.494: Foundry_Sees(watcher, target, metres, cone, close): the distance
- * when `watcher` faces `target` within `metres` (default 25) and within
- * `cone` degrees (default 120: 60 either side of the way it faces), or
- * within `close` metres (default 4) whichever way it faces; nothing
+/* 0.509: a line of sight, as the AI's own perception rays (0x69550 casts
+ * them through 0x12C650 with mask 0x104: collision flag 4, "blocks line of
+ * sight", which props, ruins and hulls carry; fences don't). One ray
+ * (RsRayCollider: constructor 0x187A0 (start, end), cast 0x12C650(ray, 1,
+ * mask, 1, 1), its four obstacle references released by 0x12BE40, as the
+ * port's dev_ray) from the watcher's eyes (1.6 m up) to the target's chest
+ * (1.2 m up), each end 0.6 m in so neither one's own body is the hit.
+ * Returns 1 when clear, 0 when blocked (hit: where), -1 when not cast. */
+static int sight_clear(const float *from, const float *to, float *hit)
+{
+    uint32_t scratch = 0, size = 0;
+    if (!host->guest_scratch(host->context, &scratch, &size) || size < 256) return -1;
+    float a[3] = {from[0], from[1] + 1.6f, from[2]}, b[3] = {to[0], to[1] + 1.2f, to[2]};
+    const float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const float len = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (len < 1.5f) return 1;
+    const float k = 0.6f / len;
+    for (int i = 0; i < 3; i++) {
+        const float s = i == 0 ? dx : i == 1 ? dy : dz;
+        a[i] += s * k;
+        b[i] -= s * k;
+    }
+    const uint32_t ray = scratch + 32u;
+    static const uint8_t zero[160];
+    host->write_guest(host->context, scratch, a, 12);
+    host->write_guest(host->context, scratch + 16u, b, 12);
+    host->write_guest(host->context, ray, zero, sizeof(zero));
+    MercGuestCall c;
+    uint32_t ctor[2] = {scratch, scratch + 16u};
+    if (!guest(0x000187A0u, ray, 2, ctor, &c)) return -1;
+    uint32_t args[5] = {ray, 1, 0x104, 1, 1};
+    if (!guest(0x0012C650u, 0, 5, args, &c)) return -1;
+    const int blocked = c.eax != 0;
+    if (blocked && hit) host->read_guest(host->context, ray + 0x18u, hit, 12);
+    for (uint32_t i = 0; i < 4; i++) {
+        uint32_t obstacle = 0;
+        host->read_guest(host->context, ray + 4u + 4u * i, &obstacle, 4);
+        if (obstacle) guest(0x0012BE40u, obstacle, 0, NULL, &c);
+    }
+    return blocked ? 0 : 1;
+}
+
+/* 0.494: Foundry_Sees(watcher, target, metres, cone, close, sight): the
+ * distance when `watcher` faces `target` within `metres` (default 25) and
+ * within `cone` degrees (default 120: 60 either side of the way it faces),
+ * or within `close` metres (default 4) whichever way it faces; nothing
  * otherwise. Flat (x, z). An actor's forward is the negative of its
  * matrix's Z row (+0xD0, +0xD8; the port reads the player's so), its
- * position at +0xE0, +0xE8. No line of sight: walls don't block it. */
+ * position at +0xE0, +0xE8.
+ * 0.509 (Gaza's The Informants: a guard saw the player through the yard's
+ * walls, and a guard's name that was also a boundary's "saw" him at 0.8 m,
+ * 115 m off): `sight` (default true) also needs a clear line (sight_clear)
+ * beyond `close` (a number: 0 for none); only actors count (a person or vehicle: a boundary or
+ * marker of the same name isn't one). Returns the distance, then why it
+ * counts ("in the cone, line clear", "within 4 m"), the watcher's x, z and
+ * the target's x, z; nothing when not seen, or with `why` asked for (a 7th
+ * argument true) nil and why not (within the metres only). */
+static int sees_actor(uint32_t L, int i, uint32_t *out)
+{
+    MercGuestCall c;
+    uint32_t args[2] = {L, (uint32_t)i};
+    *out = 0;
+    if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) *out = c.eax;
+    if (!*out) return 0;
+    uint32_t flags = 0;
+    /* an actor's object (+8): World_ObjectFromHandle's flags (+0x30 bits 0 and 2) */
+    uint32_t obj = 0;
+    host->read_guest(host->context, *out + 8u, &obj, 4);
+    if (obj && host->read_guest(host->context, obj + 0x30u, &flags, 4) && (flags & 5u) != 5u) return 0;
+    return 1;
+}
+
 static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
 {
     (void)ud;
@@ -5249,29 +5314,54 @@ static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
     uint32_t args[2] = {L, 1}, who[2] = {0, 0};
     const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
     if (top < 2) return 0;
-    for (int i = 0; i < 2; i++) {
-        args[1] = (uint32_t)(i + 1);
-        if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) who[i] = c.eax;
-        if (!who[i]) return 0;
-    }
+    for (int i = 0; i < 2; i++)
+        if (!sees_actor(L, i + 1, &who[i])) return 0;
     double v[3] = {25, 120, 4};
     for (int i = 0; i < 3 && i + 3 <= top; i++) {
         args[1] = (uint32_t)(i + 3);
         if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 >= 0) v[i] = c.st0;
     }
+    int sight = 1, why_not = 0;
+    if (top >= 6) {      /* a number: 0 for no sight check */
+        args[1] = 6;
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 == 0) sight = 0;
+    }
+    if (top >= 7) {
+        uint32_t a7[2] = {L, 7};
+        why_not = (int)lua_call(MF_FN_lua_toboolean, 2, a7);
+    }
     float m[12], tp[4];
     if (!host->read_guest(host->context, who[0] + 0xD0u, m, 0x1C) ||
         !host->read_guest(host->context, who[1] + 0xE0u, tp, 0xC)) return 0;
     const double dx = (double)tp[0] - m[4], dz = (double)tp[2] - m[6], d = sqrt(dx * dx + dz * dz);
-    if (!(d <= v[0])) return 0;
+    char why[120];
+    #define SEES_NO(...) do { if (!why_not) return 0; snprintf(why, sizeof(why), __VA_ARGS__); \
+        lua_call(MF_FN_lua_pushnil, 1, &L); push_text(L, why); return 2; } while (0)
+    if (!(d <= v[0])) return 0;          /* beyond the metres: nothing, why asked or not */
     if (d > v[2]) {
         const double fx = -(double)m[0], fz = -(double)m[2], fl = sqrt(fx * fx + fz * fz);
-        if (!(fl > 1e-6) || d < 1e-6) return 0;
+        if (!(fl > 1e-6) || d < 1e-6) SEES_NO("no facing");
         const double cosang = (fx * dx + fz * dz) / (fl * d);
-        if (cosang < cos(v[1] * 0.5 * 3.14159265358979 / 180.0)) return 0;
-    }
+        if (cosang < cos(v[1] * 0.5 * 3.14159265358979 / 180.0))
+            SEES_NO("%.1f m off, outside the %.0f degree cone (%.0f degrees off his facing)", d, v[1],
+                    acos(cosang < -1 ? -1 : cosang) * 180.0 / 3.14159265358979);
+        if (sight) {
+            float hit[3] = {0, 0, 0};
+            const int clear = sight_clear(&m[4], tp, hit);
+            if (clear == 0)
+                SEES_NO("%.1f m off, in the cone, line blocked at (%.1f, %.1f, %.1f), %.1f m from him", d, hit[0],
+                        hit[1], hit[2], sqrt((hit[0] - m[4]) * (hit[0] - m[4]) + (hit[2] - m[6]) * (hit[2] - m[6])));
+            snprintf(why, sizeof(why), clear > 0 ? "in the %.0f degree cone, line clear" : "in the %.0f degree cone (no ray cast)", v[1]);
+        } else snprintf(why, sizeof(why), "in the %.0f degree cone (no sight check)", v[1]);
+    } else snprintf(why, sizeof(why), "within %.0f m", v[2]);
+    #undef SEES_NO
     push_number(L, d);
-    return 1;
+    push_text(L, why);
+    push_number(L, m[4]);
+    push_number(L, m[6]);
+    push_number(L, tp[0]);
+    push_number(L, tp[2]);
+    return 6;
 }
 
 /* 0.496: Foundry_AiLookAt(actor, target, seconds, weight): the actor's AI

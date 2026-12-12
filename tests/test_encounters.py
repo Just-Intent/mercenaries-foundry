@@ -21,6 +21,16 @@ class EncounterTests(unittest.TestCase):
     def build(self, doc=DOC):
         return encounters.build("my_layer", doc, lambda name: SOURCE)
 
+    def test_actor_and_zone_names_clash(self):
+        # 0.509: an actor named as a boundary or path (any layer, case ignored) is listed
+        from mercfoundry import encounters
+        a = {"objects": [{"from": "x", "name": "Yard"}],
+             "encounters": [{"name": "e", "squads": [{"name": "s", "members": [{"from": "x", "name": "guard1"}]}]}]}
+        b = {"boundaries": {"yard": {"points": []}}, "paths": {"guard1": {"points": []}, "walk": {"points": []}}}
+        self.assertEqual(encounters.name_clashes({"a.json": a, "b.json": b}),
+                         ["guard1 (actor in a.json; path in b.json)", "Yard (actor in a.json; boundary in b.json)"])
+        self.assertEqual(encounters.name_clashes({"a.json": a}), [])
+
     def test_new_model_copy(self):
         # a copy given another model (a new object's GeometryFile) draws and loads it
         doc = {"map": "swn", "objects": [{"from": "RoadblockRunner", "name": "Crate", "position": [0, 0, 0],

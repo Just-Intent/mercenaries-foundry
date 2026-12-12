@@ -1607,6 +1607,19 @@ export function createMissions(ctx) {
     } else if (a.do === 'zones') {
       b.push(aList(k, 'zones', a.zones, 'zones', 'Their events (and moments) on or off: a trigger armed later'));
       b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Off']], 'On'));
+      if (a.on !== false) {
+        b.push(aText(k, 'faction', a.faction, 'owner faction (allies, sk, china, mafia...)', 'The zone\'s owner: its spotting the player trespassing is logged'));
+        // 0.509: guarded ground, as retail's sw_sk2: warned, attacked while inside, stood down after
+        b.push(aBool(k, 'guards', a.guards === true, 'Guarded by the faction', 'The owner faction\'s people near the player warn him when they see him inside, attack while he stays, and stand down once he leaves'));
+        b.push(aList(k, 'guards', Array.isArray(a.guards) ? a.guards : [], 'or guards (actors, encounter:squad)', 'Only these people and squads guard it'));
+        if (a.guards) {
+          b.push(aNum(k, 'warn', a.warn, 'Warning (s)', '5', 'Seconds to leave after the warning', 1, 0),
+                 aNum(k, 'see', a.see, 'Sight (m)', '40', 'How far a guard sees him (a clear line, a 120 degree cone; 4 m any way)', 5, 1),
+                 aNum(k, 'range', a.range, 'Near (m)', '60', 'The faction\'s people this near the player guard it', 10, 5),
+                 aNum(k, 'calm', a.calm, 'Stand down (s)', '3', 'Seconds out before they stand down', 1, 0),
+                 aText(k, 'warn_voice', a.warn_voice, 'warning voice cue (optional)', 'A voice cue the guard says (retail: cso.541515cso)'));
+        }
+      }
     } else if (a.do === 'jammer') {
       b.push(aSel(k, 'on', a.on === false ? 'false' : '', [['false', 'Off']], 'On (GPS jammed; off when the contract ends)'));
     } else if (a.do === 'shop') {
@@ -1680,7 +1693,8 @@ export function createMissions(ctx) {
   // 0.508: a spawn given a path (or cleared) shows its drive-in fields once typed
   $('ms-actions').addEventListener('change', (e) => {
     const k = e.target.dataset.a;
-    if (k !== undefined && e.target.dataset.k === 'path' && st.actions[+k] && st.actions[+k].do === 'spawn') drawActions();
+    const a = k !== undefined && st.actions[+k], key = e.target.dataset.k;
+    if (a && ((key === 'path' && a.do === 'spawn') || (key === 'guards' && a.do === 'zones' && e.target.dataset.f === 'list'))) drawActions();
   });
   $('ms-actions').addEventListener('click', (e) => {
     const k = e.target.dataset.a, act = e.target.dataset.act;

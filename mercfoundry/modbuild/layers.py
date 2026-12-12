@@ -488,6 +488,17 @@ def _apply_encounters(data, folder, result):
             return _object_loads(obj, lists[layer], archives)
         return lists[layer]
 
+    # 0.509: an actor and a boundary, path or region of the same name: the
+    # game finds one of them by that name, not always the one meant
+    # (a vehicle named after its own path is retail's way, allies2_tank01: a warning)
+    clashes = encounters.name_clashes({f"encounters/{f.name}": _doc(f) for f in files})
+    zones_ = [c for c in clashes if "boundary in" in c or "region in" in c]
+    if zones_:
+        raise ValueError("names used by an actor and by a zone (the game finds the zone for the actor's name, "
+                         "so a script asking for the actor gets the zone; rename one): " + "; ".join(zones_))
+    for c in clashes:
+        result.warnings.append(f"an actor and a path share a name: {c} (fine for a vehicle given its own path, "
+                               f"as retail's allies2_tank01)")
     for f in files:
         layer = f.stem
         if name_hash(layer) in existing:

@@ -543,6 +543,10 @@ class ContractGame(Game):
             "Player_AdjustMoney": adjust_money,
             "Actor_Remove": remove, "Mission_Spawn": spawn,
             # 0.508: a drive-in's point on its path (no point when DRIVE_IN_NO_POINT)
+            # 0.509: people near the player (a guarded zone's); their faction
+            "Utility_GetActorsInRange": lambda ty=None, *_: (LuaTable({i: w for i, w in enumerate(sorted(G.near_people), 1)}),)
+                if _s(ty) == "TYPE_VEHICLE_HUMAN_GENERAL" and G.near_people else (),
+            "Ai_GetFaction": lambda a=None, *_: (G.factions.get(_s(a), "civ"),),
             "Utility_GetDistantSpawnPointOnPath": lambda path=None, x=0.0, y=0.0, z=0.0, d=0.0, *_: (
                 () if G.DRIVE_IN_NO_POINT else (True, float(x) + float(d), float(y), float(z), 90.0)),
             "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
@@ -562,7 +566,9 @@ class ContractGame(Game):
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
             # 0.508: as the plugin: actors only (a placed marker is refused, as in game)
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
-            "Foundry_Sees": lambda a=None, *_: ((5.0,) if _s(a) in G.sees else ()),
+            # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z
+            "Foundry_Sees": lambda a=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
+                                                if _s(a) in G.sees else (None, "30.0 m off, in the cone, line blocked")),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
                 (_s(a) in G.player_hits[int(since or 0):],)),
@@ -703,6 +709,8 @@ class ContractGame(Game):
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
     # 0.507, for tests: a post's run stops this many metres off the post (x)
+    near_people = ()                 # 0.509: who Utility_GetActorsInRange finds
+    factions = {}                    # 0.509: Ai_GetFaction's answers
     DRIVE_IN_NO_POINT = False      # 0.508: no point on a drive-in's path
     POST_OFFSET = 0.0
     # 0.506: an escort walked: the player walks 3 m a second away from where

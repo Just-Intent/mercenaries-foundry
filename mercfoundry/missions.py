@@ -640,6 +640,39 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 if not isinstance(fac, str) or fac.lower() not in ALL_FACTIONS + ("civ",):
                     raise ValueError(f"{what}: \"faction\" is the zone's owner: {', '.join(ALL_FACTIONS)}")
                 row += f", faction = {_lua_str(fac.lower())}"
+            # 0.509: guarded ground, as retail's sw_sk2 (AlarmSendSoldier: the
+            # faction's people near the player, Ai_GetFaction, Attack), sure and
+            # logged: seen inside (Foundry_Sees with sight, else
+            # Actor_IsObservedByFaction) he's warned; still inside "warn" s later
+            # the guards attack him (Ai_AddEnemy, Attack) while he's inside; out
+            # for "calm" s they stand down (Ai_CommandClearAll)
+            guards = a.get("guards")
+            if guards is not None and guards is not False:
+                if a.get("on") is False:
+                    raise ValueError(f"{what}: \"guards\" go with zones switched on")
+                gm, gs = [], []
+                if guards is True:
+                    if fac is None:
+                        raise ValueError(f"{what}: \"guards\": true means the zone's \"faction\"'s people; give \"faction\"")
+                else:
+                    for g in guards if isinstance(guards, list) else [guards]:
+                        if not isinstance(g, str) or not g:
+                            raise ValueError(f"{what}: \"guards\" is true (the faction's people near) or a list of "
+                                             f"actors and \"encounter:squad\" names")
+                        if ":" in g:
+                            e, s = g.split(":", 1)
+                            gs.append(f"{{ {_lua_str(e)}, {_lua_str(s)} }}")
+                        else:
+                            gm.append(g)
+                row += (f", guard = true, gwarn = {float(num(a, 'warn', what, 0, 5, 120)):g}, "
+                        f"gsee = {float(num(a, 'see', what, 1, 40, 200)):g}, grange = {float(num(a, 'range', what, 5, 60, 300)):g}, "
+                        f"gcalm = {float(num(a, 'calm', what, 0, 3, 120)):g}, gmembers = {lua_list(gm)}, gsquads = {{ {', '.join(gs)} }}"
+                        + (", gfaction = true" if guards is True else ""))
+                v = a.get("warn_voice")
+                if v is not None:
+                    if not isinstance(v, str) or not v:
+                        raise ValueError(f"{what}: \"warn_voice\" is a voice cue the warner says (retail's 'cso.541515cso')")
+                    row += f", gvoice = {_lua_str(v)}"
         elif act == "jammer":
             # 0.440: the player's GPS jammed (Mission_EnableGlobalGpsJammer); off when the contract ends
             row += f", on = {'false' if a.get('on') is False else 'true'}"
@@ -1973,16 +2006,30 @@ end
 -- within its metres (a 120 degree cone), or within 4 m whichever way
 function foundry_SpotTick()
 local bAny = false
+iFoundrySpotTicks = (iFoundrySpotTicks or 0) + 1
 for i, n in ipairs(tFoundryNear) do
 if n.kind == 'spotted' and n.watching and not n.hit and not bFoundryOver then
 bAny = true
 for j, a in ipairs(n.members) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Actor_IsSubdued(a) then
-local d = Foundry_Sees(a, 'player0', n.metres, 120, 4)
+-- 0.509: a clear line of sight too (the AI's own rays), and why it counts
+-- or, within the metres, why not (each guard at most every 5 s, 40 lines)
+local d, why, wx, wz, px, pz = Foundry_Sees(a, 'player0', n.metres, 120, 4, 1, true)
 if d then
-foundry_Note('spotted: ' .. a .. ' saw the player at ' .. foundry_Tenths(d) .. ' m')
+foundry_Note('spotted: ' .. a .. ' saw the player at ' .. foundry_Tenths(d) .. ' m (' .. tostring(why)
+             .. '), he at (' .. foundry_Tenths(wx) .. ', ' .. foundry_Tenths(wz) .. '), the player at ('
+             .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. ')')
 foundry_NearHit(i)
 break
+elseif why then      -- (nothing beyond the metres)
+n.said = n.said or {{}}
+local now = (iFoundrySpotTicks or 0) / 2       -- seconds, by the 0.5 s ticks
+iFoundrySpotSaid = iFoundrySpotSaid or 0
+if iFoundrySpotSaid < 40 and (not n.said[a] or now - n.said[a] >= 5) then
+n.said[a] = now
+iFoundrySpotSaid = iFoundrySpotSaid + 1
+foundry_Note('spotted: ' .. a .. ' does not see the player: ' .. why)
+end
 end
 end
 end
@@ -4289,6 +4336,20 @@ if a.on and a.faction and not tFoundryTrespass[a.faction] then
 tFoundryTrespass[a.faction] = 0
 Event_ActorSpottedTrespassing('foundry_ZoneTrespass', 'b', 'player0', a.faction, TRUE)
 end
+-- 0.509: guarded ground (foundry_GuardTick)
+for j, z in ipairs(a.zones) do
+if a.on and a.guard then
+if not tFoundryGuarded[z] then
+tFoundryGuarded[z] = { a = a, phase = 'idle', t = 0, out = 0, attacking = {} }
+foundry_Note('trespass: ' .. z .. ' guarded by ' .. foundry_GuardWho(a) .. ', warned when seen inside, '
+             .. a.gwarn .. ' s to leave, then attacked while inside; stood down ' .. a.gcalm .. ' s after he leaves')
+end
+elseif not a.on and tFoundryGuarded[z] then
+foundry_GuardStandDown(z, tFoundryGuarded[z], 'the zone switched off')
+tFoundryGuarded[z] = nil
+end
+end
+if a.on and a.guard and not bFoundryGuardTick then bFoundryGuardTick = true Event_RelativeTimer('foundry_GuardTick', 'b', 1.0) end
 elseif a.act == 'jammer' then
 Mission_EnableGlobalGpsJammer(a.on)
 if a.on then bFoundryJammer = true end
@@ -4495,6 +4556,132 @@ if tFoundryZoneAt[z] ~= 'in' or bFoundryOver then return end
 tFoundryZoneAt[z] = 'out'
 foundry_Note('player left ' .. tostring(z))
 Event_ActorInBoundary('foundry_ZoneIn', 'b', 'player0', z, true)
+end
+-- 0.509: guarded ground, as retail's sw_sk2, each step logged
+tFoundryGuarded = tFoundryGuarded or {}
+function foundry_GuardWho(a)
+if a.gfaction then return a.faction .. "'s people within " .. a.grange .. ' m of the player' end
+local s, n = '', 0
+for j, m in ipairs(a.gmembers) do n = n + 1 s = s .. (n > 1 and ', ' or '') .. m end
+for j, q in ipairs(a.gsquads) do n = n + 1 s = s .. (n > 1 and ', ' or '') .. q[1] .. ':' .. q[2] end
+return s
+end
+-- who guards it now: the faction's people near the player (alive, not
+-- subdued), or the named ones and the squads' members
+function foundry_Guards(a)
+local out = {}
+if a.gfaction then
+local x, y, z = Actor_GetPosition('player0')
+local t = x and Utility_GetActorsInRange('TYPE_VEHICLE_HUMAN_GENERAL', x, y, z, a.grange)
+if type(t) == 'table' then
+for i, h in pairs(t) do
+if Actor_IsAlive(h) and not Actor_IsSubdued(h) and Ai_GetFaction(h) == a.faction then table.insert(out, h) end
+end
+end
+else
+for j, m in ipairs(a.gmembers) do
+if Utility_DoesActorExist(m) and Actor_IsAlive(m) and not Actor_IsSubdued(m) then table.insert(out, m) end
+end
+for j, q in ipairs(a.gsquads) do
+local t = Squad_GetAllActors and Squad_GetAllActors(q[1], q[2])
+if type(t) == 'table' then
+for i, m in pairs(t) do
+if Utility_DoesActorExist(m) and Actor_IsAlive(m) and not Actor_IsSubdued(m) then table.insert(out, m) end
+end
+end
+end
+end
+return out
+end
+-- one of them sees him (with a clear line), else the faction observes him
+function foundry_GuardSees(a, tGuards)
+if Foundry_Sees then
+for i, g in ipairs(tGuards) do
+local d, why, wx, wz, px, pz = Foundry_Sees(g, 'player0', a.gsee, 120, 4, 1, true)
+if d then
+return g, foundry_Tenths(d) .. ' m, ' .. tostring(why) .. ', he at (' .. foundry_Tenths(wx) .. ', '
+             .. foundry_Tenths(wz) .. '), the player at (' .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. ')'
+end
+end
+return nil
+end
+if a.faction and Actor_IsObservedByFaction('player0', a.faction) then
+return tGuards[1] or a.faction, 'observed by ' .. a.faction .. ' (no Foundry Console: no sight check)'
+end
+return nil
+end
+function foundry_GuardStandDown(z, g, why)
+if g.phase ~= 'hostile' then g.phase = 'idle' return end
+local n = 0
+for h, b in pairs(g.attacking) do
+if Utility_DoesActorExist(h) and Actor_IsAlive(h) then Ai_CommandClearAll(h) n = n + 1 end
+end
+g.attacking, g.phase, g.t, g.out = {}, 'idle', 0, 0
+foundry_Note('trespass: ' .. z .. ': stood down (' .. why .. '), ' .. n .. ' guards back to their own')
+end
+function foundry_GuardTick()
+local any = false
+for z, g in pairs(tFoundryGuarded) do
+any = true
+local a = g.a
+if bFoundryOver then
+foundry_GuardStandDown(z, g, 'the contract is over')
+else
+local inside = tFoundryZoneAt[z] == 'in'
+if inside then
+g.out = 0
+if g.phase == 'idle' then
+local tGuards = foundry_Guards(a)
+local who, why = foundry_GuardSees(a, tGuards)
+if who then
+g.phase, g.t = 'warned', 0
+foundry_Note('trespass: ' .. z .. ': warned by ' .. tostring(who) .. ' (' .. why .. '); '
+             .. a.gwarn .. ' s to leave, ' .. table.getn(tGuards) .. ' guards')
+if a.gvoice and Utility_DoesActorExist(who) then Audio_PlayVoiceover(a.gvoice, who) end
+else
+g.unseen = (g.unseen or 0) + 1
+if g.unseen == 1 or g.unseen >= 10 then
+g.unseen = 1
+foundry_Note('trespass: ' .. z .. ': inside, not seen yet (' .. table.getn(tGuards) .. ' guards)')
+end
+end
+elseif g.phase == 'warned' then
+g.t = g.t + 1
+if g.t >= a.gwarn then
+g.phase, g.t = 'hostile', 0
+foundry_Note('trespass: ' .. z .. ': hostile while inside (still in ' .. a.gwarn .. ' s after the warning)')
+end
+end
+if g.phase == 'hostile' then
+g.t = g.t + 1
+local tGuards = foundry_Guards(a)
+local fresh = 0
+for i, h in ipairs(tGuards) do
+Ai_AddEnemy(h, 'player0', 5)
+if not g.attacking[h] then
+g.attacking[h] = true
+fresh = fresh + 1
+Ai_CommandQueue(h, 'Attack', 'player0', 'hiPri')
+end
+end
+if fresh > 0 or g.t >= 10 then
+if g.t >= 10 then g.t = 0 end
+foundry_Note('trespass: ' .. z .. ': hostile while inside, ' .. table.getn(tGuards) .. ' guards attacking ('
+             .. fresh .. ' new)')
+end
+end
+else
+if g.phase == 'warned' then
+g.phase = 'idle'
+foundry_Note('trespass: ' .. z .. ': left before the warning ran out')
+elseif g.phase == 'hostile' then
+g.out = g.out + 1
+if g.out >= a.gcalm then foundry_GuardStandDown(z, g, 'left, out ' .. g.out .. ' s') end
+end
+end
+end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_GuardTick', 'b', 1.0) else bFoundryGuardTick = false end
 end
 -- the zone's owner spotting the player trespassing: logged (again 15 s later
 -- at most, ten times); a "trespass:<faction>" moment is its own event

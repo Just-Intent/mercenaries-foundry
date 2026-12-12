@@ -383,6 +383,24 @@ def member_names(doc):
     return out + [o["name"] for o in doc.get("objects", [])]
 
 
+def name_clashes(docs):
+    """0.509: names used both by an actor (a squad member or an object) and
+    by a boundary, path or region, across the given {where: doc}. The game
+    looks names up in one table (case ignored), so a script asking for the
+    actor may get the zone: Gaza's guard sw_china20_yard, named as a
+    boundary was, "saw the player at 0.8 m" with him 115 m off. Returns
+    "name (actor in X; boundary in Y)" lines."""
+    actors, places = {}, {}
+    for where, doc in docs.items():
+        for n in member_names(doc):
+            actors.setdefault(str(n).lower(), (n, where))
+        for kind, key in (("boundary", "boundaries"), ("path", "paths"), ("region", "regions")):
+            for n in (doc.get(key) or {}):
+                places.setdefault(str(n).lower(), []).append(f"{kind} in {where}")
+    return [f"{actors[k][0]} (actor in {actors[k][1]}; {', '.join(places[k])})"
+            for k in sorted(actors) if k in places]
+
+
 def unnamed_names(doc):
     """The names a layer writes without a name in game: its plain objects
     when "unnamed": true, its squads' members when "unnamed_members": true
