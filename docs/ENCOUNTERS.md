@@ -331,6 +331,11 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
 - `drop`: `"vehicle"` (crewed, its riders aboard) along `"path"` at `"speed"` (default 0.8), one way; a helicopter
   then lands. Once there its riders get out, and with `"attack": true` go for the player (retail's APC drops).
   0.498: `"anchor"` as for a path order. The log says "drop: <vehicle> unloaded N at (x, z)".
+  0.516, as retail's APCDrop_DropCallback: `"squad": "encounter:squad"` puts each rider in that squad
+  (Ai_SetSquad) before Exit, and `"node"` (a point set of its encounter) then queues TacticalMove there; `"out"`
+  (a path) sends the vehicle away after the drop (Ai_CommandQueue PathMove out `"out_speed"` (default 0.8) 'hiPri', as
+  retail) and Actor_SetDieUponHibernation, so it's gone once it sleeps (not with `"anchor"`). Logged: "drop: <v>'s
+  riders join enc:squad, then TacticalMove N" and "drop: <v> leaves on <path> ...".
 - 0.498, the drive watch: a vehicle given a path order or a drop is kept awake while it drives
   (Utility_SetSporeAllowHibernation false, as retail's SpawnVeh and APCDrop; true again on arrival) and logged every
   3 s (the first three times, on any change, then every 15 s): "drive: <v> driving, moved d m in 3 s, D m from where
@@ -342,7 +347,8 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   (ActorVehicle_GetRiderList, ActorVehicle_GetSeatInfo); a drop whose vehicle is dead or missing says so.
 - `spawn`: `"template"` at `"at"` or `"target"`, `"count"` (1 to 20) at a time, `"attack"` (default true). With
   `"every"` (5 s or more) it comes again until `"until"` (a moment) or `"most"` in all; one of the two is needed.
-  Named `<id>_s<k>_<n>` (Mission_Spawn): retail's endless waves until something is destroyed.
+  Named `<id>_s<k>_<n>` (Mission_Spawn): retail's endless waves until something is destroyed. A drive-in (with `"path"`, 0.508) takes `"squad": "encounter:squad"` (0.516): the vehicle joins it
+  (Ai_SetSquad after its PathMove, as retail's sw_sk1 SpawnVeh); logged "drive-in: <v> joins squad enc:squad".
   0.508 drive-in, as retail's sw_sk1 SpawnVeh: with `"path"` the template (a crewed vehicle) is made on that path `"distance"` m from the player (default 150; Utility_GetDistantSpawnPointOnPath, as util_Mission_SpawnAlongPath), facing along it, and drives it one way (`PathMove` `"speed"`, 0.1 to 1, default 0.5, `'oneway'`, `'closestnode'`, no priority), kept awake and watched as a path order's vehicle ("drive: ..." lines), with `"anchor"` at the end. `"at"`/`"target"` are optional: used when no point is found, otherwise tried again every 3 s (20 times). `"name"` (one vehicle) names it for moments such as `arrived:<name>`; `"attack"` defaults to false. Log: "drive-in: <name> (<template>) made on <path>, <d> m from the player at (x, z), PathMove ..." or "NOT made".
 - `mail` (0.439): a mail in the inbox now (Mail_Post). `"subject"`, `"body"` and `"sender"` (default the
   contract mail's) make a new one (`<id>_m<k>` in emails.ini, its text in the always-loaded missioninfo text, since

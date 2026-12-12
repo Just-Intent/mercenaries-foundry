@@ -712,6 +712,25 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             row += (f", vehicle = {_lua_str(vehicle)}, path = {_lua_str(path)}, dcb = 'foundry_Dropped{k}', "
                     f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else "")
                     + _anchor_field(a, what))
+            # 0.516: retail's APCDrop_DropCallback: each rider Ai_SetSquad into
+            # "squad", Exit, then TacticalMove to "node"; the vehicle then drives
+            # "out" (PathMove out speed 'hiPri', as retail) and dies on hibernation
+            row += _squad_field(a, what, "dsq")
+            dnode = a.get("node")
+            if dnode is not None:
+                if not a.get("squad") or not isinstance(dnode, str) or not name_re.fullmatch(dnode):
+                    raise ValueError(f"{what}: \"node\" is a point set of the \"squad\"'s encounter (it needs \"squad\")")
+                row += f", dnode = {_lua_str(dnode)}"
+            dout = a.get("out")
+            if dout is not None:
+                if not isinstance(dout, str) or not name_re.fullmatch(dout):
+                    raise ValueError(f"{what}: \"out\" is the path it leaves by")
+                if a.get("anchor") is not None:
+                    raise ValueError(f"{what}: give \"anchor\" (it stays) or \"out\" (it leaves), not both")
+                ospeed = f"{float(num(a, 'out_speed', what, 0.1, 0.8, 4)):g}"
+                row += f", out = {_lua_str(dout)}, ospeed = {_lua_str(ospeed)}"
+            elif a.get("out_speed") is not None:
+                raise ValueError(f"{what}: \"out_speed\" is for \"out\"")
         elif act == "clear":
             # 0.471: a squad's survivors removed quietly (Actor_Remove): none the
             # player is near or facing; those are tried again every "retry" seconds
@@ -814,7 +833,8 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                         f"pdist = {float(num(a, 'distance', what, 0, 150, 1000)):g}"
                         + (f", vname = {_lua_str(vname)}" if vname else "")
                         + (f", anchor = {float(num(a, 'anchor', what, 1, None, 2000)):g}" if a.get("anchor") is not None else "")
-                        + (", attack = true" if a.get("attack", False) else ""))
+                        + (", attack = true" if a.get("attack", False) else "")
+                        + _squad_field(a, what, "vsq"))      # 0.516: retail SpawnVeh's Ai_SetSquad
                 if every is None:
                     later_cbs.append(f"function foundry_Respawn{k}() foundry_SpawnStep(tFoundryActions[{k}]) end")
                     row += f", rcb = 'foundry_Respawn{k}'"
@@ -833,6 +853,17 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
         row += delay_of(a, what, "tFoundryActions", "foundry_Action", k, "A")
         rows.append(f"{{ {row} }}")
     return rows
+
+
+def _squad_field(a, what, key):
+    """0.516: "squad": "encounter:squad" (retail's Ai_SetSquad) as a Lua field."""
+    sq = a.get("squad")
+    if sq is None:
+        return ""
+    if not isinstance(sq, str) or not re.fullmatch(r"[A-Za-z0-9_\-]+:[A-Za-z0-9_\-]+", sq):
+        raise ValueError(f"{what}: \"squad\" is \"encounter:squad\" (they join it, as retail's Ai_SetSquad)")
+    enc, sqn = sq.split(":")
+    return f", {key} = {{ {_lua_str(enc)}, {_lua_str(sqn)} }}"
 
 
 def support_table(doc):
@@ -5391,9 +5422,22 @@ for j, r in pairs(tRiders or {}) do n = n + 1 end
 local dx, dy, dz = Actor_GetPosition(a.vehicle)
 foundry_Note('drop: ' .. a.vehicle .. ' unloaded ' .. n .. ' at (' .. foundry_Tenths(dx) .. ', ' .. foundry_Tenths(dz) .. ')')
 foundry_DriveEnd(a.vehicle, 'landed')
+-- 0.516: as retail's APCDrop_DropCallback: the squad, Exit, the TacticalMove
+if a.dsq then
+foundry_Note('drop: ' .. a.vehicle .. "'s riders join " .. a.dsq[1] .. ':' .. a.dsq[2]
+             .. (a.dnode and (', then TacticalMove ' .. a.dnode) or ''))
+end
 for j, r in pairs(tRiders or {}) do
+if a.dsq then Ai_SetSquad(r, a.dsq[1], a.dsq[2]) end
 Ai_CommandQueue(r, 'Exit', 'hiPri')
+if a.dsq and a.dnode then Ai_CommandQueue(r, 'TacticalMove', a.dsq[1], a.dnode) end
 if a.attack then Ai_CommandQueue(r, 'Attack', 'player0', 'hiPri') end
+end
+if a.out then
+local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.out, a.ospeed, 'hiPri')
+Actor_SetDieUponHibernation(a.vehicle)
+foundry_Note('drop: ' .. a.vehicle .. ' leaves on ' .. a.out .. ' (PathMove ' .. a.ospeed .. ' hiPri, as retail), gone when it sleeps')
+foundry_DriveStart(a.vehicle, h, 'drop out ' .. a.out, nil)
 end
 if tFoundryArriveCb[a.vehicle] then
 for i, m in ipairs(tFoundryMoments) do
@@ -5456,6 +5500,11 @@ local h = Ai_CommandQueue(sName, 'PathMove', a.path, a.pspeed, 'oneway', 'closes
 if h and tFoundryArriveCb[sName] then Event_AiCommandStatus(tFoundryArriveCb[sName], 'b', sName, h, 3) end
 foundry_Note('drive-in: ' .. sName .. ' (' .. a.template .. ') made ' .. where .. ' at (' .. foundry_Tenths(x) .. ', '
              .. foundry_Tenths(z) .. '), PathMove ' .. a.path .. ' ' .. a.pspeed .. ' oneway closestnode, no priority')
+-- 0.516: in a squad, as retail's SpawnVeh (Ai_SetSquad after its PathMove)
+if a.vsq then
+Ai_SetSquad(sName, a.vsq[1], a.vsq[2])
+foundry_Note('drive-in: ' .. sName .. ' joins squad ' .. a.vsq[1] .. ':' .. a.vsq[2])
+end
 foundry_DriveStart(sName, h, 'drive-in ' .. a.path, a.anchor)
 if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0') end
 end

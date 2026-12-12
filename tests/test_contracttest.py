@@ -738,6 +738,34 @@ class RetailMechanicsTests(unittest.TestCase):
             self.assertIn(s, steps)
         self.assertNotIn("drive: doc", steps)        # people aren't watched
 
+    def test_drop_squad_node_out_and_drive_in_squad(self):
+        """0.516: retail's APCDrop_DropCallback (the riders' squad, Exit, TacticalMove,
+        the vehicle out on a path and gone when it sleeps) and SpawnVeh's Ai_SetSquad."""
+        import copy
+        doc = copy.deepcopy(MECHANICS)
+        doc["actions"][7].update({"squad": "enc1:Riders", "node": "B", "out": "p2", "out_speed": 0.6})
+        doc["actions"].append({"when": "start", "do": "spawn", "template": "template_tech", "path": "inpath",
+                               "name": "tech9", "squad": "enc1:Vehicles"})
+        scripts, world = build(doc)
+        world.actors |= {"vip", "alarm1", "bunker1", "heli1"}
+        world.paths |= {"inpath", "p2"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("dsq = { 'enc1', 'Riders' }, dnode = 'B', out = 'p2', ospeed = '0.6'", src)
+        self.assertIn("vsq = { 'enc1', 'Vehicles' }", src)
+        self.assertIn("Ai_CommandQueue(r, 'TacticalMove', a.dsq[1], a.dnode)", src)
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("drop: heli1's riders join enc1:Riders, then TacticalMove B",
+                  "drop: heli1 leaves on p2 (PathMove 0.6 hiPri, as retail), gone when it sleeps",
+                  "drive: heli1 ordered: drop out p2", "drive-in: tech9 joins squad enc1:Vehicles"):
+            self.assertIn(s, steps)
+        for bad in ({"node": "B", "squad": None}, {"squad": "Riders"}, {"out": "p2", "anchor": True}, {"out_speed": 0.5}):
+            d = copy.deepcopy(MECHANICS)
+            d["actions"][7].update({k: v for k, v in bad.items() if v is not None})
+            with self.assertRaises(ValueError):
+                build(d)
+
     def test_more_contract_mechanics(self):
         """0.440: either/or, skip ahead, bonus-only losses, casualty limits, world changes, new moments."""
         doc = {"objectives": [

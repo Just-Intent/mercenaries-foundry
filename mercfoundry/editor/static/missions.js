@@ -1604,7 +1604,12 @@ export function createMissions(ctx) {
       b.push(aText(k, 'path', a.path, 'path to where it lands', 'It follows the path one way; a helicopter lands at its end', 'path-names'));
       b.push(aNum(k, 'speed', a.speed, 'Speed', '0.8', '0.1 to 4', 0.1, 0.1));
       b.push(aBool(k, 'attack', a.attack, 'They attack', 'Once out, the riders attack the player'));
-      b.push(aNum(k, 'anchor', a.anchor, 'Anchor (m)', 'none', 'The vehicle held within so many metres of where it stops (retail: 45)', 5, 1));
+      if (!a.out) b.push(aNum(k, 'anchor', a.anchor, 'Anchor (m)', 'none', 'The vehicle held within so many metres of where it stops (retail: 45)', 5, 1));
+      // 0.516: as retail's APCDrop: the riders' squad and where they go, and the vehicle leaving
+      b.push(aText(k, 'squad', a.squad, 'riders join squad (enc:squad)', 'Each rider joins this squad (Ai_SetSquad) before getting out'));
+      if (a.squad) b.push(aText(k, 'node', a.node, 'then to point set', 'Once out, they TacticalMove to this point set of the squad\'s encounter'));
+      if (!a.anchor) b.push(aText(k, 'out', a.out, 'then leaves on path', 'After the drop the vehicle drives this path (PathMove, hiPri) and is gone when it sleeps', 'path-names'));
+      if (a.out) b.push(aNum(k, 'out_speed', a.out_speed, 'Leaving speed', '0.8', '0.1 to 4', 0.1, 0.1));
     } else if (a.do === 'spawn') {
       b.push(aText(k, 'template', a.template, 'who (template_...)', 'Who appears', 'templates'));
       b.push(aPlace(a, k), aNum(k, 'count', a.count, 'How many', '1', 'Each time (1 to 20)', 1, 1),
@@ -1617,7 +1622,9 @@ export function createMissions(ctx) {
         b.push(aNum(k, 'distance', a.distance, 'From the player (m)', '150', 'Made on the path this far from the player (retail: 180 to 200)', 10, 0),
                aNum(k, 'speed', a.speed, 'Speed', '0.5', '0.1 to 1 (retail: 0.5)', 0.1, 0.1),
                aText(k, 'name', a.name, 'name (optional)', 'What the vehicle is called, for moments such as arrived:<name> (one vehicle)'),
-               aNum(k, 'anchor', a.anchor, 'Anchor (m)', 'none', 'Held within so many metres of where it stops (retail: 45)', 5, 1));
+               aNum(k, 'anchor', a.anchor, 'Anchor (m)', 'none', 'Held within so many metres of where it stops (retail: 45)', 5, 1),
+               // 0.516: retail SpawnVeh's Ai_SetSquad
+               aText(k, 'squad', a.squad, 'joins squad (enc:squad)', 'The vehicle joins this squad (Ai_SetSquad), as retail\'s drive-ins'));
         b.push(aBool(k, 'attack', a.attack === true, 'They attack', 'The vehicle also attacks the player'));
       } else b.push(aBool(k, 'attack', a.attack !== false, 'They attack', 'Each attacks the player'));
     } else if (a.do === 'mail') {
