@@ -50,7 +50,7 @@ from pathlib import Path
 from . import luacheck
 from .gamesim import Game, GAME_MAPS, built_scripts
 from .hashing import name_hash
-from .luarun import Interpreter, LuaError, LuaFunction, LuaTable, tostr, truthy
+from .luarun import Handle, Interpreter, LuaError, LuaFunction, LuaTable, tostr, truthy
 
 MISSION_RE = re.compile(r"^([a-z0-9]+)_(allies|china|mafia|sk)(\d+)$")
 GENERATED = "written by mercfoundry from missions/"
@@ -76,6 +76,8 @@ def _items(t):
 
 
 def _s(v):
+    if isinstance(v, Handle):           # 0.520: an actor handle stands for its actor
+        return v.name
     return None if v is None else tostr(v)
 
 
@@ -534,7 +536,7 @@ class ContractGame(Game):
             # 0.518: one list, of the seats asked for (driver, gunner, passenger), as the game's
             # (before, three lists with everyone in the last: a drop's riders came out empty)
             "ActorVehicle_GetRiderList": lambda v=None, d=None, g=None, p=None, *_: (
-                LuaTable({i: w for i, w in enumerate(sorted(
+                LuaTable({i: Handle(w) for i, w in enumerate(sorted(
                     w for w, x in G.riding.items() if x == _s(v)
                     and truthy({"driver": d, "gunner": g}.get(G.seats.get(w, "passenger"), p))), 1)}),),
             "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else 100.0,),
@@ -592,7 +594,7 @@ class ContractGame(Game):
             "Ai_SetSquad": lambda a=None, e=None, q=None, *_: (
                 G.squads.setdefault(f"{_s(e)}:{_s(q)}", []).append(_s(a)) if _s(a) not in G.squads.get(f"{_s(e)}:{_s(q)}", []) else None, ())[1],
             "Squad_GetAllActors": lambda e=None, q=None, *_: (
-                (LuaTable({i: m for i, m in enumerate(G.squads[f"{_s(e)}:{_s(q)}"], 1)}),)
+                (LuaTable({i: Handle(m) for i, m in enumerate(G.squads[f"{_s(e)}:{_s(q)}"], 1)}),)   # handles, as the game's
                 if f"{_s(e)}:{_s(q)}" in G.squads else ()),
             # (G.sees: a watcher who sees anyone, or "watcher>target" for one pair: 0.515)
             "Foundry_Sees": lambda a=None, b=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
@@ -654,7 +656,7 @@ class ContractGame(Game):
                 return
 
     def _ready(self, e, pulses):
-        k, a = e["kind"], [(_s(x) if isinstance(x, str) else x) for x in e["args"]]
+        k, a = e["kind"], [(_s(x) if isinstance(x, (str, Handle)) else x) for x in e["args"]]
         who = a[0] if a else None
         if k == "Event_ActorHitPointsLessThan":
             return (who,) if who in self.dead else None

@@ -40,7 +40,10 @@ function mission_RemoveObjectiveTarget(s, a) end
     "mission_objectiveverb": """
 tVerb = {}
 function mission_ObjectiveDestroy(t)
-for i, a in ipairs(t.actorName) do tVerb[a] = t Event_ActorHitPointsLessThan('verb_Down', 'b', a, 1) end
+for i, a in ipairs(t.actorName) do
+local sMsg = 'Adding target actor ' .. a .. ' to objective ' .. t.objectiveName   -- as retail's (0.520)
+tVerb[a] = t Event_ActorHitPointsLessThan('verb_Down', 'b', a, 1)
+end
 end
 function verb_Down(a) local t = tVerb[a] t.callbackFunc(a, true, t.objectiveName) end
 """,
@@ -498,9 +501,11 @@ class ContractTestTests(unittest.TestCase):
         g.squads["enc1:Lorry1"] = ["r1", "r2"]          # the game now lists two in it (a drop's riders)
         g.advance(8)
         notes = " | ".join(g.notes)
-        for s in ("squad: enc1:Lorry1 +r1 (listed in the squad), 1 in it, 1 alive",
+        r1 = f"actor {int(g.ids['r1'])}"                  # the game's list gives handles, logged by their number
+        self.assertEqual(g.errors, [])
+        for s in (f"squad: enc1:Lorry1 +{r1} (listed in the squad), 1 in it, 1 alive",
                   "squad: enc1:Lorry1 +sw_sk30_s1_1 (spawned)",
-                  "attack: enc1:Fence on r1 (nearest), 30 m",
+                  f"attack: enc1:Fence on {r1} (nearest), 30 m",
                   "distance: enc1:Lorry1, 3 alive"):
             self.assertIn(s, notes)
         g.kill("r1")
@@ -509,6 +514,12 @@ class ContractTestTests(unittest.TestCase):
         notes = " | ".join(g.notes)
         self.assertIn("foundry1: 2 of 3 down", notes)
         self.assertNotIn("squad wiped out: enc1:Lorry1", notes)
+        # 0.520: retail's verb (which concatenates each actor) gets names only; the
+        # game's handles are marked and counted by Foundry (Gaza's crash at the stage start)
+        from mercfoundry.luarun import Handle
+        self.assertEqual(g.errors, [])           # the stand-in verb concatenates as retail's
+        self.assertTrue(any(name == "Objective_SetTargetActor" and isinstance(args[1], Handle)
+                            for name, args in g.calls))
         g.kill("sw_sk30_s1_1")
         g.advance(4)
         notes = " | ".join(g.notes)
@@ -541,12 +552,13 @@ class ContractTestTests(unittest.TestCase):
         ct.start(g, "sw_sk30", {})
         g.advance(6)
         notes = " | ".join(g.notes)
-        for s in ("driver lorry1_crew1, gunners 1 (lorry1_crew4), passengers 2 (lorry1_crew2 lorry1_crew3)",
-                  "squad: enc1:Lorry1 +lorry1_crew2 (aboard lorry1), 1 in it, 1 alive",
-                  "squad: enc1:Lorry1 +lorry1_crew3 (aboard lorry1), 2 in it, 2 alive",
+        self.assertEqual(g.errors, [])
+        for s in ("driver guid: 0x", "gunners 1 (guid: 0x", "passengers 2 (guid: 0x",    # handles, as the game's
+                  f"squad: enc1:Lorry1 +actor {int(g.ids['lorry1_crew2'])} (aboard lorry1), 1 in it, 1 alive",
+                  f"squad: enc1:Lorry1 +actor {int(g.ids['lorry1_crew3'])} (aboard lorry1), 2 in it, 2 alive",
                   "order exit to enc1:Lorry1"):
             self.assertIn(s, notes)
-        self.assertNotIn("lorry1_crew1 (aboard", notes)          # the driver isn't a rider of the drop
+        self.assertNotIn(f"actor {int(g.ids.get('lorry1_crew1', -1))} (aboard", notes)   # the driver isn't a rider of the drop
         self.assertIn("act = 'exit', enc = 'enc1', squad = 'Lorry1', members = foundry_Sub({  }, { { 'enc1', 'Lorry1', {  } } })",
                       scripts[name_hash("sw_sk30")])         # the exit order reads the squad as it runs
         self.assertNotIn("lorry1_crew2", g.riding)               # out

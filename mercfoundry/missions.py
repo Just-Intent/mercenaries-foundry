@@ -4346,6 +4346,7 @@ end
 -- starts counts at once: seen dead, or gone 2 s after its wave came.
 iFoundryDestroyMarks = 8
 tFoundryPart = {{}}        -- a destroy's marked set (objective name) -> the objective
+tFoundryHandleTarget = {{}}  -- 0.520: a joined man Foundry marked itself (by Utility_GetActorAsInt) -> its objective
 -- A destroy's other marked sets (0.445), taken down with it.
 function foundry_RemoveParts(o)
 for k = 2, (o.parts or 0) do mission_RemoveObjective(o.name .. 'p' .. k) end
@@ -4390,9 +4391,27 @@ o.parts = o.parts + 1
 local sPart = o.name
 if o.parts > 1 then sPart = o.name .. 'p' .. o.parts end
 tFoundryPart[sPart] = o
-for i, a in ipairs(ready) do o.partOf[a] = sPart end
+-- 0.520: retail's verb takes names only: it writes 'Adding target actor ' .. actor, and
+-- a squad's joined men are the game's handles (Squad_GetAllActors, rider lists), which
+-- can't be concatenated (Gaza's Hold the Fence crashed the game there). Those Foundry
+-- marks itself, and counts by its own event.
+local named, handles = {{}}, {{}}
+for i, a in ipairs(ready) do
+o.partOf[a] = sPart
+if type(a) == 'string' then table.insert(named, a) else table.insert(handles, a) end
+end
+if table.getn(named) > 0 then
 mission_ObjectiveDestroy{{ callbackFunc = foundry_TargetDown, objectiveName = sPart, objectiveDesc = o.text,
-                          actorName = ready, objectiveType = o.objType, targetType = o.targetType }}
+                          actorName = named, objectiveType = o.objType, targetType = o.targetType }}
+else
+Objective_SetShortDescription(sPart, o.text)
+Objective_SetType(sPart, o.objType)
+end
+for i, a in ipairs(handles) do
+Objective_SetTargetActor(sPart, a, '', o.targetType, 'scope', true, true, true, 0)
+tFoundryHandleTarget[Utility_GetActorAsInt(a)] = {{ o = o, a = a,
+  ev = Event_ActorHitPointsLessThan('foundry_HandleDown', 'b', a, 1) }}
+end
 end
 if missing > 0 then
 o.armTries = o.armTries + 1
@@ -4432,6 +4451,13 @@ Event_RelativeTimer('foundry_DestroyTick', 'b', 1.0)
 end
 end
 
+-- 0.520: a joined man (a handle) Foundry marked itself is down
+function foundry_HandleDown(aActor)
+local id = Utility_GetActorAsInt(aActor)
+local t = tFoundryHandleTarget[id]
+if not t then return end
+foundry_TargetDown(t.a, false, t.o.name, true)
+end
 function foundry_TargetDown(sActor, bComplete, sObjName, bOwn)
 local o = tFoundryActive[sObjName] or tFoundryPart[sObjName]
 if not o or o.done then return end
@@ -4442,7 +4468,17 @@ o.counted[sActor] = true
 if o.armed and o.armed[sActor] then
 o.live = o.live - 1
 -- counted here first: its marker off (retail's event takes it off itself)
-if bOwn and o.partOf[sActor] then mission_RemoveObjectiveTarget(o.partOf[sActor], sActor) end
+if type(sActor) ~= 'string' then
+-- 0.520: a handle Foundry marked: its marker and its event off here (retail's verb would
+-- concatenate it)
+local id = Utility_GetActorAsInt(sActor)
+local t = tFoundryHandleTarget[id]
+if t then
+tFoundryHandleTarget[id] = nil
+Event_CancelEvent(t.ev)
+end
+if o.partOf[sActor] then Objective_RemoveTarget(o.partOf[sActor], sActor) end
+elseif bOwn and o.partOf[sActor] then mission_RemoveObjectiveTarget(o.partOf[sActor], sActor) end
 end
 if o.dzone then
 -- "deliver": a captive counts once, flown out or brought into the zone

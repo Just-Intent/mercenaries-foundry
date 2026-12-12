@@ -72,7 +72,30 @@ class _Break(Exception):
     pass
 
 
+class Handle:
+    """0.520: an actor handle, as the game's Squad_GetAllActors and
+    ActorVehicle_GetRiderList return (a GUID, not a name): its type is
+    userdata, tostring gives "guid: 0x...", and it can't be concatenated (Gaza's
+    0.518 crash: retail's mission_ObjectiveDestroy wrote 'Adding target actor '
+    .. actor for a squad's joined riders). Equal by the actor it stands for."""
+    __slots__ = ("name",)
+
+    def __init__(self, name):
+        self.name = name
+
+    def __eq__(self, other):
+        return isinstance(other, Handle) and other.name == self.name
+
+    def __hash__(self):
+        return hash(("handle", self.name))
+
+    def __repr__(self):
+        return f"Handle({self.name!r})"
+
+
 def tostr(v):
+    if isinstance(v, Handle):
+        return "guid: 0x%08x" % (hash(v.name) & 0xFFFFFFFF)
     if v is None:
         return "nil"
     if v is True:
@@ -119,6 +142,8 @@ def _type(v):
         return "string"
     if isinstance(v, LuaTable):
         return "table"
+    if isinstance(v, Handle):
+        return "userdata"
     return "function"
 
 
