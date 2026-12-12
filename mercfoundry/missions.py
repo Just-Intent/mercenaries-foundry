@@ -5298,6 +5298,9 @@ if bFoundryOver then return end
 local v, f = a.vehicle, a.forms[a.i]
 if not Utility_DoesActorExist(v) or not Actor_IsAlive(v) then foundry_DriveTestNext(a) return end
 if a.t < 0 then
+-- 0.519: measured from where it stands after the reset (the reset doesn't always put it back; Gaza's
+-- forms 2-6 read 1129 m DROVE at 0.1 m/s), and judged by its top speed too
+a.sx, a.sy, a.sz = Actor_GetPosition(v)
 a.h = f[2](v, a.path)
 a.t = 0
 foundry_Note('drive test ' .. a.i .. ': ' .. f[1] .. ': handle ' .. tostring(a.h))
@@ -5306,7 +5309,7 @@ return
 end
 a.t = a.t + 1
 local x, y, z = Actor_GetPosition(v)
-local m = foundry_Root((x - a.x0) * (x - a.x0) + (z - a.z0) * (z - a.z0))
+local m = foundry_Root((x - a.sx) * (x - a.sx) + (z - a.sz) * (z - a.sz))
 if m > a.far then a.far = m end
 local sp = Actor_GetVelocity and Actor_GetVelocity(v) or 0
 if sp and sp > a.top then a.top = sp end
@@ -5316,7 +5319,7 @@ foundry_Note('drive test ' .. a.i .. ' at ' .. a.t .. ' s: ' .. foundry_Tenths(m
              .. foundry_Tenths(sp) .. ' m/s, status ' .. tostring(a.st) .. ', yaw ' .. foundry_Tenths(Actor_GetYaw and Actor_GetYaw(v)))
 end
 if a.t >= a.seconds then
-table.insert(a.results, a.i .. ': ' .. (a.far >= 10 and 'DROVE' or 'did not drive') .. ' ' .. foundry_Tenths(a.far)
+table.insert(a.results, a.i .. ': ' .. ((a.far >= 10 and a.top >= 2) and 'DROVE' or 'did not drive') .. ' ' .. foundry_Tenths(a.far)
              .. ' m (top ' .. foundry_Tenths(a.top) .. ' m/s, status ' .. tostring(a.st) .. ', handle ' .. tostring(a.h) .. '): ' .. f[1])
 foundry_DriveTestNext(a)
 else

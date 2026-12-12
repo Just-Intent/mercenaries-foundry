@@ -257,6 +257,10 @@ class ModBuildTests(unittest.TestCase):
         with unittest.mock.patch.object(modbuild.limits, "PATH_TABLE", 1):
             with self.assertRaisesRegex(ValueError, "it loads 1 paths"):
                 modbuild.build(self.project, self.data, self.out)
+        self.assertFalse(any("path list holds" in w for w in result.warnings))
+        with unittest.mock.patch.object(modbuild.limits, "PATH_LIST", 100):     # 0.519: past the path list
+            r2 = modbuild.build(self.project, self.data, self.out)
+        self.assertTrue(any("map island: 1 paths at load; the game's path list holds 100" in w for w in r2.warnings))
         # and its traffic routes (t_/p_ paths) against the game's 1,024
         self.assertIn("map island: 1 traffic routes of the game's 1024 (isle_camp 1)", result.changes)
         with unittest.mock.patch.object(modbuild.limits, "ROUTE_CAP", 0):

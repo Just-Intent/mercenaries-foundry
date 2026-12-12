@@ -529,6 +529,56 @@ static void MERC_PLUGIN_CALL border_before(void *ud, MercHookContext *c)
     host->log(host->context, msg);
 }
 
+/* Paths past 1,024 (Gaza: no mission path existed). The game keeps every
+ * loaded layer's paths in one list on g_PathManager: +0x1004 the entries,
+ * +0x1008 the capacity (1,024, an array inside the manager), +0x100C the
+ * count, +0x1010 a lock. PathManager_AddPath (0x1247F0) drops a path once the
+ * list is full, without a word, so PathMove, Patrol and
+ * Utility_GetDistantSpawnPointOnPath never find it. Before an add to a full
+ * list, the entries move to a block twice the size from the game's allocator
+ * (kept until the level unloads; the game points the list at its own array
+ * again when it next sets it up). Logged each time it grows. */
+#define PATHS_ENTRIES 0x1004u
+#define PATHS_CAPACITY 0x1008u
+#define PATHS_COUNT 0x100Cu
+#define PATHS_LOCKED 0x1010u
+#define PATHS_MOST 65536u
+#define GAME_ALLOC 0x001F7230u
+#define GAME_ALLOC_TAG 0x002FC9D4u        /* the tag string Terrain_Load's ALPH buffer uses */
+
+static void MERC_PLUGIN_CALL path_add_before(void *ud, MercHookContext *c)
+{
+    (void)ud;
+    uint32_t m = c->ecx, entries = 0, cap = 0, count = 0;
+    uint8_t locked = 0;
+    if (!m) return;
+    host->read_guest(host->context, m + PATHS_LOCKED, &locked, 1);
+    host->read_guest(host->context, m + PATHS_ENTRIES, &entries, 4);
+    host->read_guest(host->context, m + PATHS_CAPACITY, &cap, 4);
+    host->read_guest(host->context, m + PATHS_COUNT, &count, 4);
+    if (locked || !entries || !cap || count < cap || cap >= PATHS_MOST) return;
+    uint32_t grown = cap * 2;
+    MercGuestCall call;
+    uint32_t args[3] = {grown * 4, 0, GAME_ALLOC_TAG};
+    char msg[200];
+    if (!guest(GAME_ALLOC, 0, 3, args, &call) || !call.eax) {
+        snprintf(msg, sizeof(msg), "paths: the game's path list is full at %u and there's no memory to grow it; "
+                 "paths loaded from now on won't be found", cap);
+        host->log(host->context, msg);
+        return;
+    }
+    uint32_t *copy = (uint32_t *)calloc(grown, 4);
+    if (!copy) return;
+    host->read_guest(host->context, entries, copy, count * 4);
+    host->write_guest(host->context, call.eax, copy, grown * 4);
+    free(copy);
+    host->write_guest(host->context, m + PATHS_ENTRIES, &call.eax, 4);
+    host->write_guest(host->context, m + PATHS_CAPACITY, &grown, 4);
+    snprintf(msg, sizeof(msg), "paths: the game's path list was full at %u paths (retail holds 1,024; the next "
+             "one would have been dropped), grown to %u", count, grown);
+    host->log(host->context, msg);
+}
+
 static void MERC_PLUGIN_CALL spawn_after(void *ud, MercHookContext *c)
 {
     (void)ud;
@@ -7200,6 +7250,9 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         h->log(h->context, "spawn hook unavailable (run port-hooks); recent spawns won't show");
     if (!h->hook_guest(h->context, MF_FN_LuaScript_RegisterCommands, NULL, script_loaded, NULL))
         h->log(h->context, "script hook unavailable (run port-hooks); the Lua console can't find scripts");
+    if (!h->hook_guest(h->context, MF_FN_PathManager_AddPath, path_add_before, NULL, NULL))
+        h->log(h->context, "path list hook unavailable (run port-hooks); past 1,024 paths in the loaded layers, "
+                           "the rest are dropped (PathMove and Patrol don't find them)");
     if (!h->hook_guest(h->context, MF_FN_World_CreateBorderWalls, border_before, NULL, NULL))
         h->log(h->context, "world border hook unavailable (run port-hooks); maps bigger than 512 cells keep "
                            "retail's walls at +-2048 m");

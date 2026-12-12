@@ -5,11 +5,11 @@
  },
  "counts": {
   "functions_in_analysis": 13982,
-  "named": 717,
+  "named": 718,
   "with_file": 1500,
   "file_direct": 224,
   "lua_commands": 360,
-  "manual": 184,
+  "manual": 185,
   "globals": 35,
   "structures": 10,
   "derived": 135
@@ -10298,8 +10298,16 @@
   },
   {
    "address": "0x001247F0",
+   "names": [
+    "PathManager_AddPath"
+   ],
+   "evidence": [
+    "retail code: on g_PathManager (0x1251B0's per-path load, via 0x124850): returns at once when +0x1010 is set or the count (+0x100C) has reached the capacity (+0x1008); else stores the path at +0x1004[count], counts it and, when +0x1011 (sorted) is set, sorts the list (0x221FD0) for the binary search. 0x122DC0 sets the list up on the first user: the 1,024-entry array inside the manager (+4), +0x1004 pointing at it, capacity 0x400, count 0; the last user clears them"
+   ],
    "file": "RsPath.cpp",
-   "file_evidence": "between"
+   "file_evidence": "between",
+   "notes": "The list holds at most 1,024 paths in all the loaded layers; one more is dropped without a word, so PathManager_FindPath never finds it (Gaza's map loads about 1,050 before a mission layer: none of the mission's paths existed). Foundry Console grows the list here when it's full.",
+   "signature": "void __thiscall PathManager_AddPath(PathManager *this, Path *path)"
   },
   {
    "address": "0x00124850",

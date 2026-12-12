@@ -26,6 +26,15 @@ PATH_TABLE = 2048
 
 MAP_PATH_ROOM = 200
 
+# 0.519: the same register method first puts each path in g_PathManager's list
+# (PathManager_AddPath 0x1247F0), which the game looks paths up in
+# (PathManager_FindPath: PathMove, Patrol, Utility_GetDistantSpawnPointOnPath).
+# It holds 1,024 (an array inside the manager, set up by 0x122DC0), and a path
+# past that is dropped without a word: Gaza's map loads 1,043, so no mission
+# path existed and nothing drove. Foundry Console grows the list when it's
+# full (its PathManager_AddPath hook); without it, keep a map under this.
+PATH_LIST = 1024
+
 PATH = name_hash("path")
 
 def _path_names(data, layer):
@@ -168,6 +177,12 @@ def _check_map_paths(data, result):
                              f"dozen; retail's busiest town has 56)")
         if total:
             result.changes.append(f"map {name}: loads {total} paths of the game's {PATH_TABLE - 1} ({parts})")
+        if total > PATH_LIST - MAP_PATH_ROOM:
+            result.warnings.append(
+                f"map {name}: {total} paths at load; the game's path list holds {PATH_LIST} and drops the rest "
+                f"without a word (PathMove, Patrol and drive-ins don't find them: missions' paths load last, so "
+                f"theirs go first). Foundry Console grows the list (0.519 with the port's hook); without it, "
+                f"keep the map under {PATH_LIST - MAP_PATH_ROOM}")
         if total > PATH_TABLE - 1 - MAP_PATH_ROOM:
             _risk(result, f"map {name}: {total} paths leave under {MAP_PATH_ROOM} for missions' layers "
                                    f"(the game hangs at {PATH_TABLE})")
