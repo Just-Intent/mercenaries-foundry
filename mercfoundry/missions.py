@@ -2562,7 +2562,7 @@ local d, why, wx, wz, px, pz = Foundry_Sees(a, 'player0', n.metres, 120, 4, 1, t
 if d then
 foundry_Note('spotted: ' .. foundry_Name(a) .. ' saw the player at ' .. foundry_Tenths(d) .. ' m (' .. tostring(why)
              .. '), he at (' .. foundry_Tenths(wx) .. ', ' .. foundry_Tenths(wz) .. '), the player at ('
-             .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. ')')
+             .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. ')' .. foundry_SeesCheck(a, wx, wz))
 foundry_NearHit(i)
 break
 elseif why then      -- (nothing beyond the metres)
@@ -5704,6 +5704,15 @@ end
 end
 return out
 end
+-- 0.524: what Actor_GetPosition gives the watcher, against Foundry_Sees's
+-- read (Gaza's The Informants: before the fix it read about (z, 0))
+function foundry_SeesCheck(a, wx, wz)
+local x, y, z = Actor_GetPosition(a)
+if not x or not wx then return '' end
+local e = foundry_Root((x - wx) * (x - wx) + (z - wz) * (z - wz))
+return '; Actor_GetPosition (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. ')'
+       .. ((e > 2) and (', MISMATCH ' .. foundry_Tenths(e) .. ' m') or '')
+end
 -- one of them sees him (with a clear line), else the faction observes him
 function foundry_GuardSees(a, tGuards)
 if Foundry_Sees then
@@ -5712,6 +5721,7 @@ local d, why, wx, wz, px, pz = Foundry_Sees(g, 'player0', a.gsee, 120, 4, 1, tru
 if d then
 return g, foundry_Tenths(d) .. ' m, ' .. tostring(why) .. ', he at (' .. foundry_Tenths(wx) .. ', '
              .. foundry_Tenths(wz) .. '), the player at (' .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. ')'
+             .. foundry_SeesCheck(g, wx, wz)
 end
 end
 return nil

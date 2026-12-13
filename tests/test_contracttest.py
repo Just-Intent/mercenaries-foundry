@@ -1018,7 +1018,7 @@ class RetailMechanicsTests(unittest.TestCase):
         steps = " | ".join(g.notes)
         for s in ("trespass: idf_ground guarded by allies's people within 60 m of the player",
                   "trespass: idf_ground: warned by guard1 (5 m, in the 120 degree cone, line clear, he at (0, 0), "
-                  "the player at (5, 0)); 4 s to leave, 2 guards",
+                  "the player at (5, 0); Actor_GetPosition (0, 0)); 4 s to leave, 2 guards",
                   "trespass: idf_ground: hostile while inside (still in 4 s after the warning)",
                   "trespass: idf_ground: hostile while inside, 2 guards attacking (2 new)",
                   "trespass: idf_ground: stood down (left, out 2 s), 2 guards back to their own"):

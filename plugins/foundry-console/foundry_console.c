@@ -5314,8 +5314,10 @@ static int MERC_PLUGIN_CALL cmd_player_hit(void *ud, uint32_t L)
         push_number(L, (double)ring[0]);
         return 1;
     }
-    uint32_t actor = 0, since = 0;
-    if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) actor = c.eax;
+    uint32_t actor = 0, since = 0, obj = 0;
+    /* 0.524: the ring holds actors (the port's victim); Lua_ArgActor gives the object */
+    if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) obj = c.eax;
+    if (obj) host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4);
     if (top >= 2) {
         uint32_t a2[2] = {L, 2};
         if (guest(MF_FN_Lua_ArgNumber, 0, 2, a2, &c) && c.st0 > 0) since = (uint32_t)c.st0;
@@ -5385,19 +5387,22 @@ static int sight_clear(const float *from, const float *to, float *hit)
  * counts ("in the cone, line clear", "within 4 m"), the watcher's x, z and
  * the target's x, z; nothing when not seen, or with `why` asked for (a 7th
  * argument true) nil and why not (within the metres only). */
-static int sees_actor(uint32_t L, int i, uint32_t *out)
+/* 0.524: Lua_ArgActor gives the world object (World_ObjectFromHandle), not
+ * the actor: before, its own +0xD0..+0xE8 were read as the actor's matrix
+ * (Gaza's The Informants: a guard 123 m off "saw" the player at 1.2 m, both
+ * read at about (their z, 0)). Now the actor (object +0x24; none for a plain
+ * object: only actors count) and the object's own position (+8) to check it. */
+static int sees_actor(uint32_t L, int i, uint32_t *out, float *objpos)
 {
     MercGuestCall c;
-    uint32_t args[2] = {L, (uint32_t)i};
+    uint32_t args[2] = {L, (uint32_t)i}, obj = 0;
     *out = 0;
-    if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) *out = c.eax;
-    if (!*out) return 0;
-    uint32_t flags = 0;
-    /* an actor's object (+8): World_ObjectFromHandle's flags (+0x30 bits 0 and 2) */
-    uint32_t obj = 0;
-    host->read_guest(host->context, *out + 8u, &obj, 4);
-    if (obj && host->read_guest(host->context, obj + 0x30u, &flags, 4) && (flags & 5u) != 5u) return 0;
-    return 1;
+    if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) obj = c.eax;
+    if (!obj) return 0;
+    uint16_t flags = 0;
+    if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_flags, &flags, 2) || (flags & 5u) != 1u) return 0;
+    if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, out, 4) || !*out) return 0;
+    return host->read_guest(host->context, obj + MF_OFF_WorldObject_position, objpos, 12) ? 1 : 0;
 }
 
 static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
@@ -5405,10 +5410,11 @@ static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
     (void)ud;
     MercGuestCall c;
     uint32_t args[2] = {L, 1}, who[2] = {0, 0};
+    float op[2][3];
     const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
     if (top < 2) return 0;
     for (int i = 0; i < 2; i++)
-        if (!sees_actor(L, i + 1, &who[i])) return 0;
+        if (!sees_actor(L, i + 1, &who[i], op[i])) return 0;
     double v[3] = {25, 120, 4};
     for (int i = 0; i < 3 && i + 3 <= top; i++) {
         args[1] = (uint32_t)(i + 3);
@@ -5427,11 +5433,24 @@ static int MERC_PLUGIN_CALL cmd_sees(void *ud, uint32_t L)
     if (!host->read_guest(host->context, who[0] + 0xD0u, m, 0x1C) ||
         !host->read_guest(host->context, who[1] + 0xE0u, tp, 0xC)) return 0;
     const double dx = (double)tp[0] - m[4], dz = (double)tp[2] - m[6], d = sqrt(dx * dx + dz * dz);
+    /* 0.524: the actor's position (+0xE0) against its object's (+8); apart
+     * over 2 m, the close rule doesn't count (the cone and the line still do) */
+    const double e0 = hypot((double)m[4] - op[0][0], (double)m[6] - op[0][2]),
+                 e1 = hypot((double)tp[0] - op[1][0], (double)tp[2] - op[1][2]);
+    const int disagree = e0 > 2.0 || e1 > 2.0;
+    static unsigned said_disagree;
+    if (disagree && said_disagree < 40u) {
+        char line[200];
+        said_disagree++;
+        snprintf(line, sizeof(line), "sees: positions disagree: watcher %.1f, %.1f (its object %.1f, %.1f), target %.1f, %.1f "
+                 "(its object %.1f, %.1f): no close rule", m[4], m[6], op[0][0], op[0][2], tp[0], tp[2], op[1][0], op[1][2]);
+        host->log(host->context, line);
+    }
     char why[120];
     #define SEES_NO(...) do { if (!why_not) return 0; snprintf(why, sizeof(why), __VA_ARGS__); \
         lua_call(MF_FN_lua_pushnil, 1, &L); push_text(L, why); return 2; } while (0)
     if (!(d <= v[0])) return 0;          /* beyond the metres: nothing, why asked or not */
-    if (d > v[2]) {
+    if (d > v[2] || disagree) {
         const double fx = -(double)m[0], fz = -(double)m[2], fl = sqrt(fx * fx + fz * fz);
         if (!(fl > 1e-6) || d < 1e-6) SEES_NO("no facing");
         const double cosang = (fx * dx + fz * dz) / (fl * d);
@@ -5521,16 +5540,17 @@ static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
     args[1] = 2;
     if (!guest(MF_FN_Lua_ArgActor, 0, 2, args, &c) || !c.eax)
         return look_fail(L, "the target is not an actor (a person or vehicle; a placed marker isn't one)");
-    const uint32_t target = c.eax;
+    const uint32_t target = c.eax;     /* 0.524: the world object (Lua_ArgActor), not the actor */
     double v[2] = {9.0, 0.977};
     for (int i = 0; i < 2 && i + 3 <= top; i++) {
         args[1] = (uint32_t)(i + 3);
         if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 > 0) v[i] = c.st0;
     }
-    uint32_t rec = 0, handle = 0;
-    if (!host->read_guest(host->context, target + 8u, &rec, 4) || !rec ||
-        !host->read_guest(host->context, rec + 0x28u, &handle, 4) || !handle)
-        return look_fail(L, "the target has no object handle (actor +8, +0x28)");
+    uint32_t handle = 0, target_actor = 0;
+    if (!host->read_guest(host->context, target + MF_OFF_WorldObject_actor, &target_actor, 4) || !target_actor)
+        return look_fail(L, "the target is not an actor (a person or vehicle; a placed marker isn't one)");
+    if (!host->read_guest(host->context, target + MF_OFF_WorldObject_handle, &handle, 4) || !handle)
+        return look_fail(L, "the target has no object handle (object +0x28)");
     uint32_t scratch, size;
     if (!host->guest_scratch(host->context, &scratch, &size) || size < 64) return look_fail(L, "no scratch memory");
     const uint32_t record[5] = {0x2E5550u, 8u, handle, 0u, 0u};
