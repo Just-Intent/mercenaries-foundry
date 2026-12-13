@@ -2440,7 +2440,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
     # 0.512: "remove" entries wait until the player can't see them go (the
     # Foundry Console plugin's Foundry_RemoveUnseen; without it, at once):
     # names, or {"targets": [...], "when": "unseen" (default) | "now",
-    # "near": 25, "far": 80}
+    # "near": 25, "far": 80, "max_wait": seconds (0.535: gone then, seen or not)}
     removes = []
     if not isinstance(doc.get("remove") or [], list):
         raise ValueError("\"remove\" is a list of names, or of {\"targets\": [names], \"when\": \"unseen\" | \"now\"}")
@@ -2456,8 +2456,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         near, far = r.get("near", 25), r.get("far", 80)
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (near, far)) or not 0 <= near <= far <= 500:
             raise ValueError("\"remove\": \"near\" and \"far\" are metres, near up to far (at most 500)")
+        most = r.get("max_wait", 0)
+        if not isinstance(most, (int, float)) or isinstance(most, bool) or not 0 <= most <= 3600:
+            raise ValueError("\"remove\": \"max_wait\" is seconds after the contract completes (1 to 3600): removed then even in the player's sight")
         for n in r["targets"]:
-            removes.append(f"{{ {_lua_str(n)}, {'true' if when == 'unseen' else 'false'}, {float(near):g}, {float(far):g} }}")
+            removes.append(f"{{ {_lua_str(n)}, {'true' if when == 'unseen' else 'false'}, {float(near):g}, {float(far):g}, {float(most):g} }}")
     loads ="".join(f"Utility_ReadLevelFile({_lua_str(n)})   -- its squads or zones\n" for n in layers)
     start = doc.get("start") or {}
     if start.get("position"):     # where the player begins (on foot, as retail missions move the player)
@@ -4522,6 +4525,36 @@ end
 -- Each "deliver" captive in its zone now counts; true while any such
 -- objective is still open. Also run as the contract finishes, so a captive
 -- riding in with the player as the last objective ends it isn't missed.
+tFoundryExitWatch = {{}}
+bFoundryExitTick = false
+function foundry_ExitTick()
+bFoundryExitTick = false
+local more = false
+for a, w in pairs(tFoundryExitWatch) do
+if not Utility_DoesActorExist(a) or not Actor_IsAlive(a) then
+tFoundryExitWatch[a] = nil
+elseif not Ai_IsPassenger(a) then
+local x, y, z = Actor_GetPosition(a)
+foundry_Note(w.name .. ': ' .. a .. ' out of the vehicle at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. ') after '
+.. w.tries .. (w.tries == 1 and ' try' or ' tries'))
+tFoundryExitWatch[a] = nil
+elseif w.tries >= 15 then
+foundry_Note(w.name .. ': ' .. a .. ' WARNING: still aboard after 15 tries (Exit, kicked out); the remove list or the end of the contract takes it from here')
+tFoundryExitWatch[a] = nil
+else
+local v = Utility_GetActorsVehicle(a)
+local sp = Actor_GetVelocity and v and Actor_GetVelocity(v)
+w.tries = w.tries + 1
+Ai_CommandClearAll(a)
+Ai_Command(a, 'Exit', 'hiPri')
+if v and ActorVehicle_KickoutPassenger then ActorVehicle_KickoutPassenger(v, a) end
+foundry_Note(w.name .. ': ' .. a .. ' still aboard (try ' .. w.tries .. ': Exit and kicked out, vehicle speed '
+.. (sp and foundry_Tenths(sp) or '?') .. ' m/s)')
+more = true
+end
+end
+if more and not bFoundryOver then bFoundryExitTick = true Event_RelativeTimer('foundry_ExitTick', 'b', 2.0) end
+end
 function foundry_DeliverSweep()
 local waiting = false
 for k, o in pairs(tFoundryActive) do
@@ -4536,8 +4569,12 @@ if Utility_DoesActorExist(a) and Ai_IsPassenger(a) then
 -- 0.526: delivered: out of the player's vehicle, as retail's deliveries
 -- (Gaza's The Informants: the officer rode along after it, never removed)
 Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'Exit', 'hiPri')
+Ai_Command(a, 'Exit', 'hiPri')
 foundry_Note(o.name .. ': ' .. a .. ' delivered: told to get out of the vehicle')
+-- 0.535: and again every 2 s, kicked out from the second try (Ace of
+-- Clubs, sw_china20: the subdued officer never got out on Exit)
+tFoundryExitWatch[a] = {{ tries = 1, name = o.name }}
+if not bFoundryExitTick then bFoundryExitTick = true Event_RelativeTimer('foundry_ExitTick', 'b', 2.0) end
 end
 end
 end
@@ -4835,8 +4872,9 @@ for i, s in ipairs(tFoundryDeleteMails) do Mail_Delete(s) end
 for i, r in ipairs(tFoundryRemove) do
 local s = r[1]
 if Utility_DoesActorExist(s) then
-if r[2] and Foundry_RemoveUnseen and Foundry_RemoveUnseen(s, r[3], r[4]) then
-foundry_Note('remove: ' .. s .. ' to go once the player cannot see it (within ' .. r[3] .. ' m, or ' .. r[4] .. ' m in sight, it waits)')
+if r[2] and Foundry_RemoveUnseen and Foundry_RemoveUnseen(s, r[3], r[4], r[5]) then
+foundry_Note('remove: ' .. s .. ' to go once the player cannot see it (within ' .. r[3] .. ' m, or ' .. r[4] .. ' m in sight, it waits'
+.. (r[5] > 0 and ('; ' .. r[5] .. ' s at most') or '') .. ')')
 else
 Objective_Remove(s) Actor_Remove(s)
 foundry_Note('remove: ' .. s .. ' removed now' .. (r[2] and ' (no Foundry Console plugin to wait until unseen)' or ''))

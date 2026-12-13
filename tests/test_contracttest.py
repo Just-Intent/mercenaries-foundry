@@ -1319,6 +1319,26 @@ class RetailMechanicsTests(unittest.TestCase):
             build(dict(doc, actions=[{"when": "done:1 after starts:2", "do": "lose", "objective": 4}]),
                   squads={"enc:Guards": ["guard1"]})
 
+    def test_delivered_captive_gets_out(self):
+        """0.535: a delivered captive is told to get out every 2 s, kicked out
+        from the second try, and its getting out logged (Ace of Clubs)."""
+        doc = {"objectives": [{"type": "subdue", "text": "Grab him", "targets": ["officer"], "deliver": "home"},
+                              {"type": "goto", "text": "Leave", "zone": "lz"}]}
+        scripts, world = build(doc)
+        world.actors |= {"officer"}
+        world.zones |= {"lz", "home"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("foundry1: officer delivered: told to get out of the vehicle", steps)
+        self.assertIn("foundry1: officer out of the vehicle at (", steps)
+        self.assertIn(") after 1 try", steps)
+        # "remove": "max_wait" goes to the plugin; refused outside 0..3600
+        src = build(dict(doc, remove=[{"targets": ["officer"], "max_wait": 15}]))[0][name_hash("sw_sk30")]
+        self.assertIn("{ 'officer', true, 25, 80, 15 }", src)
+        with self.assertRaises(ValueError):
+            build(dict(doc, remove=[{"targets": ["officer"], "max_wait": -1}]))
+
     def test_escape_aboard(self):
         """0.504: "aboard": only while in that vehicle; free and aboard fails."""
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
