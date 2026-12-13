@@ -279,7 +279,12 @@ The generated script also handles:
     60 to 120 m back (a road it drove; the route kept every 2 s, 3 minutes) and follows from there. Log: "follow: <v>
     following <t> at <m> m (...)", "parked at <m> m from <t> (<t> at <s> m/s)", "resuming (<t> <m> m off)",
     "follow given again: standing <m> m from <t> for 5 s | the player got in a vehicle | got out", "caught up: <m> m
-    behind <t>, put on its route at (x, z), <m> m back", "LOST: gone from the world (despawned or removed) | destroyed".
+    behind <t>, put on its route at (x, z), <m> m back (checked in 1 s)", "LOST: gone from the world (despawned or removed) | destroyed".
+    0.527: a catch-up is checked 1 s later, "caught up and held" or "caught up but did NOT hold (<k>): back at (x, z), ...";
+    one that didn't hold waits 5, 10, 20 s before the next try, put nearer (40 to 80, then 25 to 60 m back), and after 4
+    there are no more (a car's Actor_SetPosition moves the actor, not its physics body, so a driven one can spring back).
+    A follower coming in fast parks up to 15 m sooner ("parked early") and resumes only once the target is 10 m further
+    than where it parked.
     Editor: the follow order's Vehicles park round it, ring, resume and bring-up distances.
   - `board`: `Ai_CommandQueue(..., 'Operate', "vehicle", "seat")`, `"seat"` `passenger` (default), `driver` or `gunner` (retail's way into a vehicle); `exit`: `Ai_Command(..., 'Exit')`.
   - `strike`: each target blown up in turn (`Actor_KillWithMortar`: the explosion, then it's destroyed), `"spacing"` seconds apart (default 1), after the order's `"delay"`.

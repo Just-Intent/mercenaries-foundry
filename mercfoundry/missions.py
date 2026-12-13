@@ -5344,6 +5344,12 @@ end
 -- given again, as is one when the player gets in or out of a vehicle; past
 -- "catch" m it's put on the target's own route (where it was 60 to 120 m back,
 -- a road it drove) and follows from there. Every change logged with its cause.
+-- 0.527: a catch-up is checked 1 s on; one that didn't hold (back where it
+-- was) waits 5, 10, 20 s before the next, put nearer (40 to 80, then 25 to
+-- 60 m back), and after 4 there are none. A car's Actor_SetPosition moves its
+-- actor, not its physics body (vtable +0x98 gives none for it), so a driven
+-- one may spring back. Coming in fast it parks sooner, and resumes only once
+-- the target is 10 m further than where it parked.
 tFoundryFollows = tFoundryFollows or {}
 tFoundryCrumbs = tFoundryCrumbs or {}
 function foundry_FollowStart(o, v, j)
@@ -5444,26 +5450,69 @@ local d = foundry_FollowDist(x, z, tx, tz)
 local c = tFoundryCrumbs[f.t]
 local tspeed = c and c.speed or 0
 local pveh = foundry_FollowVehicle(f.t)
-if f.state == 'parked' then
-if d > f.o.resume then foundry_FollowGo(v, f, 'resuming (' .. f.t .. ' ' .. foundry_Tenths(d) .. ' m off)') end
-elseif tspeed < 2 and d <= f.dist + 8 then
+-- its own speed (0.527: coming in fast it parks sooner, up to 15 m further
+-- out, so it brakes short of the target rather than into it)
+local vs = Actor_GetVelocity and Actor_GetVelocity(v) or 0
+if type(vs) ~= 'number' then vs = 0 end
+local early = vs
+if early > 15 then early = 15 end
+if f.wait and f.wait > 0 then f.wait = f.wait - 1 end
+if f.put then
+-- 0.527: a catch-up checked 1 s on (The Exchange: put on the route, it was
+-- back where it stuck within a second, and put there again every second)
+local pd = foundry_FollowDist(x, z, f.put[1], f.put[3])
+if pd <= 15 then
+f.fails = 0
+foundry_Note('follow: ' .. v .. ' caught up and held: at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. '), '
+             .. foundry_Tenths(pd) .. ' m from where it was put, ' .. foundry_Tenths(d) .. ' m from ' .. f.t)
+else
+f.fails = (f.fails or 0) + 1
+local wait = 5
+for k = 2, f.fails do wait = wait * 2 end
+if wait > 60 then wait = 60 end
+f.wait = wait
+local why = 'next try in ' .. wait .. ' s, nearer ' .. f.t
+if f.fails >= 4 then f.nocatch = true why = 'no more catch-ups for it (it has to drive)' end
+foundry_Note('follow: ' .. v .. ' caught up but did NOT hold (' .. f.fails .. '): back at (' .. foundry_Tenths(x) .. ', '
+             .. foundry_Tenths(z) .. '), ' .. foundry_Tenths(pd) .. ' m from where it was put ('
+             .. foundry_Tenths(f.put[1]) .. ', ' .. foundry_Tenths(f.put[3]) .. ') 1 s before, '
+             .. foundry_Tenths(Utility_GetDistanceBetweenActors(v, 'player0')) .. ' m from the player'
+             .. (Actor_IsDormant and Actor_IsDormant(v) and ', dormant' or '') .. '; ' .. why)
+foundry_FollowGo(v, f, 'follow given again where it stands (' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ')')
+end
+f.put = nil
+elseif f.state == 'parked' then
+if d > f.o.resume and d > (f.parkd or 0) + 10 then
+foundry_FollowGo(v, f, 'resuming (' .. f.t .. ' ' .. foundry_Tenths(d) .. ' m off)')
+end
+elseif tspeed < 2 and d <= f.dist + 8 + early then
 Ai_CommandClearAll(v)
 Ai_Anchor(v, 3, 1)
-f.state = 'parked'
+f.state, f.parkd = 'parked', d
 foundry_Note('follow: ' .. v .. ' parked at ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (' .. f.t .. ' at '
-             .. foundry_Tenths(tspeed) .. ' m/s)')
-elseif f.o.catch > 0 and d > f.o.catch then
--- brought up on the target's route, 60 to 120 m back (the newest such point)
-local put = foundry_CrumbBack(f.t, 60, 120)
+             .. foundry_Tenths(tspeed) .. ' m/s' .. (d > f.dist + 8 and (', it at ' .. foundry_Tenths(vs) .. ' m/s: parked early') or '')
+             .. ')')
+elseif f.o.catch > 0 and d > f.o.catch and not f.nocatch and not (f.wait and f.wait > 0) then
+-- brought up on the target's route, 60 to 120 m back (the newest such point);
+-- after a try that didn't hold, nearer: 40 to 80, then 25 to 60
+local lo, hi = 60, 120
+if (f.fails or 0) == 1 then lo, hi = 40, 80 elseif (f.fails or 0) >= 2 then lo, hi = 25, 60 end
+local put = foundry_CrumbBack(f.t, lo, hi)
 if put then
+Ai_CommandClearAll(v)
 Actor_SetPosition(v, put[1], put[2] + 0.5, put[3])
+if Actor_GetYaw and Actor_SetYaw then
+local yaw = Actor_GetYaw(f.t)
+if yaw then Actor_SetYaw(v, yaw) end
+end
+f.put = put
 foundry_FollowGo(v, f, 'caught up: ' .. foundry_Tenths(d) .. ' m behind ' .. f.t .. ', put on its route at ('
                  .. foundry_Tenths(put[1]) .. ', ' .. foundry_Tenths(put[3]) .. '), '
-                 .. foundry_Tenths(foundry_FollowDist(put[1], put[3], tx, tz)) .. ' m back')
+                 .. foundry_Tenths(foundry_FollowDist(put[1], put[3], tx, tz)) .. ' m back (checked in 1 s)')
 elseif not f.nocrumb then
 f.nocrumb = true
 foundry_Note('follow: ' .. v .. ' ' .. foundry_Tenths(d) .. ' m behind ' .. f.t
-             .. ', no point of its route 60 to 120 m back yet (it has to drive there first)')
+             .. ', no point of its route ' .. lo .. ' to ' .. hi .. ' m back yet (it has to drive there first)')
 end
 else
 f.nocrumb = nil

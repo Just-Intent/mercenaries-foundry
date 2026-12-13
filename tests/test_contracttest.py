@@ -1187,7 +1187,23 @@ class RetailMechanicsTests(unittest.TestCase):
                   "follow: jeep1 follow given again: standing 142 m from transport for 5 s",
                   "follow: jeep1 caught up: "):
             self.assertIn(s, steps)
-        self.assertIn("m back", steps.split("follow: jeep1 caught up: ")[1].split(" | ")[0])
+        self.assertIn("m back (checked in 1 s)", steps.split("follow: jeep1 caught up: ")[1].split(" | ")[0])
+        self.assertIn("follow: jeep1 caught up and held: ", steps)
+        # 0.527: a catch-up that springs back is logged, waited on and tried nearer, 4 at most
+        g.notes.clear()
+        n_puts = 0
+        for k in range(120):
+            g.positions["jeep1"] = (-500.0, 0.0, 0.0)    # stuck: every put springs back
+            g.positions["transport"] = (390.0 + k * 0.1, 0.0, 0.0)
+            g.advance(1)
+        steps = " | ".join(g.notes)
+        n_puts = steps.count("follow: jeep1 caught up: ")
+        self.assertEqual(steps.count("follow: jeep1 caught up but did NOT hold ("), 4, steps)
+        self.assertEqual(n_puts, 4)
+        self.assertIn("1 s before, ", steps)
+        self.assertIn("; next try in 5 s, nearer transport", steps)
+        self.assertIn("; next try in 20 s, nearer transport", steps)
+        self.assertIn("; no more catch-ups for it (it has to drive)", steps)
         g.removed.add("moto1")
         g.advance(2)
         self.assertIn("follow: moto1 LOST: gone from the world (despawned or removed)", " | ".join(g.notes))
