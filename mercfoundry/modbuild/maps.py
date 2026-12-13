@@ -431,6 +431,15 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
         from ..missions import map_mission_lua
         start, funcs = map_mission_lua(name.lower(), hq, back=back)
         lines += start
+        if deck:
+            # 0.528: a contract here shows the number cards too (free roam
+            # armed them; a contract's load didn't, so their blips were gone)
+            lines += ["if not bFoundryDeckArmed then",
+                      "Utility_LoadUtilityScript('foundry_deck')",
+                      f"foundry_DeckEnter({_lua_str(name.lower())})",
+                      f"foundry_DeckArm({_lua_str(name.lower())}, 'during contract ' .. tostring("
+                      "Utility_ReadStringFromScribbleMemory('full_mission_id')))",
+                      "end"]
     else:
         lines += hq
     for e in extra:

@@ -554,9 +554,13 @@ end
 -- objective and its events are made when the card wakes and taken away when
 -- it goes dormant, never kept on a dormant actor. Looked for every 5 s while
 -- free roam lasts (an actor that comes back is a new one to watch).
-function foundry_DeckArm(m)
+-- 0.528: during a contract too, as retail's gameflow_LoadLayers (SetupChapter
+-- runs on every level load, a contract's too); before, only free roam armed
+-- them and a contract on the map showed no number cards. why: logged.
+function foundry_DeckArm(m, why)
 local d = tFoundryDecks[m]
 if not d then return end
+bFoundryDeckArmed = true
 sFoundryDeckMap = m
 Utility_LoadUtilityScript('mission_objective')
 Utility_LoadUtilityScript('mission_objectiveverify')
@@ -574,6 +578,28 @@ tFoundryDeckLoaded[c.layer] = 1
 Utility_ReadLevelFile(c.layer)
 end
 end
+if Foundry_Log then
+local n, loaded = 0, 0
+for i, c in ipairs(d.cards) do
+if not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and not foundry_DeckOver(c) then n = n + 1 end
+end
+for k, v in pairs(tFoundryDeckLoaded) do loaded = loaded + 1 end
+Foundry_Log('deck: ' .. m .. ' number cards armed (' .. (why or 'free roam') .. '): ' .. n .. ' at large, '
+            .. loaded .. ' card layers loaded; each marked when it wakes')
+end
+-- armed again this load (free roam after a contract closed): a card awake
+-- keeps its watch, so its marker is drawn again (a contract's close may have
+-- cleared the objectives)
+for i, c in ipairs(d.cards) do
+if c.awake and Utility_DoesActorExist(c.actor) and not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') then
+if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
+if c.hNear then Event_CancelEvent(c.hNear) c.hNear = nil end
+mission_RemoveObjective('foundry_deck_' .. c.suit .. c.rank)
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker again (' .. (why or 'free roam') .. ')') end
+c.known = nil
+foundry_DeckObjective(c.suit, c)
+end
+end
 if hFoundryDeckTimer then Event_CancelEvent(hFoundryDeckTimer) end
 foundry_DeckLook()
 end
@@ -589,7 +615,7 @@ for i, c in ipairs(d.cards) do
 if foundry_DeckOver(c) and Utility_DoesActorExist(c.actor) then
 -- (its layer was loaded before the act ended: it goes now, its marker with it)
 if c.hWake then Event_CancelEvent(c.hWake) c.hWake = nil end
-foundry_DeckSleep(c)
+foundry_DeckSleep(c, 'its act is over')
 Actor_Remove(c.actor)
 elseif not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and Utility_DoesActorExist(c.actor) then
 local iActor = Utility_GetActorAsInt(c.actor)
@@ -610,14 +636,15 @@ if not c then return end
 c.hWake = nil
 if Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') then return end   -- verified meanwhile
 if bDormant then
-foundry_DeckSleep(c)
+foundry_DeckSleep(c, 'dormant (far from the player)')
 else
 c.awake = 1
 foundry_DeckObjective(c.suit, c)
 end
 c.hWake = Event_ActorIsDormant('foundry_DeckWake', 'b', c.actor, not bDormant)
 end
-function foundry_DeckSleep(c)
+function foundry_DeckSleep(c, why)
+if c.awake and Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker off: ' .. (why or '?')) end
 c.awake = nil
 c.known = nil
 if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
@@ -627,6 +654,11 @@ end
 function foundry_DeckObjective(suit, c)
 local caption = Utility_GetStringById('cards.' .. suit .. '.' .. c.rank .. '.Name')
 local bKnown = Utility_ReadNumberFromScribbleMemory(suit .. c.rank .. 'identified') == 1
+if Foundry_Log then
+Foundry_Log('deck: ' .. suit .. c.rank .. ' marker on: awake, '
+            .. (bKnown and 'identified (on the map, PDA and in the world)' or 'not identified yet (blip hidden until seen)')
+            .. (Utility_ReadNumberFromScribbleMemory('mission_accepted') and ', during a contract' or ', free roam'))
+end
 mission_ObjectiveVerify{{
 objectiveName = 'foundry_deck_' .. suit .. c.rank,
 callbackFunc = foundry_DeckVerified,
@@ -666,6 +698,7 @@ c.known = 1
 if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
 if c.hNear then Event_CancelEvent(c.hNear) c.hNear = nil end
 Utility_WriteNumberToScribbleMemory(c.suit .. c.rank .. 'identified', 1)
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker shown: identified') end
 mission_ModifyObjective{{ targets = {{ {{ actorName = c.actor, markInGPS = true, markInPDA = true, markInWorld = true }} }},
 bForceRemove = true, bForceRedraw = true }}
 if not Audio_IsFionaDialogPlaying() then Audio_PlayVoiceover('fio.xfio059') end
@@ -682,6 +715,7 @@ if c.hWake then Event_CancelEvent(c.hWake) c.hWake = nil end
 if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
 if c.hNear then Event_CancelEvent(c.hNear) c.hNear = nil end
 Utility_WriteStringToScribbleMemory(c.suit .. c.rank .. 'status', state)
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker off: verified (' .. state .. ')') end
 Utility_WriteStringToScribbleMemory('foundry_deck_' .. sFoundryDeckMap .. '_' .. c.suit .. c.rank .. 'status', state)
 foundry_DeckMeter(c.suit)
 -- his intel mail goes, as retail's (Mail_Delete('mail_cardinfo_' .. suit .. rank))
