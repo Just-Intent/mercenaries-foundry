@@ -240,6 +240,10 @@ The generated script also handles:
   3 vehicles marked, 1 to reach <zone>", "deliver: <name> reached <zone> (1 of 1); 2 of 3 alive", "deliver: <name>
   destroyed; 2 of 3 alive, 0 of 1 arrived", "deliver: <obj> lost: only 0 of 3 vehicles left, 1 needed", and a WARNING
   for one not in the world as it starts. JSON only (no editor fields yet).
+  0.539: `"landed": true` (with `"vehicle"`): an aircraft counts only once set down in the zone: under 1 m/s and within
+  3 m of the ground (the terrain, or the zone's own height, for a pad on a roof) for a second, looked at each half
+  second. Log: "deliver: <v> landed at <zone>, 4.2 m from the spot (0.3 m/s, 0.8 m up)", and every 5 s while it's in
+  the zone still flying "deliver: <v> in <zone> still flying (6.1 m/s, 12 m up): not landed yet".
 - `{"type": "subdue", "squad": ... or "targets": ...}`: capture alive (`mission_ObjectiveSubdue`); killing one fails a main objective and loses a bonus one. With `"extract": true` it's retail's extract verb instead (`mission_ObjectiveExtract`, as `nw_allies6`): done when they're flown out (`Event_ActorCaptured`). With `"deliver": <zone>` subduing isn't enough: the captive must be brought into the zone alive (carried, in a vehicle or dropped there); once he's down he's marked again, the zone is pointed at, and `"deliver_text"` is shown (default "Bring the prisoner to the marked area.", 0.404).
 - `{"type": "hold", "zone": ..., "seconds": 60}`: a clock counts down while the player is in the zone (`HUD_AddTrayDisplay`); leaving stops it, and it starts again from the top on coming back.
 - A `"verify"` objective with `"card": "J", "suit": "clubs"` (and `"bounty"`) is a Deck of 52 card, as a face card's contract: verified, it writes the card's state where the PDA reads it (and a new map's own deck's, `foundry_deck_<map>_*`, while that deck is shown), shows the verify screen, and pays `"bounty"` for a kill, double alive.

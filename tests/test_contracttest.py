@@ -1379,6 +1379,21 @@ class RetailMechanicsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build({"objectives": [dict({"type": "deliver", "text": "x", "zone": "square"}, **bad)]})
 
+    def test_deliver_landed(self):
+        """0.539: "landed": done only once the aircraft is set down in the zone."""
+        doc = {"objectives": [{"type": "deliver", "text": "Land it", "zone": "pad", "vehicle": "heli1", "landed": True}]}
+        scripts, world = build(doc)
+        world.actors |= {"heli1"}
+        world.zones |= {"pad"}
+        self.assertIn("landed = true }", scripts[name_hash("sw_sk30")])
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("deliver: heli1 landed at pad, ", steps)
+        self.assertIn("foundry1 done", steps)
+        with self.assertRaises(ValueError):
+            build({"objectives": [dict(doc["objectives"][0], landed="yes")]})
+
     def test_escape_aboard(self):
         """0.504: "aboard": only while in that vehicle; free and aboard fails."""
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

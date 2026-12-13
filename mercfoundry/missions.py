@@ -1886,8 +1886,12 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 row = (f"{{ {head}, targets = {{ {', '.join(_lua_str(v) for v in vehs)} }}, need = {need}, "
                        f"zone = {_lua_str(o['zone'])}{mark}, lost = {_lua_str(escort_lost_key(asset_id, i))} }}")
             else:
+                # 0.539: "landed": an aircraft counts only once set down in the zone
+                landed = o.get("landed", False)
+                if landed not in (True, False):
+                    raise ValueError(f"objective {i}: \"landed\" is true (done only once it's set down in the zone) or false")
                 row = (f"{{ {head}, vehicle = {_lua_str(o['vehicle'])}, zone = {_lua_str(o['zone'])}{mark}, "
-                       f"lost = {_lua_str(escort_lost_key(asset_id, i))} }}")
+                       f"lost = {_lua_str(escort_lost_key(asset_id, i))}{', landed = true' if landed else ''} }}")
         elif kind == "morale":
             # 0.431: retail's Kaesong meter (sw_sk1): it drains, foes killed raise it,
             # friends killed, foes getting into "zone" and the player away from
@@ -3678,7 +3682,15 @@ function foundry_Delivered(aActor, boundaryName)
 local id = Utility_GetActorAsInt(aActor)
 local o = tFoundryWatch[id]
 if not o or o.kind ~= 'deliver' or o.done or o.zone ~= boundaryName then return end
-if not o.targets then foundry_Done(o) return end
+if not o.targets then
+if o.landed then
+-- 0.539: in, but done only once set down (foundry_LandTick)
+if not o.landing then o.landing = true Event_RelativeTimer('foundry_LandTick', 'b', 0.5) end
+return
+end
+foundry_Done(o)
+return
+end
 -- 0.538: one of several
 if o.inZone[id] then return end
 o.inZone[id] = true
@@ -3689,6 +3701,45 @@ local alive = table.getn(o.targets) - o.lostn
 foundry_Note('deliver: ' .. a .. ' reached ' .. o.zone .. ' (' .. o.arrived .. ' of ' .. o.need .. '); '
 .. alive .. ' of ' .. table.getn(o.targets) .. ' alive')
 if o.arrived >= o.need then foundry_Done(o) end
+end
+-- 0.539: "landed": each half second while the objective runs, the aircraft
+-- in the zone, under 1 m/s and within 3 m of the ground (the terrain, or the
+-- zone's own height: a pad on a roof) for a second is landed. Entering, or
+-- hovering, while still flying is logged.
+function foundry_LandTick()
+local o
+for n, w in pairs(tFoundryActive) do if w.kind == 'deliver' and w.landed and w.landing and not w.done then o = w end end
+if not o or bFoundryOver then return end
+local v = o.vehicle
+if Utility_DoesActorExist(v) and Actor_IsAlive(v) and foundry_InZone(v, o.zone) then
+local x, y, z = Actor_GetPosition(v)
+local sp = Actor_GetVelocity and Actor_GetVelocity(v) or 0
+local g = Utility_GetTerrainHeightAtXZ and Utility_GetTerrainHeightAtXZ(x, z) or y
+local up = y - g
+if o.y and y - o.y < up then up = y - o.y end
+if up < 0 then up = 0 - up end
+if sp < 1 and up < 3 then
+o.still = (o.still or 0) + 1
+if o.still >= 2 then
+local d = 0
+if o.x then d = foundry_Root((x - o.x) * (x - o.x) + (z - o.z) * (z - o.z)) end
+foundry_Note('deliver: ' .. v .. ' landed at ' .. o.zone .. ', ' .. foundry_Tenths(d) .. ' m from the spot ('
+.. foundry_Tenths(sp) .. ' m/s, ' .. foundry_Tenths(up) .. ' m up)')
+foundry_Done(o)
+return
+end
+else
+o.still = 0
+if not o.flyLogged or Mission_GetTime() - o.flyLogged >= 5 then
+o.flyLogged = Mission_GetTime()
+foundry_Note('deliver: ' .. v .. ' in ' .. o.zone .. ' still flying (' .. foundry_Tenths(sp) .. ' m/s, '
+.. foundry_Tenths(up) .. ' m up): not landed yet')
+end
+end
+else
+o.still, o.flyLogged = 0, nil
+end
+Event_RelativeTimer('foundry_LandTick', 'b', 0.5)
 end
 -- 0.538: a vehicle of several destroyed: its marker off; failed only once
 -- too few are left to reach "need"
