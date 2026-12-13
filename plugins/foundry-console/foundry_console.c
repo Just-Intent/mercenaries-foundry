@@ -115,6 +115,7 @@ static void upright_update(double dt);
 static void hide_joints_update(void);
 static void hide_joints_publish(void);
 static void unseated_poll(double dt);
+static void traffic_watch_poll(double dt);
 static unsigned hidden_count;
 static void shop_level_reset(void);
 static int MERC_PLUGIN_CALL cmd_sample(void *ud, uint32_t L);
@@ -1523,6 +1524,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     if (sample_playing) fly_update(u->wall_delta_seconds);
     if (sample_playing) upright_update(u->wall_delta_seconds);
     if (sample_playing) unseated_poll(u->wall_delta_seconds);
+    if (sample_playing) traffic_watch_poll(u->wall_delta_seconds);
     if (sample_playing && hidden_count) hide_joints_update();
     if (sample_playing) hide_joints_publish();
     live_update(u->wall_delta_seconds);
@@ -5876,9 +5878,16 @@ static int MERC_PLUGIN_CALL cmd_fly_loop(void *ud, uint32_t L)
  * it, within `near` m (default 25), or within `far` m (default 80) and in
  * his sight (Foundry_Sees: 140 degrees, a clear line); else
  * Objective_Remove and Actor_Remove. Each wait's reason is logged when it
- * changes and every 15 s; forgotten as a level loads. Up to 64. */
+ * changes and every 15 s; forgotten as a level loads. Up to 64.
+ * 0.535: Foundry_RemoveUnseen(actor, near, far, max_wait): one riding with
+ * the player is told to get out every 2 s (Ai_Command Exit at once, as
+ * retail's actor_ExitVehicle; from the second try ActorVehicle_KickoutPassenger,
+ * as retail's sw_mafia5), its getting out logged with where; max_wait > 0:
+ * removed that many seconds on even in sight or near (never while it rides
+ * with the player: kicked out first). Gaza's The Informants: the delivered
+ * officer stayed seated and was removed 5,840 m on. */
 #define UNSEEN_MAX 64
-typedef struct { char name[48]; float near_, far_; char why[96]; double logged, waited, riding; int told; } Unseen;
+typedef struct { char name[48]; float near_, far_, max_wait; char why[96]; double logged, waited, riding; int told, out; } Unseen;
 static Unseen unseen[UNSEEN_MAX];
 
 static int MERC_PLUGIN_CALL cmd_remove_unseen(void *ud, uint32_t L)
@@ -5896,6 +5905,9 @@ static int MERC_PLUGIN_CALL cmd_remove_unseen(void *ud, uint32_t L)
     if (n >= 2 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) near_ = (float)c.st0;
     args[1] = 3;
     if (n >= 3 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) far_ = (float)c.st0;
+    float max_wait = 0;
+    args[1] = 4;
+    if (n >= 4 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) max_wait = (float)c.st0;
     int bad = !name[0];
     for (const char *s = name; *s; s++) if (*s == '\'' || *s == '\\') bad = 1;
     if (!bad) {
@@ -5907,9 +5919,13 @@ static int MERC_PLUGIN_CALL cmd_remove_unseen(void *ud, uint32_t L)
             snprintf(unseen[i].name, sizeof(unseen[i].name), "%s", name);
             unseen[i].near_ = near_;
             unseen[i].far_ = far_;
+            unseen[i].max_wait = max_wait > 0 ? max_wait : 0;
             ok = 1;
-            char line[128];
-            snprintf(line, sizeof(line), "remove: %s queued, to go once the player can't see it", name);
+            char line[160];
+            if (max_wait > 0)
+                snprintf(line, sizeof(line), "remove: %s queued, to go once the player can't see it, or in %.0f s whatever", name, max_wait);
+            else
+                snprintf(line, sizeof(line), "remove: %s queued, to go once the player can't see it", name);
             host->log(host->context, line);
         }
     }
@@ -5949,23 +5965,29 @@ static void unseen_poll(double dt)
     since = 0;
     for (unsigned i = 0; i < unseen_count;) {
         Unseen *u = &unseen[i];
-        char lua[1600], res[256], line[300];
+        char lua[2000], res[256], line[300];
+        int late = u->max_wait > 0 && u->waited >= u->max_wait;
         snprintf(lua, sizeof(lua),
             "local n = '%s' if not Utility_DoesActorExist(n) then return 'gone' end "
             "local I = Utility_GetActorAsInt local p = I(Utility_GetActor('player0')) "
             "local pv = I(Utility_GetActorsVehicle('player0')) "
             "if pv == I(Utility_GetActor(n)) then return 'wait|the player is in it' end "
             "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then "
-            /* 0.526: riding with the player 20 s on, told to get out (Gaza's
-             * The Informants: the delivered officer rode along for ever) */
-            "if %d == 1 then Ai_CommandClearAll(n) Ai_CommandQueue(n, 'Exit', 'hiPri') return 'ride|told to get out' end "
+            /* 0.526, 0.535: riding with the player: told to get out every 2 s,
+             * at once (Ai_Command), then kicked out too */
+            "if %d == 1 then local v = Utility_GetActorsVehicle(n) Ai_CommandClearAll(n) Ai_Command(n, 'Exit', 'hiPri') "
+            "if %d == 1 and ActorVehicle_KickoutPassenger then ActorVehicle_KickoutPassenger(v, n) end "
+            "local s = Actor_GetVelocity and Actor_GetVelocity(v) return 'ride|told to get out|' .. tostring(s) end "
             "return 'ride|it rides with the player' end "
             "local x, y, z = Actor_GetPosition(n) local px, py, pz = Actor_GetPosition('player0') "
             "local dd = (x - px) * (x - px) + (z - pz) * (z - pz) "
+            "if %d == 1 then return 'out|' .. dd .. '|' .. x .. '|' .. z end "
+            "if %d == 1 then Objective_Remove(n) Actor_Remove(n) return 'late|' .. dd end "
             "if dd < %.0f then return 'near|' .. dd end "
             "if dd < %.0f and Foundry_Sees('player0', n, %.0f, 140, 0, 1) then return 'seen|' .. dd end "
             "Objective_Remove(n) Actor_Remove(n) return 'removed|' .. dd",
-            u->name, u->riding >= 21.0 ? 1 : 0, u->near_ * u->near_, u->far_ * u->far_, u->far_);
+            u->name, u->riding >= 2.0 ? 1 : 0, u->told >= 1 ? 1 : 0, (u->told && !u->out) ? 1 : 0, late,
+            u->near_ * u->near_, u->far_ * u->far_, u->far_);
         int st = lua_line_any(lua, res, sizeof(res));
         char why[96];
         const char *bar = strchr(res, '|');
@@ -5974,10 +5996,13 @@ static void unseen_poll(double dt)
         else if (!strcmp(res, "gone")) snprintf(why, sizeof(why), "gone already");
         else if (!strncmp(res, "wait|", 5)) snprintf(why, sizeof(why), "%.80s", res + 5);
         else if (!strncmp(res, "ride|", 5)) {
-            if (!strcmp(res + 5, "told to get out")) {
+            if (!strncmp(res + 5, "told to get out", 15)) {
                 u->told++;
-                snprintf(why, sizeof(why), "it rode with the player %.0f s: told to get out (%d)", u->riding - 1.0, u->told);
-                u->riding = 1.0;                          /* again in 20 s if it stays */
+                const char *sp = strchr(res + 5, '|');
+                snprintf(why, sizeof(why), "still aboard (try %d%s, vehicle speed %.6s m/s)", u->told,
+                         u->told > 1 ? ": Exit and kicked out" : ": Exit", sp ? sp + 1 : "?");
+                u->riding = 0.5;                          /* again in 2 s if it stays */
+                u->logged = 15;                           /* each try logged */
             } else {
                 snprintf(why, sizeof(why), "it rides with the player%s", u->told ? " (told to get out)" : "");
                 if (u->riding <= 0) u->riding = 1.0;      /* counting from now */
@@ -5985,12 +6010,24 @@ static void unseen_poll(double dt)
         }
         else if (!strncmp(res, "near|", 5)) snprintf(why, sizeof(why), "the player within %.0f m (%.0f m)", u->near_, m);
         else if (!strncmp(res, "seen|", 5)) snprintf(why, sizeof(why), "in the player's sight, %.0f m", m);
-        else if (!strncmp(res, "removed|", 8)) why[0] = 0;
+        else if (!strncmp(res, "removed|", 8) || !strncmp(res, "late|", 5)) why[0] = 0;
+        else if (!strncmp(res, "out|", 4)) {
+            /* 0.535: out of the player's vehicle at last */
+            const char *xs = strchr(res + 4, '|'), *zs = xs ? strchr(xs + 1, '|') : NULL;
+            u->out = 1;
+            snprintf(line, sizeof(line), "remove: %s out of the vehicle at (%.0f, %.0f), %.0f m from the player, after %d tr%s",
+                     u->name, xs ? atof(xs + 1) : 0.0, zs ? atof(zs + 1) : 0.0, m, u->told, u->told == 1 ? "y" : "ies");
+            host->log(host->context, line);
+            snprintf(why, sizeof(why), "out of the vehicle");
+        }
         else snprintf(why, sizeof(why), "can't check: %.80s", res);
         if (strncmp(res, "ride|", 5)) u->riding = 0;
-        int done = !strncmp(res, "removed|", 8) || !strcmp(res, "gone");
+        int done = !strncmp(res, "removed|", 8) || !strncmp(res, "late|", 5) || !strcmp(res, "gone");
         if (done) {
             if (!strcmp(res, "gone")) snprintf(line, sizeof(line), "remove: %s already gone", u->name);
+            else if (!strncmp(res, "late|", 5))
+                snprintf(line, sizeof(line), "remove: removed %s, %.0f m from the player, %.0f s after COMPLETE (max_wait %.0f s: in sight or near or not)",
+                         u->name, m, u->waited, u->max_wait);
             else snprintf(line, sizeof(line), "remove: %s removed, the player %.0f m off and not looking (waited %.0f s)",
                           u->name, m, u->waited);
             host->log(host->context, line);
@@ -6365,6 +6402,295 @@ static void unseated_poll(double dt)
         }
     }
     seat_report(m);
+}
+
+/* Foundry_TrafficWatch(on [, path name, ...]) (Gaza, 2026-12-13: "vehicles,
+ * especially civilian ones, driving backward on the map or getting stuck in
+ * buildings"). While on, every wheeled vehicle within 250 m of the player
+ * with someone other than the player in its driver's seat (a traffic car, a
+ * contract's driven vehicle) is sampled twice a second: its physics core's
+ * velocity against the body's forward axis (actor+0x2C0+0x1C the body, +0x3C
+ * its core: rotation +0x30, velocity +0x40, as Foundry_KeepUpright reads
+ * them). One line, then nothing for that vehicle for 10 s (30 after STUCK),
+ * at most 200 a session:
+ *   traffic watch: <template> (<model>) BACKWARD|SIDEWAYS at x, z: S m/s,
+ *     A deg off its heading for T s; lane <path> node i-j (D m off it, the
+ *     lane A deg off its heading); nearest object <model> D m; player D m
+ *   traffic watch: <template> (<model>) STUCK at x, z: moved M m in 5 s ...
+ * SIDEWAYS: 60-120 degrees off at over 1.5 m/s for 2 s; BACKWARD: over 120.
+ * STUCK: under 1 m in 5 s, for a vehicle seen driving (over 3 m/s) before
+ * (a parked technical with a crew isn't). The lane: the nearest segment of
+ * the traffic manager's routes (0x3DC970 +0x18B58, 40 bytes each: the path
+ * at +0; a path's name hash at +4, point count +8, points +0xC, 0x1C bytes
+ * each, as Utility_GetDistantSpawnPointOnPath reads them), named when the
+ * call gave the name (extra arguments), else 0x<hash>. The nearest object:
+ * the nearest other object with a model, by its placed position (a
+ * building's middle: a wall can be nearer). Returns true. */
+#define TW_TRACK 64
+#define TW_HIST 10                     /* samples kept, 0.5 s apart: 5 s */
+#define TW_LINES 200
+typedef struct {
+    uint32_t obj, actor;
+    float hx[TW_HIST], hz[TW_HIST];
+    unsigned n;
+    float off_time, off_max, last_speed;
+    int moved, seen;
+    double quiet;
+} TwTrack;
+static int tw_on;
+static TwTrack tw[TW_TRACK];
+static unsigned tw_count, tw_lines;
+static double tw_timer;
+static uint32_t tw_objects[OBJECT_SLOTS];
+
+/* 1: someone other than the player in the driver's seat; 0: no driver, or the player aboard */
+static int tw_ai_driven(uint32_t actor, uint32_t player)
+{
+    int ok = 0, driver = 0;
+    const uint32_t set = vcall(actor, 0x208, 0, NULL, &ok);
+    if (!ok || set < 0x10000u || set >= 0x04000000u) return 0;
+    uint8_t seats = 0;
+    host->read_guest(host->context, set + 0x8C9u, &seats, 1);
+    for (uint32_t i = 0; i < seats && i < 16u; i++) {
+        MercGuestCall c;
+        uint32_t rider = 0, info = 0, k = 0;
+        if (!guest(0x00163590u, set, 1, &i, &c)) continue;
+        rider = c.eax;
+        if (rider < 0x10000u || rider >= 0x04000000u) continue;
+        if (rider == player) return 0;
+        if (host->read_guest(host->context, rider + 0x768u, &info, 4) && info >= 0x10000u && info < 0x04000000u &&
+            host->read_guest(host->context, info + 0x114u, &k, 4) && k == 1u) driver = 1;
+    }
+    return driver;
+}
+
+static float tw_angle(float ax, float az, float bx, float bz)
+{
+    const float na = sqrtf(ax * ax + az * az), nb = sqrtf(bx * bx + bz * bz);
+    if (!(na > 1e-4f) || !(nb > 1e-4f)) return 0.0f;
+    float d = (ax * bx + az * bz) / (na * nb);
+    if (d > 1.0f) d = 1.0f;
+    if (d < -1.0f) d = -1.0f;
+    return acosf(d) * 57.29578f;
+}
+
+/* the nearest traffic route's segment to (x, z): "lane <path> node i-j (D m off it, the lane A deg off its heading)" */
+static void tw_lane(float x, float z, float fx, float fz, char *out, size_t size)
+{
+    static unsigned char pts[512 * 0x1C];
+    uint32_t routes = 0, best_path = 0, best_hash = 0;
+    int best_i = -1;
+    float best_d = 30.0f, best_turn = 0.0f;
+    host->read_guest(host->context, TRAFFIC_MANAGER + 0x18B54, &routes, 4);
+    for (uint32_t r = 0; r < routes && r < 1024; r++) {
+        uint32_t entry = TRAFFIC_MANAGER + 0x18B58 + r * 40, path = 0, cfg = 0, count = 0, at = 0, hash = 0;
+        host->read_guest(host->context, entry, &path, 4);
+        host->read_guest(host->context, entry + 8, &cfg, 4);
+        if (path < 0x10000u || path >= 0x04000000u || cfg == TRAFFIC_MANAGER + 0x22D44) continue;   /* people's */
+        if (!host->read_guest(host->context, path + 4, &hash, 4) || !host->read_guest(host->context, path + 8, &count, 4) ||
+            !host->read_guest(host->context, path + 0xC, &at, 4) || count < 2 || count > 512 ||
+            at < 0x10000u || at >= 0x04000000u || !host->read_guest(host->context, at, pts, count * 0x1C)) continue;
+        for (uint32_t i = 0; i + 1 < count; i++) {
+            float a[3], b[3];
+            memcpy(a, pts + i * 0x1C, 12);
+            memcpy(b, pts + (i + 1) * 0x1C, 12);
+            const float dx = b[0] - a[0], dz = b[2] - a[2], l2 = dx * dx + dz * dz;
+            float t = l2 > 1e-6f ? ((x - a[0]) * dx + (z - a[2]) * dz) / l2 : 0.0f;
+            if (t < 0) t = 0;
+            if (t > 1) t = 1;
+            const float px = a[0] + t * dx - x, pz = a[2] + t * dz - z, d = sqrtf(px * px + pz * pz);
+            if (d < best_d) {
+                best_d = d; best_i = (int)i; best_path = path; best_hash = hash;
+                best_turn = tw_angle(dx, dz, fx, fz);
+            }
+        }
+    }
+    if (best_i < 0) { snprintf(out, size, "no traffic lane within 30 m"); return; }
+    (void)best_path;
+    const char *name = name_for_hash(best_hash);
+    char hex[16];
+    if (!name) { snprintf(hex, sizeof(hex), "0x%08X", best_hash); name = hex; }
+    snprintf(out, size, "lane %s node %d-%d (%.1f m off it, the lane %.0f deg off its heading)",
+             name, best_i, best_i + 1, (double)best_d, (double)best_turn);
+}
+
+/* the nearest other object with a model within 30 m: "<model> D m" */
+static void tw_nearest(uint32_t self, float x, float z, char *out, size_t size)
+{
+    float best = 30.0f;
+    char model[64], best_model[64] = "";
+    for (unsigned i = 0; i < OBJECT_SLOTS; i++) {
+        const uint32_t obj = tw_objects[i];
+        unsigned char head[0x34];
+        uint32_t handle = 0, actor = 0;
+        if (!obj || obj == self || !host->read_guest(host->context, obj, head, sizeof(head))) continue;
+        uint16_t flags;
+        float pos[3];
+        memcpy(&flags, head + MF_OFF_WorldObject_flags, 2);
+        if (!(flags & 1) || (flags & 4)) continue;
+        memcpy(pos, head + WORLDOBJECT_POSITION, 12);
+        const float d = sqrtf((pos[0] - x) * (pos[0] - x) + (pos[2] - z) * (pos[2] - z));
+        if (!(d < best)) continue;
+        host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4);
+        if (actor && d < 3.0f) continue;                       /* its own riders */
+        memcpy(&handle, head + MF_OFF_WorldObject_handle, 4);
+        object_model(obj, handle, model, sizeof(model));
+        if (!model[0]) continue;
+        best = d;
+        snprintf(best_model, sizeof(best_model), "%s", model);
+    }
+    if (best_model[0]) snprintf(out, size, "nearest object %s %.1f m", best_model, (double)best);
+    else snprintf(out, size, "no object with a model within 30 m");
+}
+
+static void tw_report(const TwTrack *t, const char *what, float x, float z, float fx, float fz, const float *pm)
+{
+    if (tw_lines >= TW_LINES) return;
+    char tmpl[72] = "", model[64] = "", lane[160], near_[100], line[600];
+    unsigned char head[0x34];
+    uint32_t handle = 0, block = 0;
+    if (host->read_guest(host->context, t->obj, head, sizeof(head))) {
+        memcpy(&handle, head + MF_OFF_WorldObject_handle, 4);
+        object_model(t->obj, handle, model, sizeof(model));
+    }
+    host->read_guest(host->context, t->obj + MF_OFF_WorldObject_template, &block, 4);
+    if (block) {
+        static uint32_t blocks[0x1000], hashes[0x1000];
+        if (host->read_guest(host->context, MF_VAR_g_TemplateTable + 8, blocks, sizeof(blocks)) &&
+            host->read_guest(host->context, MF_VAR_g_TemplateTable + 0x4008, hashes, sizeof(hashes)))
+            for (unsigned i = 0; i < 0x1000 && !tmpl[0]; i++)
+                if (hashes[i] && blocks[i] == block) {
+                    const char *n = template_name(hashes[i]);
+                    if (!n) n = name_for_hash(hashes[i]);
+                    if (n) snprintf(tmpl, sizeof(tmpl), "%s", n);
+                    else snprintf(tmpl, sizeof(tmpl), "0x%08X", hashes[i]);
+                }
+    }
+    if (!tmpl[0]) snprintf(tmpl, sizeof(tmpl), "(a placed vehicle)");
+    tw_lane(x, z, fx, fz, lane, sizeof(lane));
+    tw_nearest(t->obj, x, z, near_, sizeof(near_));
+    const float px = pm[12] - x, pz = pm[14] - z;
+    snprintf(line, sizeof(line), "traffic watch: %s (%s) %s; %s; %s; player %.0f m", tmpl, model[0] ? model : "?",
+             what, lane, near_, (double)sqrtf(px * px + pz * pz));
+    host->log(host->context, line);
+    if (++tw_lines == TW_LINES) host->log(host->context, "traffic watch: 200 lines; no more this session");
+}
+
+static void traffic_watch_poll(double dt)
+{
+    for (unsigned i = 0; i < tw_count; i++) tw[i].quiet -= dt;
+    if (!tw_on || (tw_timer += dt) < 0.5) return;
+    const float step = (float)tw_timer;
+    tw_timer = 0;
+    uint32_t player = find_player();
+    float m[16];
+    if (!player || !host->read_guest(host->context, player + MF_OFF_Actor_transform, m, sizeof(m)) ||
+        !host->read_guest(host->context, OBJECTS, tw_objects, sizeof(tw_objects))) return;
+    for (unsigned i = 0; i < tw_count; i++) tw[i].seen = 0;
+    for (unsigned i = 0; i < OBJECT_SLOTS; i++) {
+        const uint32_t obj = tw_objects[i];
+        unsigned char head[0x34];
+        uint32_t actor = 0, vt = 0, body = 0, core = 0;
+        if (!obj || !host->read_guest(host->context, obj, head, sizeof(head))) continue;
+        uint16_t flags;
+        float pos[3];
+        memcpy(&flags, head + MF_OFF_WorldObject_flags, 2);
+        if (!(flags & 1) || (flags & 4)) continue;
+        memcpy(pos, head + WORLDOBJECT_POSITION, 12);
+        const float dx = pos[0] - m[12], dz = pos[2] - m[14];
+        if (!(dx * dx + dz * dz <= 250.0f * 250.0f)) continue;
+        if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4) || !actor ||
+            !host->read_guest(host->context, actor, &vt, 4) || (vt != ACTOR_VT_WHEELED && vt != 0x2E1968u)) continue;
+        unsigned k;
+        for (k = 0; k < tw_count && tw[k].obj != obj; k++) {}
+        if (k < tw_count && tw[k].seen) continue;               /* in two slots */
+        if (k < tw_count && tw[k].actor != actor) { tw[k] = (TwTrack){0}; tw[k].obj = obj; tw[k].actor = actor; }
+        if (!tw_ai_driven(actor, player)) continue;
+        if (!host->read_guest(host->context, actor + 0x2C0u + 0x1Cu, &body, 4) || body < 0x10000u || body >= 0x04000000u ||
+            !host->read_guest(host->context, body + 0x3Cu, &core, 4) || core < 0x10000u || core >= 0x04000000u) continue;
+        float q[4], v[3], f[3];
+        static const float Z[3] = {0, 0, 1};
+        if (!host->read_guest(host->context, core + 0x30u, q, 16) || !host->read_guest(host->context, core + 0x40u, v, 12)) continue;
+        const float qn = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (!(qn > 0.9f && qn < 1.1f)) continue;
+        qrot(q, Z, f);
+        if (k == tw_count) {
+            if (tw_count == TW_TRACK) continue;
+            tw[tw_count] = (TwTrack){0};
+            tw[tw_count].obj = obj;
+            tw[tw_count].actor = actor;
+            tw_count++;
+        }
+        TwTrack *t = &tw[k];
+        t->seen = 1;
+        const float speed = sqrtf(v[0] * v[0] + v[2] * v[2]);
+        const float off = tw_angle(v[0], v[2], f[0], f[2]);
+        if (speed > 3.0f) t->moved = 1;
+        if (speed > 1.5f && off > 60.0f) {
+            t->off_time += step;
+            if (off > t->off_max) t->off_max = off;
+        } else {
+            t->off_time = 0;
+            t->off_max = 0;
+        }
+        /* history: the oldest of the last TW_HIST samples against now */
+        const unsigned slot = t->n % TW_HIST;
+        const float ox = t->hx[slot], oz = t->hz[slot];
+        const int full = t->n >= TW_HIST;
+        t->hx[slot] = pos[0];
+        t->hz[slot] = pos[2];
+        t->n++;
+        char what[160];
+        if (t->off_time >= 2.0f && t->quiet <= 0) {
+            snprintf(what, sizeof(what), "%s at %.1f, %.1f: %.1f m/s, %.0f deg off its heading for %.1f s",
+                     t->off_max > 120.0f ? "BACKWARD" : "SIDEWAYS", (double)pos[0], (double)pos[2], (double)speed,
+                     (double)t->off_max, (double)t->off_time);
+            tw_report(t, what, pos[0], pos[2], f[0], f[2], m);
+            t->quiet = 10.0;
+            t->off_time = 0;
+            t->off_max = 0;
+        } else if (full && t->moved && t->quiet <= 0) {
+            const float moved = sqrtf((pos[0] - ox) * (pos[0] - ox) + (pos[2] - oz) * (pos[2] - oz));
+            if (moved < 1.0f) {
+                snprintf(what, sizeof(what), "STUCK at %.1f, %.1f: moved %.1f m in %.0f s (last %.1f m/s)",
+                         (double)pos[0], (double)pos[2], (double)moved, (double)(TW_HIST * 0.5f), (double)speed);
+                tw_report(t, what, pos[0], pos[2], f[0], f[2], m);
+                t->quiet = 30.0;
+            }
+        }
+        t->last_speed = speed;
+    }
+    for (unsigned i = 0; i < tw_count;)                         /* gone, out of reach or no driver now */
+        if (!tw[i].seen) tw[i] = tw[--tw_count];
+        else i++;
+}
+
+static int MERC_PLUGIN_CALL cmd_traffic_watch(void *ud, uint32_t L)
+{
+    (void)ud;
+    uint32_t args[2] = {L, 1};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    const int on = top < 1 || lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
+    unsigned added = 0;
+    for (int a = 2; a <= top; a++) {
+        char name[96];
+        if (lua_arg_text(L, a, name, sizeof(name)) && name[0] && !name_for_hash(hash_name(name))) {
+            add_name(name, strlen(name));
+            added++;
+        }
+    }
+    if (added) qsort(names, name_count, sizeof(Name), name_order);
+    if (on != tw_on) {
+        char line[160];
+        snprintf(line, sizeof(line), "traffic watch: %s (AI-driven wheeled vehicles within 250 m: BACKWARD, SIDEWAYS, STUCK)",
+                 on ? "on" : "off");
+        host->log(host->context, line);
+    }
+    tw_on = on;
+    if (!on) tw_count = 0;
+    uint32_t push[2] = {L, 1};
+    lua_call(MF_FN_Lua_PushBool, 2, push);
+    return 1;
 }
 
 static int MERC_PLUGIN_CALL cmd_hide_joint_unseated(void *ud, uint32_t L)
@@ -7331,6 +7657,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
                            "retail's walls at +-2048 m");
     if (!MERC_PLUGIN_HOST_HAS(h, add_lua_command) ||
         !h->add_lua_command(h->context, "Foundry_TrafficZone", cmd_traffic_zone, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_TrafficWatch", cmd_traffic_watch, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Range", cmd_range, NULL) ||
         !h->add_lua_command(h->context, "Foundry_PathFound", cmd_path_found, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Sample", cmd_sample, NULL) ||
