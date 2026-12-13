@@ -42,4 +42,6 @@ external/Mercenaries-Recompiled/.venv/Scripts/cmake.exe external/Mercenaries-Rec
 external/Mercenaries-Recompiled/.venv/Scripts/cmake.exe --build external/Mercenaries-Recompiled/build/mercenaries --config Release --target mercenaries_recomp -- -m -v:minimal
 ```
 
+If that stops at ZERO_CHECK (CMake can't find the Build Tools instance to reconfigure), build the project with MSBuild instead, from `external/Mercenaries-Recompiled/build/mercenaries`: `MSBuild.exe mercenaries_recomp.vcxproj -p:Configuration=Release -p:Platform=x64 -p:BuildProjectReferences=false`. Check the exe's time changed: a failed build leaves the old one in place.
+
 Only the runtime (`mercenaries_recomp.exe`) changes. Close the game before building. `python -m mercfoundry port-hooks --remove` restores the generated code.
