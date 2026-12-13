@@ -564,46 +564,87 @@ bFoundryDeckArmed = true
 sFoundryDeckMap = m
 Utility_LoadUtilityScript('mission_objective')
 Utility_LoadUtilityScript('mission_objectiveverify')
-if not tFoundryDeckArmed then tFoundryDeckArmed = {{}} end
+-- 0.532: every card watched afresh on each arming, as retail's LoadLayers
+-- (a contract's close may have cancelled the old watches)
+if tFoundryDeckArmed then
+for i, c in ipairs(d.cards) do
+if c.hWake then Event_CancelEvent(c.hWake) c.hWake = nil end
+end
+end
+tFoundryDeckArmed = {{}}
 if not tFoundryDeckLoaded then tFoundryDeckLoaded = {{}} end
 tFoundryDeckBy = {{}}
 for i, c in ipairs(d.cards) do
 -- a suit with "after" appears once that contract is done (free roam after it runs this again);
 -- with "until", it's gone once that one is
-if not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and c.layer
-and (not c.after or Utility_ReadNumberFromScribbleMemory('foundry_done_' .. c.after))
-and not foundry_DeckOver(c)
-and not Utility_DoesActorExist(c.actor) and not tFoundryDeckLoaded[c.layer] then
+local status = Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status')
+local why
+if status then why = 'not at large (' .. status .. ')'
+elseif c.after and not Utility_ReadNumberFromScribbleMemory('foundry_done_' .. c.after) then why = 'not yet (after ' .. c.after .. ')'
+elseif foundry_DeckOver(c) then why = 'gone (its act is over)'
+elseif not c.layer then why = 'no layer'
+-- 0.532: known to the world (dormant or awake): Utility_DoesActorExist is
+-- false for a dormant actor (0x11B2A0: its live actor), so a card far from
+-- the player was taken for missing and never watched
+elseif foundry_DeckKnown(c) then why = 'in the world already (layer ' .. c.layer .. ')'
+elseif tFoundryDeckLoaded[c.layer] then why = 'layer ' .. c.layer .. ' read already'
+else
 tFoundryDeckLoaded[c.layer] = 1
 Utility_ReadLevelFile(c.layer)
+why = 'layer ' .. c.layer .. ' read: ' .. (foundry_DeckKnown(c) and 'its actor is in the world' or 'its actor not known yet')
 end
+c.unknown = nil
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' (' .. tostring(c.actor) .. '): ' .. why) end
 end
 if Foundry_Log then
 local n, loaded = 0, 0
 for i, c in ipairs(d.cards) do
-if not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and not foundry_DeckOver(c) then n = n + 1 end
+if not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and not foundry_DeckOver(c)
+and (not c.after or Utility_ReadNumberFromScribbleMemory('foundry_done_' .. c.after)) then n = n + 1 end
 end
 for k, v in pairs(tFoundryDeckLoaded) do loaded = loaded + 1 end
 Foundry_Log('deck: ' .. m .. ' number cards armed (' .. (why or 'free roam') .. '): ' .. n .. ' at large, '
             .. loaded .. ' card layers loaded; each marked when it wakes')
 end
 -- armed again this load (free roam after a contract closed): a card awake
--- keeps its watch, so its marker is drawn again (a contract's close may have
--- cleared the objectives)
+-- loses its old objective and events (a contract's close may have cleared
+-- them); its fresh wake watch (foundry_DeckLook) draws them again, as
+-- retail's LoadLayers: Event_ActorIsDormant(.., FALSE) fires at once for a
+-- card already awake
 for i, c in ipairs(d.cards) do
-if c.awake and Utility_DoesActorExist(c.actor) and not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') then
+if c.awake then
 if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
 if c.hNear then Event_CancelEvent(c.hNear) c.hNear = nil end
 mission_RemoveObjective('foundry_deck_' .. c.suit .. c.rank)
-if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker again (' .. (why or 'free roam') .. ')') end
-c.known = nil
-foundry_DeckObjective(c.suit, c)
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker again when its watch fires (' .. (why or 'free roam') .. ')') end
 end
+c.awake = nil
+c.known = nil
 end
 if hFoundryDeckTimer then Event_CancelEvent(hFoundryDeckTimer) end
 foundry_DeckLook()
 end
 -- The suit's act is over ("until" done): its cards at large leave the map.
+-- 0.532: a card's actor known (dormant or awake: its id), and how far it is
+function foundry_DeckKnown(c)
+return c.actor and Utility_GetActorAsInt(c.actor)
+end
+function foundry_DeckDist(c)
+if Utility_DoesActorExist(c.actor) and Utility_DoesActorExist('player0') then
+local d = Utility_GetDistanceBetweenActors('player0', c.actor)
+if d then
+-- whole metres by halving steps (no math library in the game's Lua)
+local r, p = 0, 65536
+if d >= p * 2 then return tostring(d) .. ' m from the player' end
+while p >= 1 do
+if r + p <= d + 0.5 then r = r + p end
+p = p / 2
+end
+return tostring(r) .. ' m from the player'
+end
+end
+return 'distance unknown (dormant)'
+end
 function foundry_DeckOver(c)
 return c.till and Utility_ReadNumberFromScribbleMemory('foundry_done_' .. c.till)
 end
@@ -617,13 +658,24 @@ if foundry_DeckOver(c) and Utility_DoesActorExist(c.actor) then
 if c.hWake then Event_CancelEvent(c.hWake) c.hWake = nil end
 foundry_DeckSleep(c, 'its act is over')
 Actor_Remove(c.actor)
-elseif not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and Utility_DoesActorExist(c.actor) then
+elseif not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') and foundry_DeckKnown(c) then
 local iActor = Utility_GetActorAsInt(c.actor)
 if tFoundryDeckArmed[c.actor] ~= iActor then
 tFoundryDeckArmed[c.actor] = iActor
 tFoundryDeckBy[iActor] = c
 c.awake = nil
 c.hWake = Event_ActorIsDormant('foundry_DeckWake', 'b', c.actor, FALSE)   -- when it wakes
+if Foundry_Log then
+Foundry_Log('deck: ' .. c.suit .. c.rank .. ' watched: ' .. (Utility_DoesActorExist(c.actor) and 'awake' or 'dormant')
+            .. ', ' .. foundry_DeckDist(c) .. '; marked when it wakes')
+end
+end
+elseif c.layer and c.actor and not c.unknown and not Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status')
+and tFoundryDeckLoaded[c.layer] and (not c.after or Utility_ReadNumberFromScribbleMemory('foundry_done_' .. c.after)) then
+c.unknown = 1
+if Foundry_Log then
+Foundry_Log('deck: WARNING ' .. c.suit .. c.rank .. ': no actor ' .. c.actor .. ' in the world after layer '
+            .. c.layer .. ' was read (its placed name?)')
 end
 end
 end
@@ -638,13 +690,14 @@ if Utility_ReadStringFromScribbleMemory(c.suit .. c.rank .. 'status') then retur
 if bDormant then
 foundry_DeckSleep(c, 'dormant (far from the player)')
 else
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' woke, ' .. foundry_DeckDist(c)) end
 c.awake = 1
 foundry_DeckObjective(c.suit, c)
 end
 c.hWake = Event_ActorIsDormant('foundry_DeckWake', 'b', c.actor, not bDormant)
 end
 function foundry_DeckSleep(c, why)
-if c.awake and Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker off: ' .. (why or '?')) end
+if c.awake and Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker off: ' .. (why or '?') .. ', ' .. foundry_DeckDist(c)) end
 c.awake = nil
 c.known = nil
 if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
@@ -657,7 +710,8 @@ local bKnown = Utility_ReadNumberFromScribbleMemory(suit .. c.rank .. 'identifie
 if Foundry_Log then
 Foundry_Log('deck: ' .. suit .. c.rank .. ' marker on: awake, '
             .. (bKnown and 'identified (on the map, PDA and in the world)' or 'not identified yet (blip hidden until seen)')
-            .. (Utility_ReadNumberFromScribbleMemory('mission_accepted') and ', during a contract' or ', free roam'))
+            .. (Utility_ReadNumberFromScribbleMemory('mission_accepted') and ', during a contract' or ', free roam')
+            .. ', ' .. foundry_DeckDist(c))
 end
 mission_ObjectiveVerify{{
 objectiveName = 'foundry_deck_' .. suit .. c.rank,
@@ -698,7 +752,7 @@ c.known = 1
 if c.hFocus then Event_CancelEvent(c.hFocus) c.hFocus = nil end
 if c.hNear then Event_CancelEvent(c.hNear) c.hNear = nil end
 Utility_WriteNumberToScribbleMemory(c.suit .. c.rank .. 'identified', 1)
-if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker shown: identified') end
+if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker shown: identified, ' .. foundry_DeckDist(c)) end
 mission_ModifyObjective{{ targets = {{ {{ actorName = c.actor, markInGPS = true, markInPDA = true, markInWorld = true }} }},
 bForceRemove = true, bForceRedraw = true }}
 if not Audio_IsFionaDialogPlaying() then Audio_PlayVoiceover('fio.xfio059') end
@@ -717,7 +771,13 @@ if c.hNear then Event_CancelEvent(c.hNear) c.hNear = nil end
 Utility_WriteStringToScribbleMemory(c.suit .. c.rank .. 'status', state)
 if Foundry_Log then Foundry_Log('deck: ' .. c.suit .. c.rank .. ' marker off: verified (' .. state .. ')') end
 Utility_WriteStringToScribbleMemory('foundry_deck_' .. sFoundryDeckMap .. '_' .. c.suit .. c.rank .. 'status', state)
-foundry_DeckMeter(c.suit)
+local intel = foundry_DeckMeter(c.suit)
+if Foundry_Log then
+local need = d.unlock and d.unlock[c.suit] and d.unlock[c.suit].mark
+Foundry_Log('deck: ' .. c.suit .. c.rank .. ' ' .. state .. ', intel ' .. c.suit .. ' ' .. intel
+            .. (need and ('/' .. tostring(need)) or '') .. ', PDA updated (' .. c.suit .. c.rank .. 'status ' .. state
+            .. '), bounty ' .. tostring(bDead and c.bounty or c.bounty * 2))
+end
 -- his intel mail goes, as retail's (Mail_Delete('mail_cardinfo_' .. suit .. rank))
 if c.mail then Mail_Delete(c.mail) end
 -- a contract the meter unlocks (an ace's placed giver) is offered now

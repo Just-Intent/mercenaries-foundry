@@ -298,6 +298,61 @@ class DeckTests(unittest.TestCase):
         it.call("foundry_DeckMails", "newmap")
         self.assertEqual(posted, [])
 
+    def test_dormant_card_watched_wakes_and_registers(self):
+        # 0.532: Utility_DoesActorExist is false for a dormant actor; a card far from the
+        # player is still watched (its id), wakes, gets its verify objective, and a verify registers
+        from mercfoundry import luarun
+        d = deck.parse("deck/clubs.json", DOC, {"newmap"})
+        lua = deck.script([d])
+        self.assertEqual(luacheck.check(lua), [])
+        mem, log, events, objs, read, verify = {}, [], [], [], [], []
+        live = set()
+        it = luarun.Interpreter()
+        g = it.globals
+        g["Foundry_Log"] = lambda m, *_: log.append(m) or []
+        g["Utility_ReadNumberFromScribbleMemory"] = lambda k, *_: [mem.get(k) if not isinstance(mem.get(k), str) else None]
+        g["Utility_ReadStringFromScribbleMemory"] = lambda k, *_: [mem.get(k) if isinstance(mem.get(k), str) else None]
+        g["Utility_WriteNumberToScribbleMemory"] = lambda k, v, *_: mem.__setitem__(k, v) or []
+        g["Utility_WriteStringToScribbleMemory"] = lambda k, v, *_: mem.__setitem__(k, v) or []
+        g["Utility_LoadUtilityScript"] = lambda *_: []
+        g["Utility_ReadLevelFile"] = lambda l, *_: read.append(l) or []
+        g["Utility_DoesActorExist"] = lambda a, *_: [a in live]
+        # known once its layer is read (clubs3 has no layer: placed in the map's own)
+        g["Utility_GetActorAsInt"] = lambda a, *_: [{"newmap_card_clubs02": 2 if read else None,
+                                                     "newmap_card_clubs03": 3}.get(a)]
+        g["Utility_GetDistanceBetweenActors"] = lambda a, b, *_: [212.4]
+        g["Utility_GetStringById"] = lambda k, *_: [k]
+        g["Event_ActorIsDormant"] = lambda f, b, a, dorm, *_: events.append((f, a, dorm)) or [len(events)]
+        g["Event_RelativeTimer"] = lambda *_: [99]
+        g["Event_CancelEvent"] = lambda *_: []
+        g["Event_ActorInFocus"] = lambda *_: [7]
+        g["Event_ActorToActorProximity"] = lambda *_: [8]
+        g["mission_ObjectiveVerify"] = lambda t, *_: objs.append(t) or []
+        g["mission_RemoveObjective"] = lambda *_: []
+        g["Mail_Delete"] = lambda *_: []
+        g["Desktop_BeginVerify"] = lambda *a: verify.append(a[1:4]) or []
+        it.run(lua, "deck")
+        it.call("foundry_DeckArm", "newmap", "free roam")
+        self.assertEqual(read, ["newmap_card_clubs02"])
+        self.assertIn("deck: clubs2 (newmap_card_clubs02): layer newmap_card_clubs02 read: its actor is in the world", log)
+        # both dormant (not live), both watched
+        self.assertEqual([e[1] for e in events], ["newmap_card_clubs02", "newmap_card_clubs03"])
+        self.assertIn("deck: clubs2 watched: dormant, distance unknown (dormant); marked when it wakes", log)
+        live.add("newmap_card_clubs02")
+        live.add("player0")
+        it.call("foundry_DeckWake", "newmap_card_clubs02", False)
+        self.assertIn("deck: clubs2 woke, 212 m from the player", log)
+        self.assertEqual(len(objs), 1)
+        self.assertTrue(any(m.startswith("deck: clubs2 marker on: awake") and m.endswith("212 m from the player") for m in log))
+        it.call("foundry_DeckVerified", "newmap_card_clubs02", False)
+        self.assertEqual(mem["clubs2status"], "captured")
+        self.assertEqual(verify, [("clubs", 2, "captured")])
+        self.assertIn("deck: clubs2 captured, intel clubs 2, PDA updated (clubs2status captured), bounty 80000", log)
+        # armed again (a contract closed): watched afresh
+        n = len(events)
+        it.call("foundry_DeckArm", "newmap", "free roam")
+        self.assertEqual([e[1] for e in events[n:]], ["newmap_card_clubs03"])   # the verified one isn't
+
     def test_map_and_free_roam_hooks(self):
         text = modbuild.map_script("newmap", {}, [], deck=True)
         self.assertIn("Utility_LoadUtilityScript('foundry_deck')\nfoundry_DeckEnter('newmap')\nfoundry_DeckArm('newmap')",
