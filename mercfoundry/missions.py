@@ -317,7 +317,8 @@ OBJECTIVE_TYPES = ("destroy", "goto", "escort", "deliver", "subdue", "hold", "us
 # lands (Event_AiCommandStatus), a vehicle of a kind is sold (Event_OdfSold).
 EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
                  "destroyed", "hostile", "boarded", "entered",      # 0.440: the last four
-                 "trespass")     # 0.503: a faction spots the player trespassing (Event_ActorSpottedTrespassing)
+                 "trespass",     # 0.503: a faction spots the player trespassing (Event_ActorSpottedTrespassing)
+                 "killed")       # 0.526: <actor> died and the player (or their vehicle) hit them (Foundry_PlayerHit)
 # 0.494: "spotted:<metres>:<encounter:squad>", one of a squad sees the player
 # (Foundry Console's Foundry_Sees: facing them within the metres, a 120
 # degree cone, or within 4 m any way), looked at twice a second
@@ -407,7 +408,7 @@ def when_of(text, count, what, own=0):
         return (when, near_of(rest, what, when))
     if r == "filmed":
         return ("filmed", "")
-    if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded") \
+    if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded", "killed") \
             and re.fullmatch(r"[A-Za-z0-9_\-]+", rest):
         return (when, rest)
     if when == "entered" and re.fullmatch(r"[A-Za-z0-9_\-]+:[^:]+(:[^:]+)?", rest):
@@ -417,7 +418,7 @@ def when_of(text, count, what, own=0):
     raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad>, "
                      f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, trespass:<faction>, "
                      f"filmed, seen:<actor>, "
-                     f"arrived:<actor>, sold:<kind>, destroyed:<actor>, hostile:<actor>, boarded:<vehicle> "
+                     f"arrived:<actor>, sold:<kind>, destroyed:<actor>, killed:<actor>, hostile:<actor>, boarded:<vehicle> "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
 
 
@@ -4440,6 +4441,13 @@ if not o.got[a] and Utility_DoesActorExist(a) and Actor_IsAlive(a)
 and (Actor_IsSubdued(a) or Ai_IsPassenger(a)) and foundry_InZone(a, o.dzone) then
 foundry_Note(o.name .. ': ' .. a .. ' brought into ' .. o.dzone)
 foundry_TargetDown(a, true, o.name)
+if Utility_DoesActorExist(a) and Ai_IsPassenger(a) then
+-- 0.526: delivered: out of the player's vehicle, as retail's deliveries
+-- (Gaza's The Informants: the officer rode along after it, never removed)
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Exit', 'hiPri')
+foundry_Note(o.name .. ': ' .. a .. ' delivered: told to get out of the vehicle')
+end
 end
 end
 end
@@ -4961,6 +4969,11 @@ m.watching = true
 if m.kind == 'alarm' then Event_AlarmUsed(m.cb, 'b', m.name, true)
 elseif m.kind == 'seen' then Event_ActorInFocus(m.cb, 'b', m.name)
 elseif m.kind == 'destroyed' then Event_ActorHitPointsLessThan(m.cb, 'b', m.name, 1)
+elseif m.kind == 'killed' then
+-- 0.526: as destroyed, but it counts only when the player hit them (below)
+m.since = Foundry_PlayerHit and (Foundry_PlayerHit() or 0) or 0
+m.faction = Ai_GetFaction(m.name)
+Event_ActorHitPointsLessThan(m.cb, 'b', m.name, 1)
 elseif m.kind == 'hostile' then Event_ActorIsHostileToward(m.cb, 'b', m.name, 'player0', true) end
 end
 end
@@ -4970,6 +4983,19 @@ function foundry_MomentHit(i)
 local m = tFoundryMoments[i]
 if not m or m.hit or bFoundryOver then return end
 m.hit = true
+if m.kind == 'killed' then
+-- 0.526: whoever killed them fires the event; only the player's hits count
+local who = m.name .. ' (' .. tostring(m.faction or 'faction unknown') .. ')'
+if not Foundry_PlayerHit then
+foundry_Note('killed: ' .. who .. ' died; not counted: needs Foundry Console (Foundry_PlayerHit) to tell who killed them')
+return
+end
+if not Foundry_PlayerHit(m.name, m.since) then
+foundry_Note('killed: ' .. who .. ' died, not by the player (no hit by the player or their vehicle on them): not counted')
+return
+end
+foundry_Note('killed: ' .. who .. ' by the player (hit by the player or the vehicle they drive)')
+end
 foundry_Note('moment: ' .. m.kind .. ' ' .. (m.key or m.name))
 foundry_Moment(m.kind, m.key or m.name)
 end
@@ -5734,10 +5760,10 @@ end
 function foundry_GuardStandDown(z, g, why)
 if g.phase ~= 'hostile' then g.phase = 'idle' return end
 local n = 0
-for h, b in pairs(g.attacking) do
+for k, h in pairs(g.attacking) do
 if Utility_DoesActorExist(h) and Actor_IsAlive(h) then Ai_CommandClearAll(h) n = n + 1 end
 end
-g.attacking, g.phase, g.t, g.out = {}, 'idle', 0, 0
+g.attacking, g.phase, g.t, g.out, g.lastn = {}, 'idle', 0, 0, nil
 foundry_Note('trespass: ' .. z .. ': stood down (' .. why .. '), ' .. n .. ' guards back to their own')
 end
 function foundry_GuardTick()
@@ -5778,18 +5804,23 @@ g.t = g.t + 1
 local tGuards = foundry_Guards(a)
 local fresh = 0
 for i, h in ipairs(tGuards) do
-Ai_AddEnemy(h, 'player0', 5)
-if not g.attacking[h] then
-g.attacking[h] = true
+-- 0.526: keyed by the actor's number: a range search gives new handles
+-- each time, so the same men were "new" every second (Attack queued again,
+-- "116 guards" at the stand-down in Gaza's The Informants)
+local k = Utility_GetActorAsInt(h)
+if not g.attacking[k] then
+g.attacking[k] = h
 fresh = fresh + 1
+Ai_AddEnemy(h, 'player0', 5)
 Ai_CommandQueue(h, 'Attack', 'player0', 'hiPri')
 end
 end
-if fresh > 0 or g.t >= 10 then
-if g.t >= 10 then g.t = 0 end
-foundry_Note('trespass: ' .. z .. ': hostile while inside, ' .. table.getn(tGuards) .. ' guards attacking ('
+local n = table.getn(tGuards)
+if fresh > 0 or n ~= g.lastn then
+foundry_Note('trespass: ' .. z .. ': hostile while inside, ' .. n .. ' guards attacking ('
              .. fresh .. ' new)')
 end
+g.lastn = n
 end
 else
 if g.phase == 'warned' then

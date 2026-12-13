@@ -5878,7 +5878,7 @@ static int MERC_PLUGIN_CALL cmd_fly_loop(void *ud, uint32_t L)
  * Objective_Remove and Actor_Remove. Each wait's reason is logged when it
  * changes and every 15 s; forgotten as a level loads. Up to 64. */
 #define UNSEEN_MAX 64
-typedef struct { char name[48]; float near_, far_; char why[96]; double logged, waited; } Unseen;
+typedef struct { char name[48]; float near_, far_; char why[96]; double logged, waited, riding; int told; } Unseen;
 static Unseen unseen[UNSEEN_MAX];
 
 static int MERC_PLUGIN_CALL cmd_remove_unseen(void *ud, uint32_t L)
@@ -5941,23 +5941,31 @@ static void unseen_poll(double dt)
 {
     static double since;
     if (!unseen_count || (since += dt) < 1.0) return;
-    for (unsigned i = 0; i < unseen_count; i++) { unseen[i].logged += since; unseen[i].waited += since; }
+    for (unsigned i = 0; i < unseen_count; i++) {
+        unseen[i].logged += since;
+        unseen[i].waited += since;
+        if (unseen[i].riding > 0) unseen[i].riding += since;
+    }
     since = 0;
     for (unsigned i = 0; i < unseen_count;) {
         Unseen *u = &unseen[i];
-        char lua[1200], res[256], line[300];
+        char lua[1600], res[256], line[300];
         snprintf(lua, sizeof(lua),
             "local n = '%s' if not Utility_DoesActorExist(n) then return 'gone' end "
             "local I = Utility_GetActorAsInt local p = I(Utility_GetActor('player0')) "
             "local pv = I(Utility_GetActorsVehicle('player0')) "
             "if pv == I(Utility_GetActor(n)) then return 'wait|the player is in it' end "
-            "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then return 'wait|it rides with the player' end "
+            "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then "
+            /* 0.526: riding with the player 20 s on, told to get out (Gaza's
+             * The Informants: the delivered officer rode along for ever) */
+            "if %d == 1 then Ai_CommandClearAll(n) Ai_CommandQueue(n, 'Exit', 'hiPri') return 'ride|told to get out' end "
+            "return 'ride|it rides with the player' end "
             "local x, y, z = Actor_GetPosition(n) local px, py, pz = Actor_GetPosition('player0') "
             "local dd = (x - px) * (x - px) + (z - pz) * (z - pz) "
             "if dd < %.0f then return 'near|' .. dd end "
             "if dd < %.0f and Foundry_Sees('player0', n, %.0f, 140, 0, 1) then return 'seen|' .. dd end "
             "Objective_Remove(n) Actor_Remove(n) return 'removed|' .. dd",
-            u->name, u->near_ * u->near_, u->far_ * u->far_, u->far_);
+            u->name, u->riding >= 21.0 ? 1 : 0, u->near_ * u->near_, u->far_ * u->far_, u->far_);
         int st = lua_line_any(lua, res, sizeof(res));
         char why[96];
         const char *bar = strchr(res, '|');
@@ -5965,10 +5973,21 @@ static void unseen_poll(double dt)
         if (st > 0 || st < 0) snprintf(why, sizeof(why), "can't check: %.80s", res);
         else if (!strcmp(res, "gone")) snprintf(why, sizeof(why), "gone already");
         else if (!strncmp(res, "wait|", 5)) snprintf(why, sizeof(why), "%.80s", res + 5);
+        else if (!strncmp(res, "ride|", 5)) {
+            if (!strcmp(res + 5, "told to get out")) {
+                u->told++;
+                snprintf(why, sizeof(why), "it rode with the player %.0f s: told to get out (%d)", u->riding - 1.0, u->told);
+                u->riding = 1.0;                          /* again in 20 s if it stays */
+            } else {
+                snprintf(why, sizeof(why), "it rides with the player%s", u->told ? " (told to get out)" : "");
+                if (u->riding <= 0) u->riding = 1.0;      /* counting from now */
+            }
+        }
         else if (!strncmp(res, "near|", 5)) snprintf(why, sizeof(why), "the player within %.0f m (%.0f m)", u->near_, m);
         else if (!strncmp(res, "seen|", 5)) snprintf(why, sizeof(why), "in the player's sight, %.0f m", m);
         else if (!strncmp(res, "removed|", 8)) why[0] = 0;
         else snprintf(why, sizeof(why), "can't check: %.80s", res);
+        if (strncmp(res, "ride|", 5)) u->riding = 0;
         int done = !strncmp(res, "removed|", 8) || !strcmp(res, "gone");
         if (done) {
             if (!strcmp(res, "gone")) snprintf(line, sizeof(line), "remove: %s already gone", u->name);

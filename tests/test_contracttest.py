@@ -972,6 +972,25 @@ class RetailMechanicsTests(unittest.TestCase):
                   "action jammer", "COMPLETE"):
             self.assertIn(s, steps)
 
+    def test_killed_counts_only_the_players_hits(self):
+        """0.526: "killed:<actor>" fires when they die and the player (or their
+        vehicle) hit them; a death by anyone else is logged and not counted."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "killed:guard1", "do": "pay", "amount": 1}]}
+        scripts, world = build(doc)
+        world.actors |= {"guard1"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("killed: guard1 (civ) by the player", "moment: killed guard1", "action pay"):
+            self.assertIn(s, steps)
+        # not by the player: the moment's callback with no hit noted
+        from mercfoundry import missions
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("died, not by the player (no hit by the player or their vehicle on them): not counted", src)
+        self.assertIn("m.since = Foundry_PlayerHit and (Foundry_PlayerHit() or 0) or 0", src)
+        self.assertEqual(missions.when_of("killed:guard1", 1, "x"), ("killed", "guard1"))
+
     def test_restricted_zone_for_the_contract(self):
         """0.503: a faction zone on for the contract only: off again however it ends,
         the player's comings and goings and the owner's spotting logged; "trespass:" moment."""
@@ -1024,6 +1043,8 @@ class RetailMechanicsTests(unittest.TestCase):
                   "trespass: idf_ground: stood down (left, out 2 s), 2 guards back to their own"):
             self.assertIn(s, steps)
         self.assertLess(steps.index("warned by"), steps.index("hostile while inside ("))
+        # 0.526: the same men aren't "new" (and ordered to attack) every second
+        self.assertEqual(steps.count("guards attacking"), 1, steps)
         # leaving inside the warning: no attack
         g = ct.ContractGame(scripts, world, set(), set())
         g.near_people, g.factions, g.sees = ("guard1",), {"guard1": "allies"}, {"guard1"}
@@ -1202,7 +1223,8 @@ class RetailMechanicsTests(unittest.TestCase):
                   "watch spotted:15:enc:Guards after starts:3 starts", "escape check armed: 1 must not reach away free",
                   "[sim] officer driven through away as a captive", "escape: officer entered away, ignored (captive)",
                   "escape: officer left away; watched again", "foundry4 lost", "foundry5: kept to the end",
-                  "COMPLETE, earned 10000"):
+                  "COMPLETE, earned 10000",
+                  "foundry3: officer delivered: told to get out of the vehicle"):     # 0.526
             self.assertIn(s, steps)
         self.assertNotIn("foundry4: kept to the end", steps)
         # the watch came after objective 3 started, not before

@@ -1094,6 +1094,11 @@ def _visit_moments(g):
             # any of them could see the player); a later pass kills them
             if name not in g.dead and name not in waiting:
                 g.kill(name)
+        elif kind == "killed":
+            # 0.526: the player kills them (their hit noted first, as the port does)
+            if name not in g.dead and name not in waiting:
+                g.player_hits.append(name)
+                g.kill(name)
         elif kind == "hostile":
             g.pulses.append(("hostile", name))
         elif kind == "boarded":
