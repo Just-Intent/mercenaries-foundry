@@ -110,6 +110,8 @@ def _library(data):
         data.sound_library = xsb.Library(data.dir)
         data.sound_waves = {}           # (wave bank, index) -> (.wav bytes, mod, file label)
         data.sound_new = {}             # sound bank -> {cue name lower: (name, .wav bytes, mod, file label)}
+        data.sound_3d = set()           # "bank.cue" lower: new voice cues kept 3D ({"3d": true})
+        data.sound_flat = {}            # "bank.cue" lower: whether the new cue was made flat
     return data.sound_library
 
 
@@ -130,14 +132,24 @@ def apply(data, folder, result):
         if bank.lower() not in lib.sound_paths:
             raise ValueError(f"{label}: the game has no sound bank {bank!r}")
         try:
-            like = str(json.loads(j.read_text(encoding="utf-8")).get("like") or "")
+            doc = json.loads(j.read_text(encoding="utf-8"))
+            like = str(doc.get("like") or "")
+            three_d = doc.get("3d", False)
         except (ValueError, AttributeError):
-            raise ValueError(f"{label}: give {{\"like\": \"<a cue of {bank}>\"}}") from None
+            raise ValueError(f"{label}: give {{\"like\": \"<a cue of {bank}>\"}} and/or {{\"3d\": true}}") from None
+        if not isinstance(three_d, bool) or set(doc) - {"like", "3d"}:
+            raise ValueError(f"{label}: keys are \"like\" (a cue of {bank} to copy) and \"3d\" (true: "
+                             "a voice line fades with distance from where it's played, as the copied cue)")
+        if three_d:
+            data.sound_3d.add(f"{bank}.{j.stem}".lower())
+        if not like:
+            continue
         sb = lib.sound_bank(bank)
         cue = sb.cue(like)
         if cue is None:
             raise ValueError(f"{label}: {bank} has no cue {like!r} to copy")
         copies[(bank.lower(), j.stem.lower())] = _queue_like(data, lib, bank, j.stem, cue, label, result)
+        copies[(bank.lower(), j.stem.lower())]["3d"] = three_d
     for f in files:
         rel = f.relative_to(root)
         new = len(rel.parts) == 3 and rel.parts[1].lower() == "new"
@@ -281,10 +293,29 @@ def _registry(data, bank):
     raise ValueError(f"no assets.dsk record lists sound bank {bank}'s cues")
 
 
-def _copy_entry(kids, tag, old, new, wave=None, also=()):
+def _flat_flot(d):
+    """A FLOT record made flat: positional 0, the entry's priority and volume
+    (as every flat retail entry: those three only)."""
+    pairs = d.split(b"\0")
+    vals = dict(zip(pairs[0::2], pairs[1::2]))
+    if b"positional" not in vals:
+        return d
+    if set(vals) - {b"positional", b""} == set() or b"priority" not in vals:
+        return d.replace(b"positional\x001\x00", b"positional\x000\x00")
+    return b"positional\x000\x00priority\x00%s\x00volume\x00%s\x00" % (vals[b"priority"], vals.get(b"volume", b"0"))
+
+
+def _is_voice(kids, tag, entry):
+    """Whether a registry sound entry is a voice line (category voiceover)."""
+    body = next((b for t, b in kids if t == tag and _entry_name(b).lower() == entry.lower()), b"")
+    return b"category\0voiceover\0" in body
+
+
+def _copy_entry(kids, tag, old, new, wave=None, also=(), flat=False):
     """A copy of a registry chunk renamed from old to new (and, for a sound,
     playing `wave` = (wave bank, index)); `also`: more (old, new) names in
-    it to rename (a cue entry's sound entry)."""
+    it to rename (a cue entry's sound entry). flat (0.530): positional 0 in
+    its FLOT, so it plays at full volume wherever it's played from."""
     body = next((b for t, b in kids if t == tag and _entry_name(b).lower() == old.lower()), None)
     if body is None:
         raise ValueError(f"no {tag.decode()} entry for {old}")
@@ -293,9 +324,14 @@ def _copy_entry(kids, tag, old, new, wave=None, also=()):
     def ser(c, parent, edit):
         if c.children:
             return ucfb.pack_chunk(c.tag, b"".join(ser(k, c.tag, edit) for k in c.children))
+        if c.tag == b"FLOT" and flat and edit is not _same:
+            return ucfb.pack_chunk(c.tag, _flat_flot(c.data))
         return ucfb.pack_chunk(c.tag, edit(c.data, parent))
 
-    if ser(tree, None, lambda d, p: d) != ucfb.pack_chunk(tag, body):
+    def _same(d, p):
+        return d
+
+    if ser(tree, None, _same) != ucfb.pack_chunk(tag, body):
         raise ValueError(f"the {tag.decode()} entry for {old} doesn't rebuild exactly")
     old_b, new_b = old.encode("latin-1"), new.encode("latin-1")
 
@@ -354,8 +390,11 @@ def _add_copy(lib, data, bank, sb, kids, copy_, label, added, new_cues, new_kids
     if tag is None:
         raise ValueError(f"{label}: no sound entry for {cue_entry} ({sound_entry})")
     other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
-    new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other))
-    new_kids.append(_copy_entry(kids, tag, sound_entry, full, reg_map))
+    # 0.530: a voice line plays flat unless the mod asks for 3D ({"3d": true})
+    flat = _is_voice(kids, tag, sound_entry) and not copy_.get("3d")
+    new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
+    new_kids.append(_copy_entry(kids, tag, sound_entry, full, reg_map, flat=flat))
+    data.sound_flat[full.lower()] = flat
     shared = len(copy_["waves"]) - len(copy_["files"])
     result.changes.append(f"sound {bank}.{name}: {len(copy_['files'])} of {bank}.{cue.name}'s "
                           f"{len(copy_['waves'])} waves its own" + (f", {shared} shared with it" if shared else ""))
@@ -382,6 +421,7 @@ def finish(data, result):
             wbank, windex = sb.sounds[template.sound].waves[0]
             e = lib.wave_bank(wbank).entries[windex]
             cue_entry = f"{bank}.{template.name}"
+            voice = _is_voice(kids, tag, sound_entry)
         new_cues, new_kids = [], []
         for name, body, _, label in cues.values():
             if isinstance(body, dict):
@@ -397,8 +437,10 @@ def finish(data, result):
             new_cues.append((name, index, sb.wave_banks.index(wbank), template.sound))
             full = f"{bank}.{name}"
             other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
-            new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other))
-            new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index)))
+            flat = voice and full.lower() not in data.sound_3d
+            new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
+            new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index), flat=flat))
+            data.sound_flat[full.lower()] = flat
             ch, rate, _ = xwb.read_wav(body)
             if (ch, rate) != (e.channels, e.rate):
                 result.warnings.append(f"{label}: converted from {ch} channel{'s' if ch != 1 else ''} at {rate} Hz "
@@ -413,10 +455,11 @@ def finish(data, result):
             continue
         entry = next(b for t, b in kids if t == tag and _entry_name(b).lower() == sound_entry.lower())
         kind = sb.sounds[template.sound].kind
+        three_d = tag == b"xsh_" and b"positional\x000\x00" not in entry
         result.changes.append(f"sound bank {bank}: {len(new_cues)} new cue{'s' if len(new_cues) != 1 else ''} "
                               f"(settings from {template.name}"
-                              + (", 3D: fades with distance"
-                                 if tag == b"xsh_" and b"positional\x000\x00" not in entry else "")
+                              + (", voice lines played flat (heard wherever they're played; {\"3d\": true} keeps "
+                                 "one 3D)" if three_d and voice else ", 3D: fades with distance" if three_d else "")
                               + (", looped whole" if kind == "tracks" else "") + f"), registered in {a}")
     by_bank = {}
     for (bank, index), (body, _, label) in data.sound_waves.items():
@@ -445,6 +488,56 @@ def finish(data, result):
         parts = [f"{len(replace)} wave{'s' if len(replace) != 1 else ''} replaced"] if replace else []
         parts += [f"{len(new)} wave{'s' if len(new) != 1 else ''} added"] if new else []
         result.changes.append(f"wave bank {bank}: " + ", ".join(parts))
+    _check_reachable(data, lib, result)
+
+
+def _check_reachable(data, lib, result):
+    """0.530: every new cue, read back from what the build wrote: its sound
+    bank names it, its sound's waves are in a wave bank the game loads
+    (rsm_xbox.ini) and within that bank as built, and the registry lists its
+    cue entry. A cue that can't reach its wave fails the build."""
+    if not data.sound_new:
+        return
+    wave_counts, bad, n = {}, [], 0
+
+    def waves_in(wbank):
+        key = wbank.lower()
+        if key not in wave_counts:
+            path = lib.wave_paths.get(key)
+            if path is None:
+                wave_counts[key] = None
+            else:
+                body = data.files.get(lib.rel(path))
+                wave_counts[key] = len((xwb.parse(body) if body is not None else lib.wave_bank(key)).entries)
+        return wave_counts[key]
+    for bank, cues in sorted(data.sound_new.items()):
+        path = lib.sound_paths[bank]
+        sb = xsb.parse(data.files.get(lib.rel(path)) or path.read_bytes())
+        _, _, kids, _ = _registry(data, bank)
+        listed = {_entry_name(b).lower() for t, b in kids if t == b"xcl_"}
+        for name, _, _, label in cues.values():
+            n += 1
+            cue = sb.cue(name)
+            if cue is None:
+                bad.append(f"{label}: {bank}.{name} isn't in the built sound bank")
+                continue
+            waves = sb.cue_waves(cue)
+            if not waves:
+                bad.append(f"{label}: {bank}.{name} plays no wave")
+            for wbank, index in waves:
+                count = waves_in(wbank)
+                if count is None:
+                    bad.append(f"{label}: {bank}.{name} plays wave bank {wbank}, which the game doesn't load")
+                elif index >= count:
+                    bad.append(f"{label}: {bank}.{name} plays wave {index} of {wbank}, which has {count}")
+            if f"{bank}.{name}".lower() not in listed:
+                bad.append(f"{label}: the game's registry doesn't list {bank}.{name}")
+    if bad:
+        raise ValueError("new sound cues that can't reach their waves in game: " + "; ".join(bad[:8])
+                         + (f"; and {len(bad) - 8} more" if len(bad) > 8 else ""))
+    flat = sum(1 for v in data.sound_flat.values() if v)
+    result.changes.append(f"sound check: all {n} new cue{'s' if n != 1 else ''} reach their waves in game "
+                          f"({flat} voice line{'s' if flat != 1 else ''} played flat)")
 
 
 def chatter_events(data_dir):

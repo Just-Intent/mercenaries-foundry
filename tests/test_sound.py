@@ -416,10 +416,46 @@ class SoundModTest(unittest.TestCase):
         (self.mod / "sounds" / "fx" / "new" / "extra.wav").write_bytes(xwb.wav(tone(3000, 660), 1, 22050))
         out = Path(self.tmp.name) / "out"
         result = modbuild.build(self.mod, self.data, out)
-        self.assertTrue(any("3D: fades with distance" in c for c in result.changes))
+        # 0.530: a voice line (category voiceover) plays flat: radio and HQ lines are played with
+        # no speaker, and a 3D one sounded at the world's origin, out of earshot (Gaza)
+        self.assertTrue(any("voice lines played flat" in c for c in result.changes), result.changes)
+        self.assertIn("sound check: all 1 new cue reach their waves in game (1 voice line played flat)", result.changes)
         arc = dsk.Archive(out / "assets.dsk")
         root = ucfb.parse(arc.read(arc.records[0]))[0]
         self.assertEqual([c.tag for c in root.children], [b"xcl_", b"xsh_", b"xcl_", b"xsh_"])
+
+        def flot(entry):
+            return next(k.data for k in entry.children if k.tag == b"FLOT")
+        self.assertIn(b"positional\x001\x00", flot(root.children[1]))      # the game's own stays 3D
+        self.assertIn(b"positional\x000\x00", flot(root.children[2]))      # the new cue: flat
+        self.assertIn(b"positional\x000\x00", flot(root.children[3]))
+        # {"3d": true} keeps it 3D
+        (self.mod / "sounds" / "fx" / "new" / "extra.json").write_text('{"3d": true}')
+        out2 = Path(self.tmp.name) / "out2"
+        modbuild.build(self.mod, self.data, out2)
+        arc = dsk.Archive(out2 / "assets.dsk")
+        root = ucfb.parse(arc.read(arc.records[0]))[0]
+        self.assertIn(b"positional\x001\x00", flot(root.children[3]))
+
+    def test_voice_lines_logged_as_played(self):
+        """0.530: the scripts log each voice line the game plays (a length) or doesn't."""
+        from mercfoundry import luarun, luacheck
+        from mercfoundry.missions import VO_LOG_LUA
+        self.assertEqual(luacheck.check(VO_LOG_LUA), [])
+        log, got = [], []
+        it = luarun.Interpreter()
+        g = it.globals
+        g["Foundry_Log"] = lambda m, *_: log.append(m) or []
+        g["Audio_PlayVoiceover"] = lambda *a: got.append(len(a)) or ([12, 3.5] if a[0] == "leu.gzh1" else [0, 0])
+        g["Audio_PlayVoiceoverCB"] = lambda *a: [13, 2.0]
+        it.run(VO_LOG_LUA + "Audio_PlayVoiceover('leu.gzh1')\nAudio_PlayVoiceover('leu.nope', 'sw_x')\n"
+               "local h, t = Audio_PlayVoiceoverCB('ser.gzh2', 'cb')\nT = t\n", "vo")
+        self.assertEqual(got, [1, 2])                    # called with the arguments it was given, no more
+        self.assertEqual(log[0], "sound: leu.gzh1 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker)")
+        self.assertEqual(log[1], "sound: leu.nope NOT played (Audio_PlayVoiceover: handle 0, length 0): "
+                                 "no such cue, or no voice free")
+        self.assertIn("sound: ser.gzh2 playing (Audio_PlayVoiceoverCB, handle 13, 2 s", log[2])
+        self.assertEqual(g["T"], 2.0)
 
     def test_new_cue_that_exists(self):
         (self.mod / "sounds" / "fx" / "new").mkdir()

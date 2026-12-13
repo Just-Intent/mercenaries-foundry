@@ -323,7 +323,7 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
     missions.interiors_lua); both set up when free roam starts there. deck:
     the map has a mod's Deck of 52 (deck/*.json): free roam there shows its
     cards in the PDA and arms its number cards (deck.script)."""
-    from ..missions import _lua_str, travel_lua
+    from ..missions import _lua_str, travel_lua, VO_LOG_LUA
     lines = [f"-- {name}: written by mercfoundry from maps/{name}.json (scripts/{name}.lua replaces it)",
              "function ScriptInit()",
              # 0.364: the player's money back. Retail's maps call
@@ -515,6 +515,8 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
         from .. import shop as _shop
         text += _shop.lua(f"foundry_{name.lower()}_", name, shop_items,
                           _shop.is_open(f"maps/{name}.json", doc))
+    # 0.530: its voice lines (an HQ's leaders, banter) logged as played or not
+    text += VO_LOG_LUA
     return text
 
 def _apply_maps(data, folder, result):

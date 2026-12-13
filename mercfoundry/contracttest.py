@@ -584,6 +584,9 @@ class ContractGame(Game):
                 ((2.0 if _s(a) in G.near_player else 30.0),) if G.ESCORT_FAR else ()),
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
+            # 0.530: a handle and the line's length, as the game (the scripts wrap it to log it)
+            "Audio_PlayVoiceover": lambda sound=None, *_: (rec("Audio_PlayVoiceover", _s(sound)) or
+                                                          (float(G.next_handle), VOICE_SECONDS)),
             "Foundry_Log": flog,
             # 0.498: vehicles are those the contract names as one (a drop's, an
             # objective's "vehicle"/"veh"); everyone else is a person

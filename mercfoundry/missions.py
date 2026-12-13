@@ -977,6 +977,40 @@ def _alive_lua(doc, squad_members):
             "end\n")
 
 
+VO_LOG_LUA = """-- 0.530: every voice line the game is asked to play, in plugins.log (Gaza:
+-- its recorded radio and HQ lines were never heard, and nothing said whether
+-- the game played them). Audio_PlayVoiceover and Audio_PlayVoiceoverCB give
+-- a handle and the line's length; a length means the cue was found and a
+-- voice started. Wrapped once per script (retail's banter calls them too).
+function foundry_VoSaid(how, c, h, t, who)
+if not Foundry_Log then return end
+if type(t) == 'number' and t > 0 then
+Foundry_Log('sound: ' .. tostring(c) .. ' playing (' .. how .. ', handle ' .. tostring(h) .. ', ' .. tostring(t) .. ' s, '
+            .. (who and ('from ' .. tostring(who)) or 'no speaker') .. ')')
+else
+Foundry_Log('sound: ' .. tostring(c) .. ' NOT played (' .. how .. ': handle ' .. tostring(h) .. ', length ' .. tostring(t)
+            .. '): no such cue, or no voice free')
+end
+end
+if Audio_PlayVoiceover and not fFoundryPlayVO then
+fFoundryPlayVO = Audio_PlayVoiceover
+function Audio_PlayVoiceover(...)
+local h, t = fFoundryPlayVO(unpack(arg))
+foundry_VoSaid('Audio_PlayVoiceover', arg[1], h, t, arg[2])
+return h, t
+end
+end
+if Audio_PlayVoiceoverCB and not fFoundryPlayVOCB then
+fFoundryPlayVOCB = Audio_PlayVoiceoverCB
+function Audio_PlayVoiceoverCB(...)
+local h, t = fFoundryPlayVOCB(unpack(arg))
+foundry_VoSaid('Audio_PlayVoiceoverCB', arg[1], h, t, arg[3])
+return h, t
+end
+end
+"""
+
+
 ROSTER_LUA = """-- 0.517: squads read as the mission runs (Gaza's Hold the Fence: lorries
 -- made crewed, their riders put in a squad on the drop, as retail's sw_sk1
 -- SpawnAPC). Each squad a destroy, morale, attack, distance log or squad
@@ -2403,7 +2437,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         loads += f"Actor_SetPosition('player0', {x:.2f}, {y:.2f}, {z:.2f})\n"
         loads += f"Actor_SetYaw('player0', {player_yaw(start.get('heading')):.1f})   -- heading {float(start.get('heading') or 0):g}\n"
     return f"""-- {asset_id}: written by mercfoundry from missions/{asset_id}.json "objectives".
-{ROSTER_LUA}tFoundryObjectives = {{    -- main objectives, in order
+{ROSTER_LUA}{VO_LOG_LUA}tFoundryObjectives = {{    -- main objectives, in order
 {main_table}
 }}
 tSupport = {{              -- support items for the mission (retail's: mission.lua adds them, and resets after)
