@@ -103,6 +103,7 @@ class BuildWorld:
         self.known = False          # the layers were read (else every name exists)
         self.vehicles = {}          # 0.501: name (lower) -> the game's Actor_GetType, from objectType
         self.crews = {}             # 0.518: name (lower) -> [(seat, template)]: its RiderOccupant_X, by RiderType_X
+        self.placed = {}            # 0.522: name (lower) -> (x, y, z) where it's placed
 
     @classmethod
     def read(cls, folder):
@@ -115,6 +116,8 @@ class BuildWorld:
             w.layers.add(obj["layer"].lower())
             if obj["name"]:
                 w.actors.add(obj["name"].lower())
+                if obj.get("position"):
+                    w.placed[obj["name"].lower()] = tuple(float(v) for v in obj["position"][:3])
                 props = {str(k).lower(): str(v) for k, v in obj.get("properties") or []}
                 kind = VEHICLE_TYPES.get(props.get("objecttype", "").lower())
                 if kind:
@@ -243,6 +246,7 @@ class ContractGame(Game):
         self.riding = {}            # 0.504: who rides in which named vehicle (ActorVehicle_GetRiderList)
         self.seats = {}             # 0.518: a rider's seat (driver, gunner; else passenger)
         self.gone_calls = set()     # 0.521: calls given a gone man's handle
+        self.driven = set()         # 0.522: vehicles the sim drove to a MoveToActor target
         self.exists_fn = None
         for n in getattr(world, "crews", {}):    # 0.518: placed crewed vehicles have their crews aboard
             if not n.startswith("template_") and n in world.actors:
@@ -575,6 +579,8 @@ class ContractGame(Game):
             "Actor_SetPosition": lambda a=None, x=0.0, y=0.0, z=0.0, *_: (G.positions.__setitem__(_s(a), (float(x), float(y), float(z))), ())[1],
             "Utility_GetDistanceBetweenActors": lambda a=None, b=None, *_: (
                 (G.distance(_s(a), _s(b)),) if G.ESCORT_WALK else
+                # 0.522: a vehicle the sim drove (MoveToActor), measured from where it is
+                (G.distance(_s(a), _s(b)),) if (_s(a) in G.driven or _s(b) in G.driven) else
                 ((2.0 if _s(a) in G.near_player else 30.0),) if G.ESCORT_FAR else ()),
             "Utility_ReadLevelFile": read_level, "Shop_UnlockItem": unlock,
             "Audio_PlayVoiceoverCB": voice, "Utility_QuestionBox": question,
@@ -715,6 +721,10 @@ class ContractGame(Game):
         if k == "Event_PlayerIsBeingFilmed":
             return (True,) if ("filmed",) in pulses else None
         if k == "Event_AiCommandStatus":
+            # 0.522: STALL_DROPS: a vehicle's path never ends (Gaza's 0.521 paths
+            # weren't loaded): its drop falls back to MoveToActor
+            if self.STALL_DROPS and self.is_vehicle(_s(who)):
+                return None
             return (who,)
         if k == "Event_ActorIsHostileToward":
             return (who, "player0") if ("hostile", who) in pulses else None
@@ -749,6 +759,7 @@ class ContractGame(Game):
     # the player honks once a target starts filming (they board, the vehicle
     # standing where it was parked)
     STALL_MOVES = False
+    STALL_DROPS = False
     HONK_AT_FILM = False
     DRIVE_OFF_AT_FILM = False   # 0.481: the vehicle leaves once they film, back 20 s later
     # 0.485, for tests: everyone starts 30 m from the player until a MoveToActor
@@ -767,8 +778,12 @@ class ContractGame(Game):
     ESCORT_WALK = False
     WENT_BACK = False
 
+    def where(self, a):
+        """0.522: where an actor is: moved by the sim, else where it's placed."""
+        return self.positions.get(a) or getattr(self.world, "placed", {}).get((a or "").lower()) or (0.0, 0.0, 0.0)
+
     def distance(self, a, b):
-        (ax, _, az), (bx, _, bz) = self.positions.get(a, (0.0, 0.0, 0.0)), self.positions.get(b, (0.0, 0.0, 0.0))
+        (ax, _, az), (bx, _, bz) = self.where(a), self.where(b)
         return ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5
 
     def walk_escort(self, o, live, zone):
@@ -845,6 +860,17 @@ class ContractGame(Game):
             self.next_handle += 1
         if cmd == "exit":
             at(1.0, lambda: self.get_out(who))
+        elif cmd == "movetoactor" and len(args) > 2 and self.is_vehicle(who):
+            # 0.522: a vehicle driven to an actor (a drop's fallback, a close): there
+            # after a while, 10 m short of it (where it stands then)
+            target = _s(args[2])
+            self.calls.append(("drive to", (who, target)))
+
+            def arrive():
+                tx, ty, tz = self.where(target)
+                self.positions[who] = (tx + 10.0, ty, tz)
+                self.driven.add(who)
+            at(self.AI_MOVE_SECONDS * 2, arrive)
         elif cmd in ("movetoactor", "pathmove") and self.ESCORT_WALK:
             # 0.506: a walked escort's catch-up (to the player, or along the path)
             self.calls.append(("catch up", (who, cmd)))
@@ -894,6 +920,10 @@ class ContractGame(Game):
             self.riding[r] = vehicle
             self.seats[r] = seat
             self.passengers.add(r)
+
+    def is_vehicle(self, who):
+        """0.522: a vehicle (placed with an objectType of one, or made with a crew)."""
+        return (who or "").lower() in getattr(self.world, "vehicles", {}) or who in self.riding.values()
 
     def get_out(self, who):
         if who in self.riding:          # 0.518: a seated crewman gets out by the vehicle
@@ -1359,11 +1389,14 @@ def _new_game(scripts, world, retail):
     return ContractGame(scripts, world, retail["called"], retail["defined"])
 
 
-def test_contract(cid, scripts, world, retail, rows):
+def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     """One contract: started, played to completion, then a failure run for
-    each fail condition. Returns a Report."""
+    each fail condition. Returns a Report. stall_drops (0.522): every drop's
+    path stalls, as Gaza's did when its paths weren't loaded; each must still
+    land (its MoveToActor fallback)."""
     rep = Report(cid)
     g = _new_game(scripts, world, retail)
+    g.STALL_DROPS = stall_drops
     err = start(g, cid, rows)
     if err:
         rep.problems.append(f"start: {err}")
@@ -1384,6 +1417,8 @@ def test_contract(cid, scripts, world, retail, rows):
         row = rows.get(cid)
         if row and row.get("play") and g.scribble.get(f"foundry_done_{cid}") is None:
             rep.problems.append("done, but foundry_contracts didn't note it (foundry_done_" + cid + ")")
+    if stall_drops:
+        rep.problems += _stalled_drops(g)
     rep.problems += _mail_problems(g)
     rep.problems += _names(mg, world, g.spawned)
     rep.problems += _code_problems(g, retail["engine"])
@@ -1399,6 +1434,25 @@ def test_contract(cid, scripts, world, retail, rows):
     for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
     return rep
+
+
+def _stalled_drops(g):
+    """0.522 (--stall-drops): each drop whose vehicle was there landed, and
+    where it ended (from its marker, the player)."""
+    out = []
+    for a in _items(g.mission_globals().get("tFoundryActions")):
+        if _s(a.get("act")) != "drop":
+            continue
+        v = _s(a.get("vehicle"))
+        if not (v in g.spawned or (v or "").lower() in g.world.actors) or v in g.dead:
+            continue
+        mark = _s(a.get("dmark"))
+        where = f"{g.distance(v, mark):.0f} m from {mark}, {g.distance(v, 'player0'):.0f} m from the player"
+        if not a.get("landed"):
+            out.append(f"drop {v}: its path stalled and it never landed ({where})")
+        else:
+            g.notes.append(f"[sim] drop {v} landed with its path stalled, {where}")
+    return out
 
 
 def _fail_run(cid, i, scripts, world, retail, rows, rep):
@@ -1480,7 +1534,7 @@ def retail_names(scripts_retail):
     return {"defined": defined, "called": called, "engine": engine}
 
 
-def run(build, retail=None, only=None, side=True, map_=None, verbose=False):
+def run(build, retail=None, only=None, side=True, map_=None, verbose=False, stall_drops=False):
     """Test every contract in a build. build: its output folder; retail: the
     game's DATAxbox (for its scripts' names; default: the build's own
     archives). Returns (problem count, report lines)."""
@@ -1494,7 +1548,7 @@ def run(build, retail=None, only=None, side=True, map_=None, verbose=False):
         if only and not any(re.fullmatch(p.replace("*", ".*"), cid) for p in only):
             continue
         try:
-            rep = test_contract(cid, scripts, world, names, rows)
+            rep = test_contract(cid, scripts, world, names, rows, stall_drops=stall_drops)
         except Exception as e:          # the harness's own trouble: reported, not hidden
             rep = Report(cid)
             rep.problems.append(f"the test itself broke: {type(e).__name__}: {e}")

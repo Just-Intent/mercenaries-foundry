@@ -301,7 +301,7 @@ def cmd_mod_test_contracts(args):
     """mod test-contracts: contracttest.run on a build."""
     from .contracttest import run
     bad, lines = run(args.out, retail=args.retail, only=args.only, map_=(args.map or "").lower() or None,
-                     verbose=args.verbose)
+                     verbose=args.verbose, stall_drops=args.stall_drops)
     for line in lines:
         print(line)
     print("all contracts ok" if not bad else f"{bad} contract(s) with problems")
@@ -1054,6 +1054,9 @@ def main(argv=None):
                                                  "conditions (exits 1 on a problem)")
     m.set_defaults(fn=cmd_mod_test_contracts)
     m.add_argument("out", help="a mod build's output folder (its assets.dsk)")
+    m.add_argument("--stall-drops", action="store_true",
+                   help="every vehicle's path stalls (as when the game's path list was full): each drop must "
+                        "still land, by its MoveToActor fallback; path drives without one won't arrive (0.522)")
     m.add_argument("--retail", help="the game's DATAxbox (its scripts tell which functions the game has; "
                                     "default: the build's own)")
     m.add_argument("--only", action="append", metavar="ID",

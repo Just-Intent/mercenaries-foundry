@@ -710,6 +710,7 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 raise ValueError(f"{what}: a drop needs \"vehicle\" (crewed, its riders aboard) and \"path\" (to where it lands)")
             later_cbs.append(f"function foundry_Dropped{k}() foundry_Dropped(tFoundryActions[{k}]) end")
             row += (f", vehicle = {_lua_str(vehicle)}, path = {_lua_str(path)}, dcb = 'foundry_Dropped{k}', "
+                    f"dmark = {_lua_str(drop_marker_name(asset_id, k))}, "
                     f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else "")
                     + _anchor_field(a, what))
             # 0.516: retail's APCDrop_DropCallback: each rider Ai_SetSquad into
@@ -987,7 +988,7 @@ function foundry_RosterOf(enc, sq)
 local k = enc .. ':' .. sq
 local r = tFoundryRoster[k]
 if not r then
-r = { enc = enc, sq = sq, key = k, list = {}, has = {}, ids = {}, idOf = {}, subs = {} }
+r = { enc = enc, sq = sq, key = k, list = {}, has = {}, ids = {}, idOf = {}, subs = {}, aboard = {} }
 tFoundryRoster[k] = r
 end
 return r
@@ -1053,11 +1054,14 @@ return t
 end
 -- someone joins a squad as the mission runs: its lists gain him, and the
 -- squad's moments ("dead:", "near:") watch him too
-function foundry_Join(enc, sq, a, sHow)
+function foundry_Join(enc, sq, a, sHow, bAboard)
 if not a then return end
 local r = foundry_RosterOf(enc, sq)
 if foundry_RosterKnows(r, a) then return end
 foundry_RosterAdd(r, a)
+-- 0.522: a drop's rider counted from the start isn't in the game's squad yet
+-- (Ai_SetSquad comes as he gets out), so squad orders go to him by name too
+if bAboard then local id = foundry_Id(a) if id then r.aboard[id] = a end end
 local alive = 0
 for j, m in ipairs(r.list) do if Utility_DoesActorExist(m) and Actor_IsAlive(m) then alive = alive + 1 end end
 foundry_Note('squad: ' .. r.key .. ' +' .. foundry_Name(a) .. ' (' .. sHow .. '), ' .. table.getn(r.list) .. ' in it, ' .. alive .. ' alive')
@@ -1086,8 +1090,21 @@ end
 function foundry_SetSquad(a, enc, sq, sHow)
 if not a or not Utility_DoesActorExist(a) then return end
 Ai_SetSquad(a, enc, sq)
+local id = foundry_Id(a)
+if id then foundry_RosterOf(enc, sq).aboard[id] = nil end
 foundry_Join(enc, sq, a, sHow)
 foundry_RosterStart()
+end
+-- 0.522: a squad's riders counted aboard a drop and not yet in the game's
+-- squad: each gets fn (a squad order by name, as Squad_Command can't reach him)
+function foundry_Aboard(enc, sq, fn, sWhat)
+local r = enc and tFoundryRoster[enc .. ':' .. sq]
+if not r then return end
+local n = 0
+for id, a in pairs(r.aboard) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then fn(a) n = n + 1 end
+end
+if n > 0 then foundry_Note('order ' .. sWhat .. ': also ' .. n .. ' of ' .. r.key .. ' still aboard (not in its squad yet), by name') end
 end
 function foundry_RosterStart()
 if bFoundryRosterTick or not next(tFoundryRoster) then return end
@@ -1209,7 +1226,8 @@ foundry_Note('distance: ' .. s.name .. ', none alive')
 else
 foundry_Note('distance: ' .. s.name .. ', ' .. n .. ' alive, nearest ' .. foundry_Tenths(foundry_Root(near))
 .. ' m, farthest ' .. foundry_Tenths(foundry_Root(far)) .. ' m from ' .. d.toName .. '; moving ' .. moving .. ' of ' .. n
-.. ' (over 0.5 m/s), ' .. foundry_Name(first) .. ' ' .. foundry_Tenths(fspeed) .. ' m/s')
+.. ' (over 0.5 m/s), ' .. foundry_Name(first) .. ' ' .. foundry_Tenths(fspeed) .. ' m/s; last order '
+.. ((tFoundryLastOrder and tFoundryLastOrder[s.name]) or 'none'))
 end
 end
 end
@@ -1333,6 +1351,28 @@ def watch_marker_name(asset_id, i):
     AI is turned to (Foundry_AiLookAt), as retail's press AI turns to what
     happens near it."""
     return f"foundry_watch_{asset_id.lower()}_{i}"
+
+
+def drop_marker_name(asset_id, k):
+    """0.522: the marker at a drop's path's last node (action k), that its
+    vehicle drives to with MoveToActor when the path stalls."""
+    return f"foundry_drop_{asset_id.lower()}_{k}"
+
+
+def drop_markers(asset_id, doc, paths):
+    """[object spec] for the mission's own layer (0.522): each drop whose path
+    is in the layer gets the invisible location marker (as a defend post's) at
+    its last node."""
+    out = []
+    for k, a in enumerate(doc.get("actions") or [], 1):
+        if not isinstance(a, dict) or a.get("do") != "drop":
+            continue
+        pdoc = (paths or {}).get(a.get("path"))
+        pts = pdoc.get("points") if isinstance(pdoc, dict) else None
+        if pts:
+            out.append({"from": POST_MARKER_FROM, "name": drop_marker_name(asset_id, k),
+                        "position": [float(v) for v in pts[-1]], "yaw": 0.0})
+    return out
 
 
 def post_markers(asset_id, doc):
@@ -2802,6 +2842,7 @@ end
 o.given = true
 if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- not there yet
 foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. o.squad)
+if o.enc then tFoundryLastOrder[o.enc .. ':' .. o.squad] = o.act .. (o.to and (' ' .. o.to) or '') end   -- 0.522: for the distance log
 -- 0.394: "faction": its members change sides first (retail's Ai_SetFaction), so
 -- a friendly party can turn on the player without costing that faction's mood
 if o.faction then
@@ -2812,15 +2853,21 @@ o.hunting = true
 if o.pick then foundry_AttackPick(o) else foundry_AttackNext(o) end
 if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
 elseif o.act == 'attack' then foundry_AttackAt(o, o.target or 'player0')
-elseif o.act == 'hold' and o.enc then Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')
+elseif o.act == 'hold' and o.enc then
+Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')
+foundry_Aboard(o.enc, o.squad, function(a) Ai_Command(a, 'Wait', 'hiPri') end, 'hold')
 elseif o.act == 'move' and o.mpri == false then
 -- 0.514: no priority, as retail's advances: they fight on the way
 Squad_CommandQueue(o.enc, o.squad, 'TacticalMove', o.to)
 foundry_Note('order move: ' .. o.enc .. ':' .. o.squad .. ' TacticalMove ' .. o.to .. ', queued, no priority')
+foundry_Aboard(o.enc, o.squad, function(a) Ai_CommandQueue(a, 'TacticalMove', o.to) end, 'move')
 elseif o.act == 'move' then
 Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, o.mpri or 'hiPri')
 foundry_Note('order move: ' .. o.enc .. ':' .. o.squad .. ' TacticalMove ' .. o.to .. ', ' .. (o.mpri or 'hiPri'))
-elseif o.act == 'close' then Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')
+foundry_Aboard(o.enc, o.squad, function(a) Ai_Command(a, 'TacticalMove', o.to, o.mpri or 'hiPri') end, 'move')
+elseif o.act == 'close' then
+Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')
+foundry_Aboard(o.enc, o.squad, function(a) Ai_Command(a, 'MoveToActor', 'player0', 1.0, 1, 'hiPri') end, 'close')
 elseif o.act == 'strike' then
 o.i = 0
 foundry_StrikeStep(o)
@@ -2847,8 +2894,16 @@ elseif o.act == 'follow' then
 Ai_CommandClearAll(a)
 -- 0.511: a vehicle parks round its target (foundry_FollowTick)
 if not (o.park and foundry_FollowStart(o, a, j)) then Ai_CommandDefault(a, 'Follow', o.target, 'medPri') end
+-- 0.522: a vehicle on Follow is watched (and kept awake, its crew too) as a drive is
+foundry_DriveStart(a, nil, 'follow ' .. tostring(o.target), nil)
 elseif o.act == 'board' then Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')
-elseif o.act == 'exit' then Ai_Command(a, 'Exit', 'hiPri')
+elseif o.act == 'exit' then
+-- 0.522: a rider not yet in his squad joins it as he gets out (retail's APCDrop:
+-- Ai_SetSquad, then Exit), so the squad's next orders reach him
+local r = o.enc and tFoundryRoster[o.enc .. ':' .. o.squad]
+local id = r and foundry_Id(a)
+if id and r.aboard[id] then foundry_SetSquad(a, o.enc, o.squad, 'getting out') end
+Ai_Command(a, 'Exit', 'hiPri')
 end
 end
 end
@@ -2862,6 +2917,7 @@ end
 -- again and, with "anchor", Ai_Anchor'd there (retail's MoveDone: 45).
 -- People (TYPE_VEHICLE_HUMAN_*) aren't watched.
 tFoundryDrives = tFoundryDrives or {{}}
+tFoundryLastOrder = tFoundryLastOrder or {{}}
 tFoundryNotDriven = {{ TYPE_VEHICLE_HUMAN_GENERAL = true, TYPE_VEHICLE_HUMAN_PLAYER = true,
                       TYPE_VEHICLE_HUMAN_CIVILIAN = true, TYPE_VEHICLE_EMPLACED = true }}
 function foundry_DriveStart(v, h, what, anchor)
@@ -2869,10 +2925,16 @@ if not Utility_DoesActorExist(v) then return end
 local ty = Actor_GetType(v)
 if not ty or tFoundryNotDriven[ty] then return end
 Utility_SetSporeAllowHibernation(v, false)
+-- 0.522: its crew too (asleep, a driver far from the player doesn't drive)
+for j, r in pairs(ActorVehicle_GetRiderList(v, true, true, true) or {{}}) do
+if Utility_DoesActorExist(r) then Utility_SetSporeAllowHibernation(r, false) end
+end
+local old = tFoundryDrives[v]
 local x, y, z = Actor_GetPosition(v)
 tFoundryDrives[v] = {{ h = h, what = what, anchor = anchor, x0 = x, z0 = z, lx = x, lz = z, ticks = 0 }}
-foundry_Note('drive: ' .. v .. ' ordered: ' .. what .. ' (' .. tostring(ty) .. ', PathMove handle ' .. tostring(h)
-             .. ', kept awake' .. (anchor and (', anchored ' .. anchor .. ' m at the end') or '') .. '); '
+if old and old.drop then tFoundryDrives[v].drop = old.drop end
+foundry_Note('drive: ' .. v .. ' ordered: ' .. what .. ' (' .. tostring(ty) .. (h and (', PathMove handle ' .. tostring(h)) or '')
+             .. ', kept awake, its crew too' .. (anchor and (', anchored ' .. anchor .. ' m at the end') or '') .. '); '
              .. foundry_DriveRiders(v))
 if not bFoundryDriveTick then bFoundryDriveTick = true Event_RelativeTimer('foundry_DriveTick', 'b', 3.0) end
 end
@@ -2959,20 +3021,63 @@ if why == '' then why = 'no reason seen (driver in, awake)' end
 end
 -- (every 5th look, by a counter: the tester has no modulo)
 d.since = (d.since or 0) + 1
-if d.ticks <= 3 or going ~= d.going or d.since >= 5 then
+-- 0.522: every 3 s with a "distance_log" (Hold the Fence's watch)
+if d.ticks <= 3 or going ~= d.going or d.since >= 5 or tFoundryDist then
 d.since = 0
 local sp = Actor_GetVelocity and Actor_GetVelocity(v)
 foundry_Note('drive: ' .. v .. (going and ' driving' or (' NOT moving: ' .. why)) .. ', moved ' .. moved
              .. ' m in 3 s, ' .. foundry_DriveM(x, z, d.x0, d.z0) .. ' m from where it started, speed '
              .. foundry_Tenths(sp) .. ', driver ' .. tostring(drv) .. ', '
-             .. foundry_Tenths(Utility_GetDistanceBetweenActors(v, 'player0')) .. ' m from the player ('
-             .. d.what .. ')')
+             .. foundry_Tenths(Utility_GetDistanceBetweenActors(v, 'player0')) .. ' m from the player, at ('
+             .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. ')' .. foundry_DistTo(x, z) .. ' (' .. d.what
+             .. (st ~= nil and (', command status ' .. tostring(st)) or '') .. ')')
 end
 d.going = going
+if d.drop then foundry_DropWatch(v, d, going) end
 end
 end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_DriveTick', 'b', 3.0) else bFoundryDriveTick = false end
+end
+-- 0.522: metres to the distance log's point ("distance_log" "to"), for drive lines
+function foundry_DistTo(x, z)
+local d = tFoundryDist
+if not d or not x or not d.x then return '' end
+return ', ' .. foundry_Tenths(foundry_Root((x - d.x) * (x - d.x) + (z - d.z) * (z - d.z))) .. ' m from ' .. d.toName
+end
+-- 0.522: a drop whose path stalls (under 1 m in 3 s: Gaza's paths never
+-- loaded) drives to the marker at its path's last node (else to the player)
+-- with MoveToActor; within 30 m of it, it has landed (foundry_Dropped: the
+-- riders join, get out and go on). Still stuck 12 s after, it lands where it
+-- stands, so its riders get out.
+function foundry_DropWatch(v, d, going)
+local a = d.drop
+if a.landed then return end
+if not d.fb then
+if going then return end
+local t = 'player0'
+if a.dmark and Utility_DoesActorExist(a.dmark) then t = a.dmark end
+d.fb, d.fbticks = t, 0
+Ai_CommandClearAll(v)
+d.h = Ai_Command(v, 'MoveToActor', t, 1.0, 20, 'hiPri')
+d.what = 'drop to ' .. t .. ' (MoveToActor: its path ' .. a.path .. ' stalled)'
+foundry_Note('drop: ' .. a.vehicle .. ' stalled on ' .. a.path .. ', drives to ' .. t
+             .. (t == 'player0' and (a.dmark and (' (no marker ' .. a.dmark .. ')') or '') or ", the path's last node")
+             .. ' by MoveToActor (handle ' .. tostring(d.h) .. ')')
+return
+end
+local m = Utility_GetDistanceBetweenActors(v, d.fb)
+if m and m <= 30 then
+foundry_Note('drop: ' .. a.vehicle .. ' within 30 m of ' .. d.fb .. ' (' .. foundry_Tenths(m) .. ' m): landed (by MoveToActor)')
+foundry_Dropped(a)
+return
+end
+if going then d.fbticks = 0 return end
+d.fbticks = d.fbticks + 1
+if d.fbticks >= 4 then
+foundry_Note('drop: ' .. a.vehicle .. ' stuck ' .. foundry_Tenths(m) .. ' m from ' .. d.fb .. ' after MoveToActor too: lands where it stands')
+foundry_Dropped(a)
+end
 end
 -- Attack (0.430): a squad by Squad_Command, named actors (crewed vehicles: the
 -- gunner fires) each by Ai_CommandQueue, after what they're doing (a path),
@@ -2980,7 +3085,11 @@ end
 -- alive, and the next once that one is down (looked at every 3 s, as
 -- sw_china5's KillEmAll), until they all are.
 function foundry_AttackAt(o, sTarget)
-if o.enc then Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri') return end
+if o.enc then
+Squad_Command(o.enc, o.squad, 'Attack', sTarget, 'hiPri')
+foundry_Aboard(o.enc, o.squad, function(a) Ai_CommandQueue(a, 'Attack', sTarget, 'hiPri') end, 'attack')
+return
+end
 for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) then Ai_CommandQueue(a, 'Attack', sTarget, 'hiPri') end
 end
@@ -5008,9 +5117,14 @@ end
 Ai_CommandClearAll(a.vehicle)
 local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
 foundry_DriveStart(a.vehicle, h, 'drop along ' .. a.path, a.anchor)
+-- 0.522: watched for a stall (foundry_DropWatch), and its riders kept awake too
+if tFoundryDrives[a.vehicle] then tFoundryDrives[a.vehicle].drop = a end
+for j, r in pairs(ActorVehicle_GetRiderList(a.vehicle, true, true, true) or {}) do
+if Utility_DoesActorExist(r) then Utility_SetSporeAllowHibernation(r, false) end
+end
 -- 0.517: its riders count for the squad from now (killed aboard, they count as down)
 if a.dsq then
-for j, r in pairs(ActorVehicle_GetRiderList(a.vehicle, false, false, true) or {}) do foundry_Join(a.dsq[1], a.dsq[2], r, 'aboard ' .. a.vehicle) end
+for j, r in pairs(ActorVehicle_GetRiderList(a.vehicle, false, false, true) or {}) do foundry_Join(a.dsq[1], a.dsq[2], r, 'aboard ' .. a.vehicle, true) end
 foundry_RosterStart()
 end
 if Actor_GetType(a.vehicle) == 'TYPE_VEHICLE_HELICOPTER_GENERAL' then

@@ -419,6 +419,13 @@ so `{"do": "exit", "squad": "enc:Lorry1"}` reaches the riders a drop counted, ev
 lands. The contract sim (`mod test-contracts`) seats a vehicle's crew as the game does: each `RiderOccupant_X` (not
 none) in its seat by `RiderType_X` (driver, gunner, else passenger), as `<vehicle>_crew<k>`, for vehicles made by
 Mission_Spawn and placed ones; ActorVehicle_GetRiderList gives one list of the seats asked for, as the game's.
+0.522: `hold`, `move`, `close` and `attack` orders on a drop's squad also reach each rider still aboard, by name
+(the game's squad gets him only as he gets out), and an `exit` order puts each rider into the squad as he gets out.
+A drop whose vehicle stalls (under 1 m in 3 s) drives by MoveToActor to a marker the build places at its path's
+last node (`foundry_drop_<mission>_<action number>`; to the player if the path isn't in the mission's layer) and
+lands within 30 m of it, or where it stands if still stuck 12 s later. Every watched vehicle (a path, a drop, a
+follow order) and its crew are kept awake; with a `"distance_log"` each gets a line every 3 s (where, how far from
+the log's point, order, command status). `mod test-contracts --stall-drops` rehearses stalled paths.
 
 `"distance_log"` (0.514, a mission key): `{"squads": ["encounter:squad", ...], "to": ..., "every": 5}`. Every "every" seconds (1 to 60), for each listed squad that is up (a wave's once it has arrived), the log gets "distance: enc:squad, N alive, nearest X m, farthest Y m from <to>; moving M of N (over 0.5 m/s), <first member> S m/s", and "none alive" once when they're all down. "to" is a point set (`"A"`, of the first squad's encounter, or `"encounter:A"`; the build puts in its middle), an actor's name, or `[x, z]`. For a playtest: standing or advancing.
 

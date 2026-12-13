@@ -517,6 +517,8 @@ def _apply_encounters(data, folder, result):
             # (retail's journalist's filming spot, run to with MoveToActor)
             from .. import missions as _ms
             posts = _ms.post_markers(layer.lower(), mission_docs[layer.lower()])
+            # 0.522: and each drop's marker at its path's last node (its fallback when the path stalls)
+            posts += _ms.drop_markers(layer.lower(), mission_docs[layer.lower()], doc.get("paths"))
             if posts:
                 doc = dict(doc, objects=list(doc.get("objects") or []) + posts)
         if layer.lower() in mission_docs and mission_docs[layer.lower()].get("waves"):

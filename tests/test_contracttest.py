@@ -608,6 +608,45 @@ class ContractTestTests(unittest.TestCase):
         g.advance(3)
         self.assertIn("foundry1: 2 of 3 down", " | ".join(g.notes))
 
+    def test_stalled_drop_drives_to_its_marker_and_lands(self):
+        """0.522: a drop whose PathMove never ends (Gaza's 0.521 paths weren't
+        loaded) drives to the marker at its path's last node by MoveToActor,
+        lands within 30 m, and its riders join the squad, get out and go on;
+        squad orders given while they're aboard reach them by name."""
+        doc = {"objectives": [{"type": "destroy", "text": "Kill them", "squads": ["enc1:Lorry1"], "expect": 3}],
+               "actions": [{"when": "start", "do": "spawn", "template": "template_lorry", "path": "inpath",
+                            "name": "lorry1"},
+                           {"when": "start", "delay": 1, "do": "drop", "vehicle": "lorry1", "path": "inpath",
+                            "squad": "enc1:Lorry1", "attack": True}],
+               "orders": [{"when": "start", "delay": 2, "squad": "enc1:Lorry1", "do": "close"}]}
+        scripts, world = build()
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: [], [],
+                                                                   lambda z: [1.0, 2.0, 3.0])
+        world.paths.add("inpath")
+        mark = missions.drop_marker_name("sw_sk30", 2)
+        world.actors.add(mark)
+        world.placed[mark] = (100.0, 0.0, 0.0)
+        world.crews["template_lorry"] = [("driver", "template_d"), ("passenger", "template_s"),
+                                         ("passenger", "template_s")]
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.STALL_DROPS = True
+        g.positions.update({"player0": (120.0, 0.0, 0.0), "lorry1": (400.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(30)
+        notes = " | ".join(g.notes)
+        self.assertEqual(g.errors, [])
+        for s in ("order close: also 2 of enc1:Lorry1 still aboard (not in its squad yet), by name",
+                  f"drop: lorry1 stalled on inpath, drives to {mark}, the path's last node by MoveToActor",
+                  f"drop: lorry1 within 30 m of {mark} (10 m): landed (by MoveToActor)",
+                  "drop: lorry1 unloaded 2", "m from the player, at (270, 0)"):
+            self.assertIn(s, notes)
+        self.assertIn(("drive to", ("lorry1", mark)), g.calls)
+        self.assertNotIn("lorry1_crew2", g.riding)               # out
+        self.assertEqual(world.placed[mark], (100.0, 0.0, 0.0))
+        # the marker is made by the build, at the path's last node
+        self.assertEqual(missions.drop_markers("sw_sk30", doc, {"inpath": {"points": [[0, 0, 0], [5, 1, 9]]}}),
+                         [{"from": missions.POST_MARKER_FROM, "name": mark, "position": [5.0, 1.0, 9.0], "yaw": 0.0}])
+
     def test_attack_picks_a_foe_they_can_see(self):
         """0.515: "pick": "seen": the nearest foe one of them sees, else the
         nearest; picked again every 3 s; the player too with "player"."""
@@ -866,7 +905,7 @@ class RetailMechanicsTests(unittest.TestCase):
         rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, PathMove handle 4, kept awake, "
+        for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, PathMove handle 4, kept awake, its crew too, "
                   "anchored 45 m at the end); driver none, gunners 0, passengers 0, seats ? of ?",
                   "drop: heli1 unloaded 0 at (0, 0)", "drive: heli1 landed at (0, 0)",
                   # 0.521: the contract's paths looked up at the start (no Foundry Console here)
@@ -1016,7 +1055,7 @@ class RetailMechanicsTests(unittest.TestCase):
         for s in ("drive test: tech1 (TYPE_VEHICLE_CAR_GENERAL) at (30, 0) yaw ", "8 forms, 4 s each, on drive1",
                   "drive test: path drive1, a point 200 m on: (230, 0, 0) heading 90",
                   "drive test 1: queued PathMove 1.0 oneway closestnode hiPri (Foundry before 0.513): handle",
-                  "drive test 8 at 4 s: 0 m from the start", "drive test: done; 8 forms tried",
+                  "drive test 8 at 4 s: 20 m from the start", "drive test: done; 8 forms tried",
                   "drive test result 2: did not drive 0 m", "Follow player0 10 m hiPri (control"):
             self.assertIn(s, steps)
         # path orders: the mode word, then the node, then the priority
