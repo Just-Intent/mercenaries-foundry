@@ -99,6 +99,7 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
             prefix = f"{pname}: " if len(projects) > 1 else ""
             result.changes += [prefix + c for c in part.changes]
             result.warnings += [prefix + w for w in part.warnings]
+            result.risks += [prefix + w for w in part.risks]     # 0.523: a step's risks were dropped here
         if step is _apply_missions:
             data.project = "Foundry"
             insertions = getattr(data, "hq_insertions", [])

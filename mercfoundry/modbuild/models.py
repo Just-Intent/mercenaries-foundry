@@ -207,6 +207,15 @@ def _new_models(data, folder, result):
             block, simplified = _mesh_collision(nm, ns, where, spec_doc.get("mesh_triangles"),
                                                 skip=report.no_collision_pieces)
             ns = collision.segments_with_block(ns, block)
+            n_tris = getattr(_mesh_collision, "last_count", 0)
+            if n_tris > RETAIL_MESH_MOST:
+                # 0.523: the game's collision routine 0x1AA640 has crashed or frozen
+                # only on meshes this size (0.291, 0.400; Gaza 2026-12-12 twice on
+                # gis_01978, gaza_rubble_b at 1,400)
+                _risk(result, f"model {name}: a collision mesh of {n_tris} triangles (\"mesh_triangles\": "
+                              f"{spec_doc.get('mesh_triangles')}); retail's largest has {RETAIL_MESH_MOST}, and "
+                              f"the game's collision code (0x1AA640) has crashed or frozen only on meshes "
+                              f"over a thousand. Leave \"mesh_triangles\" out (400), or use \"boxes\"")
             if simplified:
                 result.changes.append(f"model {name}: collision mesh simplified from {simplified[0]} to "
                                       f"{simplified[1]} triangles (retail's largest has 404; set "
@@ -262,6 +271,7 @@ def _texture_names(data):
 # (0.291) and a crash (0.400) in the same collision routine (0x1AA640), came
 # beside its largest meshes (mymod_rubble_b 1,440, mymod_rubble_c 1,210).
 MESH_TRIANGLES = 400
+RETAIL_MESH_MOST = 404     # 0.523: retail's largest triangle-mesh shape
 
 def simplify_mesh(verts, tris, most):
     """Fewer triangles by merging points on a grid (vertex clustering): the
@@ -488,6 +498,7 @@ def _mesh_collision(mr, sr, where, most=None, skip=()):
         before = len(tris)
         verts, tris = simplify_mesh(verts, tris, most)
         simplified = (before, len(tris))
+    _mesh_collision.last_count = len(tris)
     return collision.mesh_block(verts, tris, name_hash(root.name)), simplified
 
 def _move_joints(mr, sr, spec_doc, where):
@@ -838,6 +849,6 @@ def _swap_model(data, old, new):
 
 
 # names from the build's other parts (imported last: the parts use each other)
-from ._base import (ARCHIVES)  # noqa: E402
+from ._base import (ARCHIVES, _risk)  # noqa: E402
 from .objects import (_also_locked)  # noqa: E402
 from .limits import (_warn_big_texture)  # noqa: E402
