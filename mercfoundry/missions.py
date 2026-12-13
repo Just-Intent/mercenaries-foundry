@@ -1868,13 +1868,26 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
             row = f"{{ {head}, zone = {_lua_str(o['zone'])}{mark}, seconds = {seconds:g} }}"
         elif kind == "deliver":
-            # get a vehicle (a named object) into a zone; failed if it's destroyed
-            if not o.get("vehicle") or not o.get("zone"):
-                raise ValueError(f"objective {i}: a deliver objective needs a \"vehicle\" and a \"zone\"")
+            # get a vehicle (a named object) into a zone; failed if it's destroyed.
+            # 0.538: "vehicles": several, each marked; done when "need" (default
+            # all) are in, failed once too few are left (Gaza's sw_allies24 column)
+            vehs = o.get("vehicles")
+            if vehs is not None and (o.get("vehicle") or not isinstance(vehs, list) or not vehs or not all(
+                    isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_\-]+", v) for v in vehs) or len(set(vehs)) != len(vehs)):
+                raise ValueError(f"objective {i}: \"vehicles\" is a list of different vehicle names (instead of \"vehicle\")")
+            if not (o.get("vehicle") or vehs) or not o.get("zone"):
+                raise ValueError(f"objective {i}: a deliver objective needs a \"vehicle\" (or \"vehicles\") and a \"zone\"")
             at = zone_centre(o["zone"]) if zone_centre and o.get("marker", True) else None
             mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
-            row = (f"{{ {head}, vehicle = {_lua_str(o['vehicle'])}, zone = {_lua_str(o['zone'])}{mark}, "
-                   f"lost = {_lua_str(escort_lost_key(asset_id, i))} }}")
+            if vehs:
+                need = o.get("need", len(vehs))
+                if not isinstance(need, int) or isinstance(need, bool) or not 1 <= need <= len(vehs):
+                    raise ValueError(f"objective {i}: \"need\" is how many of the vehicles must arrive (1 to {len(vehs)})")
+                row = (f"{{ {head}, targets = {{ {', '.join(_lua_str(v) for v in vehs)} }}, need = {need}, "
+                       f"zone = {_lua_str(o['zone'])}{mark}, lost = {_lua_str(escort_lost_key(asset_id, i))} }}")
+            else:
+                row = (f"{{ {head}, vehicle = {_lua_str(o['vehicle'])}, zone = {_lua_str(o['zone'])}{mark}, "
+                       f"lost = {_lua_str(escort_lost_key(asset_id, i))} }}")
         elif kind == "morale":
             # 0.431: retail's Kaesong meter (sw_sk1): it drains, foes killed raise it,
             # friends killed, foes getting into "zone" and the player away from
@@ -3514,6 +3527,8 @@ local w = tFoundryWatch[id]
 if w then
 if w.kind == 'escort' then foundry_EscortLost(w, aActor)
 elseif w.kind == 'defend' then foundry_DefendLost(w)
+elseif w.kind == 'deliver' and w.targets then
+if not w.done then foundry_DeliverLost(w, id) return end
 elseif w.kind == 'deliver' or w.kind == 'board' then
 if not w.done then foundry_ObjLost(w, foundry_TargetName(w, id) .. ' destroyed') return end
 elseif not w.off then foundry_FailCond(w) return end
@@ -3660,8 +3675,43 @@ end
 
 -- Deliver: the vehicle is in the zone.
 function foundry_Delivered(aActor, boundaryName)
-local o = tFoundryWatch[Utility_GetActorAsInt(aActor)]
-if o and o.kind == 'deliver' and not o.done and o.zone == boundaryName then foundry_Done(o) end
+local id = Utility_GetActorAsInt(aActor)
+local o = tFoundryWatch[id]
+if not o or o.kind ~= 'deliver' or o.done or o.zone ~= boundaryName then return end
+if not o.targets then foundry_Done(o) return end
+-- 0.538: one of several
+if o.inZone[id] then return end
+o.inZone[id] = true
+o.arrived = o.arrived + 1
+local a = foundry_TargetName(o, id)
+for j, t in ipairs(o.targets) do if t == a then Objective_Remove(o.name .. 'v' .. j) end end
+local alive = table.getn(o.targets) - o.lostn
+foundry_Note('deliver: ' .. a .. ' reached ' .. o.zone .. ' (' .. o.arrived .. ' of ' .. o.need .. '); '
+.. alive .. ' of ' .. table.getn(o.targets) .. ' alive')
+if o.arrived >= o.need then foundry_Done(o) end
+end
+-- 0.538: a vehicle of several destroyed: its marker off; failed only once
+-- too few are left to reach "need"
+function foundry_DeliverLost(o, id)
+local a = foundry_TargetName(o, id)
+if o.inZone[id] then
+foundry_Note('deliver: ' .. a .. ' destroyed in ' .. o.zone .. ' (it had arrived; still counted)')
+return
+end
+o.lostn = o.lostn + 1
+for j, t in ipairs(o.targets) do if t == a then Objective_Remove(o.name .. 'v' .. j) end end
+foundry_Note('deliver: ' .. a .. ' destroyed; ' .. (table.getn(o.targets) - o.lostn) .. ' of ' .. table.getn(o.targets)
+.. ' alive, ' .. o.arrived .. ' of ' .. o.need .. ' arrived')
+foundry_DeliverCheck(o)
+end
+function foundry_DeliverCheck(o)
+if o.done then return end
+local left = table.getn(o.targets) - o.lostn
+if left < o.need then
+local why = 'only ' .. left .. ' of ' .. table.getn(o.targets) .. ' vehicles left, ' .. o.need .. ' needed'
+foundry_Note('deliver: ' .. o.name .. ' lost: ' .. why)
+foundry_ObjLost(o, why)
+end
 end
 function foundry_EscortCheck(o)
 local iAlive = table.getn(o.targets) - o.dead
@@ -3827,6 +3877,28 @@ util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx,
                   tCounter = {{ vCurr = 0, vLim = table.getn(o.targets) }}, sObjective = o.name }}
 o.watching = true
 if not bFoundryBoardTick then bFoundryBoardTick = true Event_RelativeTimer('foundry_BoardTick', 'b', 0.5) end
+elseif o.kind == 'deliver' and o.targets then
+-- 0.538: several vehicles, each marked; "need" of them into the zone
+o.arrived, o.lostn, o.inZone = 0, 0, {{}}
+util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}
+for j, a in ipairs(o.targets) do
+tFoundryWatch[Utility_GetActorAsInt(a)] = o
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+foundry_Mark(o.name .. 'v' .. j, a, o.text, sObjType, sTargetType, foundry_Caption(o, o.text))
+else
+o.lostn = o.lostn + 1
+foundry_Note('deliver: ' .. a .. ' WARNING: not in the world (or destroyed) as the objective starts')
+end
+Event_ActorInBoundary('foundry_Delivered', 'b', a, o.zone, true)
+Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
+end
+if o.x then
+Objective_SetShortDescription(o.name, o.text)
+Objective_SetType(o.name, sObjType)
+Objective_SetTargetVector(o.name, o.zone, o.text, sTargetType, 'location', o.x, o.y, o.z, true, true, false)
+end
+foundry_Note('deliver: ' .. (table.getn(o.targets) - o.lostn) .. ' of ' .. table.getn(o.targets) .. ' vehicles marked, ' .. o.need .. ' to reach ' .. o.zone)
+foundry_DeliverCheck(o)
 elseif o.kind == 'deliver' then
 tFoundryWatch[Utility_GetActorAsInt(o.vehicle)] = o
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'ADD', vIdx = iIdx, sObjective = o.name }}

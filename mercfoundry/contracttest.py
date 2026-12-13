@@ -990,7 +990,11 @@ def _act(g, o):
                 g.get_out(t)
             g.enter(t, zone)
     elif kind == "deliver":
-        g.enter(_s(o.get("vehicle")), zone)
+        if targets:       # 0.538: several vehicles: the live ones, the first "need" of them
+            for t in live[:int(o.get("need") or len(live))]:
+                g.enter(t, zone)
+        else:
+            g.enter(_s(o.get("vehicle")), zone)
     elif kind == "subdue":
         for t in live:
             g.subdued.add(t)

@@ -1349,6 +1349,36 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, remove=[{"targets": ["officer"], "max_wait": -1}]))
 
+    def test_deliver_several_vehicles(self):
+        """0.538: "vehicles": each marked; done when "need" are in; a destroyed one's
+        marker off, failed only once too few are left (Gaza's sw_allies24)."""
+        doc = {"objectives": [{"type": "deliver", "text": "Get them there", "zone": "square",
+                               "vehicles": ["tank1", "apc1", "apc2"], "need": 1}]}
+        scripts, world = build(doc)
+        world.actors |= {"tank1", "apc1", "apc2"}
+        world.zones |= {"square"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("targets = { 'tank1', 'apc1', 'apc2' }, need = 1, zone = 'square'", src)
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        for s in ("deliver: 3 of 3 vehicles marked, 1 to reach square", "marker: foundry1v1 on tank1",
+                  "marker: foundry1v3 on apc2", "deliver: tank1 reached square (1 of 1); 3 of 3 alive",
+                  "foundry1 done", "COMPLETE"):
+            self.assertIn(s, steps)
+        # one missing of three, need 3: lost at once
+        scripts, world = build(dict(doc, objectives=[dict(doc["objectives"][0], need=3)]))
+        world.actors |= {"tank1", "apc1"}
+        world.zones |= {"square"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        steps = " | ".join(rep.steps)
+        self.assertIn("deliver: apc2 WARNING: not in the world", steps)
+        self.assertIn("only 2 of 3 vehicles left, 3 needed", steps)
+        for bad in ({"vehicles": []}, {"vehicles": ["a", "a"]}, {"vehicles": ["a"], "vehicle": "b"},
+                    {"vehicles": ["a", "b"], "need": 3}):
+            with self.assertRaises(ValueError):
+                build({"objectives": [dict({"type": "deliver", "text": "x", "zone": "square"}, **bad)]})
+
     def test_escape_aboard(self):
         """0.504: "aboard": only while in that vehicle; free and aboard fails."""
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
