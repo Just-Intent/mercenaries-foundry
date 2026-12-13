@@ -1179,11 +1179,56 @@ class RetailMechanicsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build(dict(doc, actions=[dict(doc["actions"][0], **bad)]))
 
+    def test_followers_keep_pace_and_fleeing_stay_catchable(self):
+        """0.534: one on foot following runs, then sprints, when behind and walks
+        with the target near; a vehicle far behind drives flat out, and gives it up
+        if it doesn't move; an escaping one on a path is held under the player's speed."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["pij1"], "do": "follow"},
+                          {"when": "start", "targets": ["jeep1"], "do": "follow", "target": "transport"},
+                          {"when": "start", "targets": ["runner"], "do": "path", "to": "flee_path", "oneway": True,
+                           "speed": 0.5}],
+               "fail": [{"type": "escapes", "targets": ["runner"], "zone": "lz"}]}
+        scripts, world = build(doc)
+        world.actors |= {"pij1", "jeep1", "transport", "runner"}
+        world.paths.add("flee_path")
+        world.vehicles.update({"jeep1": "TYPE_VEHICLE_CAR_GENERAL", "transport": "TYPE_VEHICLE_CAR_GENERAL"})
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "pij1": (2.0, 0.0, 0.0), "transport": (0.0, 0.0, 100.0),
+                            "jeep1": (0.0, 0.0, 95.0), "runner": (0.0, 0.0, -40.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        for t in range(1, 30):                          # the player runs off east at 6 m/s
+            g.positions["player0"] = (6.0 * t, 0.0, 0.0)
+            g.positions["pij1"] = (6.0 * t - 10.0 - t * 0.5, 0.0, 0.0)   # falling behind
+            g.positions["transport"] = (10.0 * t, 0.0, 100.0)            # drives off; the jeep stands
+            g.positions["runner"] = (6.0 * t, 0.0, -40.0)                # as fast as the player
+            g.advance(1)
+        steps = " | ".join(g.notes)
+        self.assertIn("follow: pij1 running (MoveToActor 1), ", steps)
+        self.assertIn("follow: pij1 sprinting (MoveToActor 2)", steps)
+        self.assertIn("follow: jeep1 driving flat out (MoveToActor 2), ", steps)
+        self.assertIn("follow: jeep1 did not drive on MoveToActor; Follow again, no more chasing", steps)
+        self.assertIn("flee: runner running 6 m/s, player 6 m/s, ", steps)
+        # raised to a run at first (its order said 0.5), then slowed while it kept the player's pace
+        self.assertIn("(path flee_path at speed 1, catchable)", steps)
+        self.assertIn("(path flee_path at speed 0.3, catchable)", steps)
+        # walking with the player again once he's close
+        g.positions["pij1"] = (g.positions["player0"][0] - 2.0, 0.0, 0.0)
+        g.advance(2)
+        self.assertIn("follow: pij1 walking with player0 (Follow)", " | ".join(g.notes))
+        for bad in ({"follow_speed": "fast"},):
+            with self.assertRaises(ValueError):
+                build(dict(doc, orders=[dict(doc["orders"][0], **bad)]))
+        with self.assertRaises(ValueError):
+            build(dict(doc, fail=[dict(doc["fail"][0], flee_speed="slow")]))
+
     def test_vehicle_follow_parks_resumes_catches_up(self):
         """0.511: vehicles following park round the target, resume when it's
         off, are brought up on its route when far behind, and losses are logged."""
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
-               "orders": [{"when": "start", "targets": ["jeep1", "moto1"], "do": "follow", "target": "transport"}]}
+               "orders": [{"when": "start", "targets": ["jeep1", "moto1"], "do": "follow", "target": "transport",
+                           "follow_speed": "walk"}]}      # (0.534: no flat-out chase here)
         scripts, world = build(doc)
         world.actors |= {"jeep1", "moto1", "transport"}
         world.vehicles.update({"jeep1": "TYPE_VEHICLE_CAR_GENERAL", "moto1": "TYPE_VEHICLE_CAR_GENERAL",

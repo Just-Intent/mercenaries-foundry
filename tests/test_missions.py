@@ -156,7 +156,7 @@ class MissionTests(unittest.TestCase):
         members = {"Pilots": ["P1", "P2"], "Medic": ["Doc"]}
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: members[squad], (), lambda z: [1, 2, 3])
         self.assertIn("{ kind = 'escort', name = 'foundry1', key = 'sw.allies11.obj.foundry1', targets = { 'P1', 'P2' }, "
-                      "zone = 'lz', x = 1.00, y = 2.00, z = 3.00, lost = 'sw.allies11.obj.foundry1.lost' }", lua)
+                      "zone = 'lz', x = 1.00, y = 2.00, z = 3.00, lost = 'sw.allies11.obj.foundry1.lost', pace = 'match' }", lua)
         self.assertIn("Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')", lua)
         self.assertIn("{ kind = 'dies', reason = 'sw.allies11.fail.foundry1', cb = 'foundry_Failed1', targets = { 'Doc' } }", lua)
         self.assertIn("{ kind = 'timer', reason = 'sw.allies11.fail.foundry2', cb = 'foundry_Failed2', seconds = 300, untilObj = 'foundry1' }", lua)
@@ -232,7 +232,7 @@ class MissionTests(unittest.TestCase):
                               {"type": "escort", "text": "Walk", "targets": ["rep"], "zone": "st", "on_foot": True}]}
         lua = missions.objectives_script("sw_sk20", doc, lambda squad: [], (), lambda z: [1, 2, 3])
         self.assertIn("keep = 1, lost = 'sw.sk20.obj.foundry1.lost', foot = true, foottext = 'sw.sk20.obj.foundry1.foot' }", lua)
-        self.assertIn("lost = 'sw.sk20.obj.foundry2.lost', foot = true }", lua)
+        self.assertIn("lost = 'sw.sk20.obj.foundry2.lost', pace = 'match', foot = true }", lua)
         self.assertIn("function foundry_FootTick()", lua)
         self.assertIn("if o.foot and Ai_IsPassenger(aActor) then return end", lua)
         strings, _, _ = missions.text_plan("sw_sk20", doc, "SW_SK20")
@@ -929,7 +929,7 @@ class MissionTests(unittest.TestCase):
         lua = missions.objectives_script("sw_china30", doc, lambda squad: members[squad])
         self.assertEqual(luacheck.check(lua), [])
         self.assertIn("act = 'follow', enc = false, squad = 'idf_apache1, idf_apache2', target = 'player0', "
-                      "park = true, ring1 = 10, ring2 = 20, resume = 30, catch = 150, nmembers = 2, "
+                      "park = true, ring1 = 10, ring2 = 20, resume = 30, catch = 150, nmembers = 2, pace = 'match', "
                       "members = { 'idf_apache1', 'idf_apache2' }", lua)
         self.assertIn("target = 'pij_transport'", lua)
         self.assertIn("act = 'board', enc = 'camp', squad = 'Captives', vehicle = 'pij_transport', seat = 'passenger', "

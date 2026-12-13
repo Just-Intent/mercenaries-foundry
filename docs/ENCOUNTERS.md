@@ -299,6 +299,14 @@ The generated script also handles:
   - `{"type": "hostile", "squad": ...}` or `"targets"`: fail when one of them turns hostile to the player (`Event_ActorIsHostileToward(..., 'player0', true)`, as `nw_allies3`'s inspectors);
   - `{"type": "attacked", "squad": ...}` or `"targets"` (0.493): fail when the player hits one of them: shoots, blasts or rams them, on foot or from the vehicle they're in (one within 10 m of the seated player). Unlike `"hostile"`, a disguise, a mood change or a re-made actor doesn't trip it. The port notes each of the player's hits; Foundry Console's `Foundry_PlayerHit` reads them twice a second (without Foundry Console it is off, and the log says so). Support the player calls in (airstrikes) doesn't count. The log notes "damage: hit N by the player ..." and "fail condition attacked: the player hit X". Editor: + Player attacks them.
   - `{"type": "escapes", "squad": ... or "targets": ..., "zone": ...}`: fail when one of them reaches the zone (`Event_ActorInBoundary(..., true)`). With a destroy objective on them and a `path` order towards the zone, a chase.
+    0.534: `"flee_speed"`: how they run while the player chases (each second, while the player is within 150 m
+    and moving over 2 m/s, and they're moving on a `path` order). `"catchable"` (the default) keeps them faster
+    than a walk but a bit slower than the player, so he gains on them steadily: their path order is given again
+    from its nearest node at a new speed (at most every 3 s), slower while they keep over 0.92 of the player's
+    speed and faster while under 0.7 of it, between 0.3 and 2 on foot (4 in a vehicle), and at first never under
+    a run (1) on foot. `"run"`: never under their order's speed or a run. `"walk"`: as their orders say. Log
+    (every change, else every 10 s): "flee: <name> running 4.9 m/s, player 5.8 m/s, 22 m ahead (path <p> at speed
+    0.85, catchable)". In the editor: the fail condition's Pace.
     0.504: a captive (subdued, carried) or one riding while the player rides doesn't escape: "escape: <a> entered
     <zone>, ignored (captive)"; looked at each second while still in it (free there: it fails), watched again once
     out. `"aboard": "<vehicle>"`: only while in that vehicle (its rider list). The log says "escape check armed: N must
@@ -498,6 +506,18 @@ New objectives and options:
 - Escort's `"too_far": 80`: further than that many metres from the farthest of them still on the way shows
   `"far_text"`; with `"far_fail": 20`, that many seconds away fails it (`"far_lost"`, default "You left them
   behind.").
+- **Followers keep pace (0.534):** `"follow_speed"` on a `follow` order and on an escort objective: `"match"` (the
+  default), `"run"` or `"walk"`. The engine's Follow takes no speed and lets people fall behind. With `"match"`,
+  one on foot more than 6 m behind is given `MoveToActor` at 1 (a run), at 2 (a sprint) when over 20 m back or the
+  target is going over 6 m/s, and Follow again within 3.5 m; one not getting 2 m closer in 4 s is given it again.
+  `"run"` never sprints. One aboard a vehicle is left to it. A following vehicle (`"park"`) more than 40 m past its
+  place in the ring behind a target going over 2 m/s drives flat out (`MoveToActor` at 2) and follows again within
+  15 m of its place or when the target slows; one that doesn't move on it in 6 s goes back to Follow and isn't
+  chased again (the catch-up from `"catch_up"` m stays the backstop). `"walk"` is the engine's own Follow, for
+  deliberate slow escorts. An escort with `"catch_up"` keeps that instead. Log: "follow: <name> running
+  (MoveToActor 1), 14 m behind, player0 6.2 m/s, it 5.8 m/s" (sprinting, walking with <target> (Follow), still
+  running, again), "follow: <vehicle> driving flat out (MoveToActor 2), ...", "matching pace again: ...". A new
+  order to them ends it. In the editor: Pace on follow orders and escort objectives.
 - Escort's `"catch_up": {"beyond": 10, "speed": 1, "every": 3}` (0.485; `true` for those defaults): the
   engine's Follow lets them fall behind, so one still on the way, alive and on foot, more than `"beyond"`
   metres from the player runs to them (`MoveToActor` at `"speed"`, 1 a run), asked again every `"every"`

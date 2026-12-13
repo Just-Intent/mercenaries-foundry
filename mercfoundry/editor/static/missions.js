@@ -399,6 +399,7 @@ export function createMissions(ctx) {
       }
     }
     // 0.438: retail's "too far from the escortee", a health bar, pay for the time left
+    if (o.type === 'escort' && !o.catch_up) bits.push(paceSelect(`data-i="${i}"`, o.follow_speed));
     if (o.type === 'escort') {
       bits.push(fieldNum(i, 'too_far', o.too_far, 'Too far (m)', 'never', 'Farther than this from them warns the player', 10));
       if (+o.too_far > 0) {
@@ -762,6 +763,11 @@ export function createMissions(ctx) {
     box.innerHTML = `<ul class="ms-outline">${html}</ul>`;
   }
 
+  // 0.534: a follower's pace (follow orders, escorts): attrs is its data-o / data-i
+  function paceSelect(attrs, v) {
+    return `<label title="How they keep up: match runs, then sprints, when behind (vehicles drive flat out when far behind) and walks alongside; run never sprints; walk is the engine's own Follow (slow escorts)">Pace <select ${attrs} data-k="follow_speed" data-f="text">${[['match', 'keep up (default)'], ['run', 'run'], ['walk', 'walk']].map(([k, t]) =>
+      `<option value="${k}" ${(v || 'match') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  }
   $('ms-objectives').addEventListener('input', (e) => {
     const i = e.target.dataset.i, k = e.target.dataset.k;
     if (i === undefined || !k) return;
@@ -787,6 +793,7 @@ export function createMissions(ctx) {
         const l = v.split(',').map((s) => s.trim()).filter(Boolean);
         if (l.length) o[k] = l; else delete o[k];
       } else if (v.trim()) o[k] = v; else delete o[k];
+      if (k === 'follow_speed' && o.follow_speed === 'match') delete o.follow_speed;   // the default
       if (f === 'bool' || e.target.tagName === 'SELECT') drawObjectives();
       queueOutline(); edited(); return;
     }
@@ -990,6 +997,8 @@ export function createMissions(ctx) {
         : c.type === 'leave' || c.type === 'escapes'
           ? (c.type === 'escapes' ? squadPick + targets : '') + `<select data-k="zone" data-f="${k}"><option value="">(${c.type === 'escapes' ? 'zone they run for' : 'zone'})</option>${zones.map((z) =>
               `<option ${z === c.zone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>`
+            + (c.type === 'escapes' ? ` <label title="How they run while the player chases (on a path order): catchable keeps them faster than a walk but a bit slower than the player, so he gains on them; run at least a run; walk as their orders say">Pace <select data-k="flee_speed" data-f="${k}">${[['catchable', 'catchable (default)'], ['run', 'run'], ['walk', 'as ordered']].map(([v, t]) =>
+              `<option value="${v}" ${(c.flee_speed || 'catchable') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : '')
             + (c.type === 'escapes' ? ` <input data-k="aboard" data-f="${k}" type="text" value="${esc(c.aboard)}" placeholder="aboard vehicle (optional)" title="Only an escape while in this vehicle. Either way a captive (subdued, carried) or one riding while the player rides doesn't escape">` : '')
           : `<label>Seconds <input data-k="seconds" data-f="${k}" type="number" min="1" step="10" value="${+c.seconds || ''}"></label>`;
       const until = `<label>Lasts <select data-k="until" data-f="${k}"><option value="">the whole mission</option>${st.objectives.map((o, j) =>
@@ -1024,6 +1033,7 @@ export function createMissions(ctx) {
     else if (key === 'fromSquad') c.from = squadMoment(c.from, e.target.value);
     else if (e.target.value) c[key] = e.target.value;
     else delete c[key];
+    if (key === 'flee_speed' && c.flee_speed === 'catchable') delete c.flee_speed;   // the default
     edited();
   });
   $('ms-fails').addEventListener('click', (e) => {
@@ -1424,6 +1434,8 @@ export function createMissions(ctx) {
     }
     if (o.do === 'follow') {
       bits.push(oText(k, 'target', o.target, 'Who to follow (player0)'));
+      // 0.534: how they keep up
+      bits.push(paceSelect(`data-o="${k}"`, o.follow_speed));
       // 0.511: vehicles park round the target and are never lost
       bits.push(`<label title="Vehicles gather round the target and stop when it stops, instead of circling it; one left far behind is brought up on its route"><input data-o="${k}" data-k="park" data-f="bool" type="checkbox" ${o.park !== false ? 'checked' : ''}> Vehicles park round it</label>`);
       if (o.park !== false) {
@@ -1503,6 +1515,7 @@ export function createMissions(ctx) {
         const l = v.split(',').map((s) => s.trim()).filter(Boolean);
         if (l.length) { o[key] = l; if (key === 'targets') delete o.squad; } else delete o[key];
       } else if (v.trim()) o[key] = v.trim(); else delete o[key];
+      if (key === 'follow_speed' && o.follow_speed === 'match') delete o.follow_speed;   // the default
       if (key === 'target' && o.target) delete o.target_squad;
       if (!o.target_squad) { delete o.pick; delete o.player; delete o.range; }
       if (key === 'pick' && !o.pick) { delete o.player; delete o.range; }

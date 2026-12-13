@@ -340,6 +340,8 @@ FAR_TEXT = "You're too far from them: go back."
 # A verify objective's marker on its targets (retail's blipType: the card suits
 # are the Deck of 52's).
 VERIFY_BLIPS = ("human", "scope", "blip", "clubs", "diamond", "hearts", "spades")
+FOLLOW_SPEEDS = ("match", "run", "walk")
+FLEE_SPEEDS = ("catchable", "run", "walk")
 FAIL_TYPES = ("dies", "timer", "leave", "alarm", "spotted", "hostile", "escapes", "casualties", "attacked")
 # Squad orders (retail's own commands): attack the player, hold, move to one
 # of the encounter's point sets, close in on the player, or walk a path.
@@ -1756,6 +1758,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                             raise ValueError(f"objective {i}: \"catch_up\" \"{k}\" is above 0, up to {top}"
                                              + (" (1: a run)" if k == "speed" else ""))
                     row += f", cbeyond = {float(beyond):g}, cspeed = {float(speed):g}, cevery = {float(every):g}"
+                    if o.get("follow_speed") is not None:
+                        raise ValueError(f"objective {i}: \"follow_speed\" or \"catch_up\", not both")
                     # 0.506: "path": one behind walks the path (PathMove from its
                     # nearest node, one way: toward the escort's end) where
                     # MoveToActor finds no way round, then follows again
@@ -1767,6 +1771,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                         if not isinstance(cps, (int, float)) or isinstance(cps, bool) or not 0 < cps <= 4:
                             raise ValueError(f"objective {i}: \"catch_up\" \"path_speed\" is above 0, up to 4")
                         row += f", cpath = {_lua_str(cpath.strip())}, cpspeed = {float(cps):g}"
+                # 0.534: how they keep up (foundry_Pace); with "catch_up" that does
+                pace = o.get("follow_speed", "match")
+                if pace not in FOLLOW_SPEEDS:
+                    raise ValueError(f"objective {i}: \"follow_speed\" is match (keep up with the player: the "
+                                     f"default), run or walk (the engine's Follow)")
+                if cu is None or cu is False:
+                    row += f", pace = '{pace}'"
             row = f"{{ {row} }}"
         elif kind == "kill":
             # how many of some kinds of thing die (by model: Event_OdfHitPointsLessThan, as retail's
@@ -2010,6 +2021,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                     f"ccb = 'foundry_Casualty{k}', count = {_lua_str(fail_key(asset_id, k) + '.count')}")
         elif kind == "escapes":
             # one of them reaches a zone (a target running for it: a chase)
+            # 0.534: how they run (foundry_Flee): "catchable" (the default) keeps one on
+            # a path just slower than the player, "run" at least a run, "walk" as ordered
+            flee = c.get("flee_speed", "catchable")
+            if flee not in FLEE_SPEEDS:
+                raise ValueError(f"fail condition {k}: \"flee_speed\" is catchable (faster, but a bit slower than "
+                                 f"the player: the default), run or walk (as their orders say)")
+            row += f", flee = '{flee}'"
             targets = list(c.get("targets") or []) + (squad_members(c["squad"]) if c.get("squad") else [])
             if not targets or not c.get("zone"):
                 raise ValueError(f"fail condition {k}: \"escapes\" needs \"targets\" or \"squad\", and the \"zone\" "
@@ -2274,6 +2292,16 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                                      f"(more than \"resume\" + 20), or false")
                 row += (f", park = true, ring1 = {float(ring[0]):g}, ring2 = {float(ring[1]):g}, resume = {float(resume):g}, "
                         f"catch = {float(catch) if catch is not False else 0:g}, nmembers = {len(members)}")
+        if act == "follow":
+            # 0.534: how they keep up (foundry_Pace: people re-ordered to run or
+            # sprint when behind; vehicles flat out when far behind)
+            pace = o.get("follow_speed", "match")
+            if pace not in FOLLOW_SPEEDS:
+                raise ValueError(f"{what}: \"follow_speed\" is match (keep up with the target: the default), "
+                                 f"run or walk (the engine's Follow)")
+            row += f", pace = '{pace}'"
+        elif o.get("follow_speed") is not None:
+            raise ValueError(f"{what}: \"follow_speed\" is for \"follow\"")
         if o.get("target_squad") is not None and act != "attack":
             raise ValueError(f"{what}: \"target_squad\" is for \"attack\"")
         if o.get("target") is not None and act not in ("attack", "follow"):
@@ -2883,6 +2911,8 @@ return
 end
 o.given = true
 if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- not there yet
+-- 0.534: a new order ends their pacing (follow) and their path's speed control
+if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil end end
 foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. o.squad)
 if o.enc then tFoundryLastOrder[o.enc .. ':' .. o.squad] = o.act .. (o.to and (' ' .. o.to) or '') end   -- 0.522: for the distance log
 -- 0.394: "faction": its members change sides first (retail's Ai_SetFaction), so
@@ -2923,19 +2953,24 @@ elseif o.act == 'path' and o.oneway then
 local h = nil
 if o.now then h = Ai_Command(a, 'PathMove', o.to, o.speed, unpack(o.pargs))
 else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
+foundry_PathOf(a, o)
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
 foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)
 elseif o.act == 'path' then
 local h = nil
 if o.now then h = Ai_Command(a, 'PathMove', o.to, o.speed, unpack(o.pargs))
 else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
+foundry_PathOf(a, o)
 foundry_DriveStart(a, h, 'path ' .. o.to .. ' (looping)', nil)
 -- 0.396: their standing behaviour, as retail's followers (admnd's pilots, the
 -- deliver verb): a queued Follow ended and the wingmen went their own way
 elseif o.act == 'follow' then
 Ai_CommandClearAll(a)
 -- 0.511: a vehicle parks round its target (foundry_FollowTick)
-if not (o.park and foundry_FollowStart(o, a, j)) then Ai_CommandDefault(a, 'Follow', o.target, 'medPri') end
+if not (o.park and foundry_FollowStart(o, a, j)) then
+Ai_CommandDefault(a, 'Follow', o.target, 'medPri')
+foundry_PaceAdd(a, o.target, o.pace, 'follow')   -- 0.534: one on foot keeps up
+end
 -- 0.522: a vehicle on Follow is watched (and kept awake, its crew too) as a drive is
 foundry_DriveStart(a, nil, 'follow ' .. tostring(o.target), nil)
 elseif o.act == 'board' then Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')
@@ -3337,6 +3372,7 @@ end
 elseif f.kind == 'spotted' then
 Event_ActorSpottedTrespassing(f.cb, 'b', 'player0', f.faction, true)
 elseif f.kind == 'escapes' then
+for j, a in ipairs(f.targets) do foundry_FleeAdd(a, f.flee) end
 -- 0.504: each entry looked at (foundry_EscapeHit): a captive or one riding with the player is let through
 foundry_Note('escape check armed: ' .. table.getn(f.targets) .. ' must not reach ' .. f.zone
              .. (f.aboard and (' aboard ' .. f.aboard) or ' free'))
@@ -3808,6 +3844,8 @@ tFoundryWatch[Utility_GetActorAsInt(a)] = o
 if Utility_DoesActorExist(a) then
 Ai_CommandClearAll(a)
 Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
+-- 0.534: they keep up (no "catch_up" given)
+if o.pace then foundry_PaceAdd(a, 'player0', o.pace, o.name, o, j) end
 -- 0.506: where they start from (freed), for the escort log's "went back"
 local hx, hy, hz = Actor_GetPosition(a)
 if not o.home then o.home = {{}} end
@@ -5559,7 +5597,7 @@ end
 elseif tspeed < 2 and d <= f.dist + 8 + early then
 Ai_CommandClearAll(v)
 Ai_Anchor(v, 3, 1)
-f.state, f.parkd = 'parked', d
+f.state, f.parkd, f.chase = 'parked', d, nil
 foundry_Note('follow: ' .. v .. ' parked at ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (' .. f.t .. ' at '
              .. foundry_Tenths(tspeed) .. ' m/s' .. (d > f.dist + 8 and (', it at ' .. foundry_Tenths(vs) .. ' m/s: parked early') or '')
              .. ')')
@@ -5585,6 +5623,25 @@ f.nocrumb = true
 foundry_Note('follow: ' .. v .. ' ' .. foundry_Tenths(d) .. ' m behind ' .. f.t
              .. ', no point of its route ' .. lo .. ' to ' .. hi .. ' m back yet (it has to drive there first)')
 end
+elseif f.chase and (d <= f.dist + 15 or tspeed < 2) then
+-- 0.534: near again (or the target slowed): Follow matches its pace
+f.chase = nil
+foundry_FollowGo(v, f, 'matching pace again: ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ', ' .. f.t .. ' '
+                 .. foundry_Tenths(tspeed) .. ' m/s, it ' .. foundry_Tenths(vs) .. ' m/s')
+elseif f.chase then
+f.chase = f.chase + 1
+if f.chase >= 6 and foundry_FollowDist(x, z, f.lx, f.lz) < 1 then
+f.chase, f.nochase = nil, true
+foundry_FollowGo(v, f, 'did not drive on MoveToActor; Follow again, no more chasing')
+end
+elseif f.o.pace ~= 'walk' and not f.nochase and d > f.dist + 40 and tspeed > 2 then
+-- 0.534: far behind a moving target: flat out (MoveToActor at 2), Follow again when near
+f.chase = 1
+Ai_Unanchor(v)
+Ai_CommandClearAll(v)
+Ai_CommandQueue(v, 'MoveToActor', f.t, 2.0, f.dist, 'hiPri')
+foundry_Note('follow: ' .. v .. ' driving flat out (MoveToActor 2), ' .. foundry_Tenths(d) .. ' m behind, ' .. f.t .. ' '
+             .. foundry_Tenths(tspeed) .. ' m/s, it ' .. foundry_Tenths(vs) .. ' m/s')
 else
 f.nocrumb = nil
 local moved = foundry_FollowDist(x, z, f.lx, f.lz)
@@ -5600,6 +5657,133 @@ f.lx, f.lz = x, z
 end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) else bFoundryFollowTick = false end
+end
+-- 0.534: followers keep pace, fleeing targets stay catchable (Gaza: PIJ
+-- soldiers following the player crawled behind; informants fleeing walked).
+-- The engine's Follow takes no speed, so one on foot more than 6 m behind is
+-- given MoveToActor at 1 (a run), or 2 when over 20 m back or the target is
+-- moving fast ("match"; "run" never 2), and Follow again within 3.5 m. One
+-- not closing in 4 s is given it again. Aboard a vehicle: left alone.
+-- Every change logged with both speeds (m/s, over the last second).
+tFoundryPace = tFoundryPace or {}
+function foundry_PaceAdd(a, t, mode, label, o, k)
+if not mode or mode == 'walk' then return end
+tFoundryPace[a] = { t = t, mode = mode, state = 'follow', label = label or 'follow', o = o, k = k, since = 0, told = 0 }
+foundry_CrumbsFor(t)
+if not bFoundryPaceTick then bFoundryPaceTick = true Event_RelativeTimer('foundry_PaceTick', 'b', 1.0) end
+end
+function foundry_PaceOff(a)
+if tFoundryPace[a] and tFoundryPace[a].kind ~= 'flee' then tFoundryPace[a] = nil end   -- a flee lasts the contract
+end
+-- 0.534: one escaping (an "escapes" fail's targets) on a path order: its
+-- speed matched to the player's (foundry_FleeStep)
+function foundry_FleeAdd(a, mode)
+if not mode or mode == 'walk' then return end
+tFoundryPace[a] = { t = 'player0', mode = mode, kind = 'flee', f = 1, since = 0, told = 0 }
+foundry_CrumbsFor('player0')
+if not bFoundryPaceTick then bFoundryPaceTick = true Event_RelativeTimer('foundry_PaceTick', 'b', 1.0) end
+end
+function foundry_OnFoot(a)
+if not Utility_GetActorsVehicle then return true end
+local v = Utility_GetActorsVehicle(a)
+return (not v) or Utility_GetActorAsInt(v) == Utility_GetActorAsInt(a)
+end
+function foundry_PaceTick()
+local any = false
+for a, p in pairs(tFoundryPace) do
+any = true
+if bFoundryOver or not Utility_DoesActorExist(a) or not Actor_IsAlive(a)
+   or (p.o and (p.o.done or (p.o.inZone and p.k and p.o.inZone[p.k]))) then
+tFoundryPace[a] = nil
+elseif p.kind == 'flee' then foundry_FleeStep(a, p)
+else foundry_PaceStep(a, p) end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_PaceTick', 'b', 1.0) else bFoundryPaceTick = false end
+end
+-- where it is, how far it went since the last look (m/s), the target's speed
+function foundry_PaceLook(a, p)
+local x, y, z = Actor_GetPosition(a)
+local tx, ty, tz = Actor_GetPosition(p.t)
+if not (x and tx) then return nil end
+local own = p.lx and foundry_FollowDist(x, z, p.lx, p.lz) or 0
+p.lx, p.lz = x, z
+local c = tFoundryCrumbs[p.t]
+return foundry_FollowDist(x, z, tx, tz), own, c and c.speed or 0
+end
+function foundry_PaceStep(a, p)
+if not Utility_DoesActorExist(p.t) then return end
+local d, own, ts = foundry_PaceLook(a, p)
+if not d then return end
+if not foundry_OnFoot(a) then
+if p.state ~= 'follow' then p.state = 'follow' foundry_Note(p.label .. ': ' .. tostring(a) .. ' aboard a vehicle: pace left to it') end
+return
+end
+local want = 'follow'
+if (p.state == 'follow' and d > 6) or (p.state ~= 'follow' and d > 3.5) then want = 'run' end
+if want == 'run' and p.mode == 'match' and (d > 20 or ts > 6) then want = 'sprint' end
+p.since = p.since + 1
+p.told = p.told + 1
+local again = want ~= 'follow' and want == p.state and p.since >= 4 and (p.ld and d > p.ld - 2)
+if want ~= p.state or again then
+p.since, p.ld = 0, d
+Ai_CommandClearAll(a)
+if want == 'follow' then Ai_CommandDefault(a, 'Follow', p.t, 'medPri')
+else Ai_CommandQueue(a, 'MoveToActor', p.t, want == 'sprint' and 2.0 or 1.0, 3, 'hiPri') end
+if want ~= p.state or p.told >= 10 then
+p.told = 0
+local how = ({ follow = 'walking with ' .. p.t .. ' (Follow)', run = 'running (MoveToActor 1)', sprint = 'sprinting (MoveToActor 2)' })[want]
+foundry_Note('follow: ' .. tostring(a) .. ' ' .. how .. (again and ' again' or '') .. ', ' .. foundry_Tenths(d) .. ' m behind, '
+             .. p.t .. ' ' .. foundry_Tenths(ts) .. ' m/s, it ' .. foundry_Tenths(own) .. ' m/s')
+end
+p.state = want
+elseif want ~= 'follow' and p.told >= 10 then
+p.told = 0
+foundry_Note('follow: ' .. tostring(a) .. ' still ' .. (want == 'run' and 'running' or 'sprinting') .. ', ' .. foundry_Tenths(d) .. ' m behind, '
+             .. p.t .. ' ' .. foundry_Tenths(ts) .. ' m/s, it ' .. foundry_Tenths(own) .. ' m/s')
+end
+end
+-- Its path order given again (from the nearest node) at a speed that keeps
+-- it ahead of the player but slower ("catchable": 0.8 to 0.9 of the player's
+-- speed, raised when under 0.7 of it; "run": never under its order's or 1
+-- on foot). Only while the player is within 150 m and moving over 2 m/s, it
+-- has a path order, and at most every 3 s.
+tFoundryPathOf = tFoundryPathOf or {}
+function foundry_PathOf(a, o)
+tFoundryPathOf[a] = { to = o.to, speed = tonumber(o.speed) or 1, mode = o.pargs[1] or 'oneway', pri = o.pargs[3] }
+end
+function foundry_FleeStep(a, p)
+local d, own, ps = foundry_PaceLook(a, p)
+local po = tFoundryPathOf[a]
+p.since = p.since + 1
+p.told = p.told + 1
+if not d or not po or d > 150 or ps < 2 or own < 0.5 then return end   -- (one standing: subdued, waiting, arrived)
+local foot = foundry_OnFoot(a)
+local base = po.speed
+local top = 2
+if not foot then top = 4 end
+if p.mode == 'run' and foot and base < 1 then base = 1 end
+local cur = base * p.f
+local new = cur
+if p.mode == 'catchable' then
+if own > ps * 0.92 then new = cur * 0.85
+elseif own < ps * 0.7 then new = cur * 1.2 end
+if foot and p.f == 1 and base < 1 and new < 1 then new = 1 end   -- faster than a walk to start with
+elseif cur < base then new = base end
+if new > top then new = top end
+if new < 0.3 then new = 0.3 end
+if p.since >= 3 and (new > cur * 1.08 or new < cur * 0.92) then
+p.since = 0
+p.f = new / po.speed
+Ai_CommandClearAll(a)
+Ai_Command(a, 'PathMove', po.to, new, po.mode, 'closestnode', po.pri)
+p.told = 10
+end
+if p.told >= 10 then
+p.told = 0
+foundry_Note('flee: ' .. tostring(a) .. (foot and ' running ' or ' driving ') .. foundry_Tenths(own) .. ' m/s, player '
+             .. foundry_Tenths(ps) .. ' m/s, ' .. foundry_Tenths(d) .. ' m ahead (path ' .. po.to .. ' at speed '
+             .. foundry_Tenths(po.speed * p.f) .. ', ' .. p.mode .. ')')
+end
 end
 -- 0.513: a drive test ("drive_test"): one crewed vehicle put back where it
 -- stood before each form of order, given it, and watched "seconds" s: moved,
