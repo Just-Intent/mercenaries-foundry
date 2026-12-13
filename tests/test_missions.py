@@ -261,7 +261,7 @@ class MissionTests(unittest.TestCase):
             missions.objectives_script("sw_allies11", dict(doc, objectives=[dict(doc["objectives"][1], label="yes")]),
                                        lambda squad: [], (), lambda z: [1, 2, 3])
         self.assertIn("Event_ActorInBoundary('foundry_Delivered', 'b', o.vehicle, o.zone, true)", lua)
-        self.assertIn("elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) return end", lua)
+        self.assertIn("if not w.done then foundry_ObjLost(w, foundry_TargetName(w, id) .. ' destroyed') return end", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["sw.allies11.obj.foundry2.lost"], "The vehicle was destroyed.")
@@ -283,7 +283,9 @@ class MissionTests(unittest.TestCase):
         # the HUD clock calls back at half time, a quarter and the end: only the end counts
         self.assertIn("function foundry_HoldDone(hDisplay, eState)\nif eState ~= HUD.STATE.LIMIT then return end", lua)
         # a killed bonus target loses the bonus; a main one fails the mission
-        self.assertIn("if o.bonus then\no.done = true\nutil_ObjMsgPrint{ sMsg = o.text, sType = 'BON_OBJ_FAIL'", lua)
+        self.assertIn("foundry_ObjLost(o, tostring(sActor) .. ' killed, not subdued')", lua)
+        self.assertIn("if not o.bonus then foundry_Fail(sFail or o.lost) return end", lua)
+        self.assertIn("util_ObjMsgPrint{ sMsg = o.text, sType = 'BON_OBJ_FAIL'", lua)
         self.assertNotIn("#", lua.split("\n", 1)[1])
         strings, _, _ = missions.text_plan("sw_allies11", doc, "SW_Allies11")
         self.assertEqual(strings["sw.allies11.obj.foundry1.lost"], "The target was killed.")
@@ -700,7 +702,7 @@ class MissionTests(unittest.TestCase):
         self.assertIn("targets = { 'g1', 'g2', 'g3' }, need = 2, zone = 'lz'", lua)
         self.assertIn("key = 'sw.allies11.obj.foundry3', targets = foundry_Sub({  }, { { 'camp', 'Guards', { 'g1', 'g2', 'g3' } } }) }", lua)    # 3 of 3: all
         self.assertIn("local iAll = foundry_Need(o)", lua)
-        self.assertIn("if table.getn(o.targets) - o.dead < (o.need or 1) then foundry_Fail(o.lost)", lua)
+        self.assertIn("if table.getn(o.targets) - o.dead < (o.need or 1) then\nfoundry_ObjLost(o, ", lua)
         for bad in (4, "x", -1):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", {"objectives": [{"type": "destroy", "text": "K", "squad": "s", "need": bad}]},

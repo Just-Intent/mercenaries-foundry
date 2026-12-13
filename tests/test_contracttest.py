@@ -972,6 +972,27 @@ class RetailMechanicsTests(unittest.TestCase):
                   "action jammer", "COMPLETE"):
             self.assertIn(s, steps)
 
+    def test_bonus_objective_lost_is_not_a_fail(self):
+        """0.527: a bonus escort or deliver whose target dies loses the bonus only
+        (PA 2's second aid truck cancelled the contract)."""
+        for kind, extra, who in (("escort", {"targets": ["doc"]}, "doc"), ("deliver", {"vehicle": "truck2"}, "truck2")):
+            doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz2"},
+                                  dict({"type": kind, "text": "Bring him", "zone": "lz", "bonus": 5000}, **extra)]}
+            scripts, world = build(doc)
+            world.actors |= {who}
+            g = ct.ContractGame(scripts, world, set(), set())
+            ct.start(g, "sw_sk30", {})
+            g.advance(3)
+            g.kill(who)
+            g.advance(3)
+            steps = " | ".join(g.notes)
+            self.assertIn("foundry2 lost: " + who + " ", steps, kind)
+            self.assertIn("(bonus, not a fail)", steps, kind)
+            self.assertNotIn("FAIL", steps.upper().replace("BON_OBJ_FAIL", "").replace("NOT A FAIL", ""), kind)
+            # a main one still fails it
+            src = scripts[name_hash("sw_sk30")]
+            self.assertIn("if not o.bonus then foundry_Fail(sFail or o.lost) return end", src)
+
     def test_killed_counts_only_the_players_hits(self):
         """0.526: "killed:<actor>" fires when they die and the player (or their
         vehicle) hit them; a death by anyone else is logged and not counted."""

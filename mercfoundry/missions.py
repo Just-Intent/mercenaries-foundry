@@ -3434,7 +3434,8 @@ local w = tFoundryWatch[id]
 if w then
 if w.kind == 'escort' then foundry_EscortLost(w, aActor)
 elseif w.kind == 'defend' then foundry_DefendLost(w)
-elseif w.kind == 'deliver' or w.kind == 'board' then if not w.done then foundry_Fail(w.lost) return end
+elseif w.kind == 'deliver' or w.kind == 'board' then
+if not w.done then foundry_ObjLost(w, foundry_TargetName(w, id) .. ' destroyed') return end
 elseif not w.off then foundry_FailCond(w) return end
 end
 -- 0.477: a "dies" fail condition on them too: the watch holds one thing per
@@ -3533,20 +3534,16 @@ local k = Utility_GetActorAsInt(aActor)
 if o.inZone[k] then o.arrived = o.arrived - 1 end
 o.inZone[k] = nil
 o.dead = o.dead + 1
-if table.getn(o.targets) - o.dead < (o.need or 1) then foundry_Fail(o.lost) else foundry_EscortCheck(o) end
+if table.getn(o.targets) - o.dead < (o.need or 1) then
+foundry_ObjLost(o, foundry_TargetName(o, k) .. ' died (' .. o.dead .. ' of ' .. table.getn(o.targets) .. ' lost)')
+else foundry_EscortCheck(o) end
 end
 -- Subdue: a target was killed instead. A main objective fails the mission;
 -- a bonus one is lost.
 function foundry_TargetKilled(sActor, sObjName)
 local o = tFoundryActive[sObjName]
 if not o or o.done then return end
-if o.bonus then
-o.done = true
-util_ObjMsgPrint{{ sMsg = o.text, sType = 'BON_OBJ_FAIL', vIdx = 2, sObjective = o.name }}
-mission_RemoveObjective(o.name)
-else
-foundry_Fail(o.lost)
-end
+foundry_ObjLost(o, tostring(sActor) .. ' killed, not subdued')
 end
 
 -- Hold: in the zone, a clock counts down; leaving stops it (and it starts
@@ -3947,7 +3944,7 @@ foundry_MoraleShow(o)
 if o.value <= 0 then
 foundry_Note(o.name .. ': morale gone')
 foundry_MoraleEnd(o)
-foundry_Fail(o.lost)
+foundry_ObjLost(o, 'morale gone')
 elseif o.seconds and now - o.since >= o.seconds then
 foundry_Note(o.name .. ': held out')
 foundry_MoraleEnd(o)
@@ -4343,12 +4340,8 @@ foundry_Note(o.name .. ': one lost, ' .. left .. ' left')
 if left >= o.keep then return end
 o.done = true
 foundry_DefendEnd(o)
-if o.bonus then
-util_ObjMsgPrint{{ sMsg = o.text, sType = 'BON_OBJ_FAIL', vIdx = 2, sObjective = o.name }}
-mission_RemoveObjective(o.name)
-else
-foundry_Fail(o.lost)
-end
+o.done = false
+foundry_ObjLost(o, left .. ' of ' .. table.getn(o.targets) .. ' left, ' .. o.keep .. ' needed')
 end
 
 -- Kill: a thing of a counted kind died (sOdf: its model; n: how many).
@@ -5219,6 +5212,24 @@ end
 end
 end
 end
+-- 0.527: an objective lost (its target killed, its escort lost, its morale
+-- gone): a bonus one loses only the bonus (PA 2's second aid truck and Tunnel
+-- Rat's hostage escort cancelled the contract); a main one fails it.
+function foundry_ObjLost(o, why, sFail)
+if not o.bonus then foundry_Fail(sFail or o.lost) return end
+if o.done or bFoundryOver then return end
+o.done, o.lost = true, true
+foundry_Note(o.name .. ' lost: ' .. why .. ' (bonus, not a fail)')
+if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
+util_ObjMsgPrint{ sMsg = o.text, sType = 'BON_OBJ_FAIL', vIdx = 2, sObjective = o.name }
+foundry_Unmark(o)
+end
+-- the name of the target of o that is actor number id (else the number)
+function foundry_TargetName(o, id)
+for j, a in ipairs(o.targets or {}) do if Utility_GetActorAsInt(a) == id then return a end end
+if o.vehicle and Utility_GetActorAsInt(o.vehicle) == id then return o.vehicle end
+return tostring(id)
+end
 -- A fail condition happened: the contract fails, or (0.440, "bonus") a bonus is lost.
 function foundry_FailCond(f)
 if not f or f.off or bFoundryOver then return end
@@ -6088,7 +6099,7 @@ o.farSince = Mission_GetTime()
 foundry_Note(o.name .. ': too far from them (' .. fFar .. ' m)')
 util_ObjMsgPrint{ sMsg = Utility_GetStringById(o.fartext), sType = 'GENERAL' }
 elseif o.farfail and Mission_GetTime() - o.farSince >= o.farfail then
-foundry_Fail(o.farlost)
+foundry_ObjLost(o, 'too far from them for ' .. o.farfail .. ' s', o.farlost)
 end
 elseif o.farSince then
 o.farSince = nil
