@@ -63,12 +63,30 @@ python\\LICENSE.txt).
 """
 
 
-def build_pyz() -> Path:
+def export(ref: str, dest: Path) -> Path:
+    """The toolkit (mercfoundry/) as committed at git ref `ref`, into dest
+    (git archive): a build from it carries nobody's uncommitted edits."""
+    import io
+    import subprocess
+    sha = subprocess.run(["git", "rev-parse", "--verify", ref + "^{commit}"], cwd=ROOT,
+                         capture_output=True, text=True)
+    if sha.returncode:
+        raise SystemExit(f"no commit {ref!r} in {ROOT}")
+    tar = subprocess.run(["git", "archive", "--format=tar", sha.stdout.strip(), "mercfoundry"], cwd=ROOT,
+                         capture_output=True, check=True).stdout
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        t.extractall(dest, filter="data")
+    return dest
+
+
+def build_pyz(src_root: Path = ROOT) -> Path:
+    """dist/mercfoundry.pyz from src_root/mercfoundry (the working tree, or an export)."""
     out = ROOT / "dist" / "mercfoundry.pyz"
     out.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "app"
-        shutil.copytree(ROOT / "mercfoundry", src / "mercfoundry",
+        shutil.copytree(Path(src_root) / "mercfoundry", src / "mercfoundry",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (src / "__main__.py").write_text("from mercfoundry.cli import main\nmain()\n", encoding="utf-8")
         zipapp.create_archive(src, out, compressed=True)
@@ -98,8 +116,14 @@ def build_bundle(pyz: Path, python_zip: Path) -> Path:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bundle", metavar="ZIP", help="python.org's Windows embeddable package (64-bit) zip")
+    ap.add_argument("--src", help="build from this folder's mercfoundry/ (e.g. a git export), not the working tree")
+    ap.add_argument("--from", dest="ref", help="build from the toolkit as committed at this git ref (e.g. HEAD)")
     args = ap.parse_args()
-    pyz = build_pyz()
+    if args.ref:
+        with tempfile.TemporaryDirectory() as tmp:
+            pyz = build_pyz(export(args.ref, Path(tmp)))
+    else:
+        pyz = build_pyz(Path(args.src) if args.src else ROOT)
     if args.bundle:
         build_bundle(pyz, Path(args.bundle))
 

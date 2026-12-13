@@ -10,6 +10,10 @@ only (no other mods), this PC's settings, the build cache and the game's
 names left out, a README for new players, the example mod, and where the
 source is.
 
+The toolkit in it (foundry/mercfoundry.pyz and the build cache's keys) is
+as committed at HEAD (--toolkit REF for another commit, --toolkit worktree
+for the working tree): uncommitted edits in this shared checkout stay out.
+
 --exe pins the game exe (and its map) from an older package or an exe file,
 everything else as now: for playing on a port build known to run while a newer
 one is traced. The README and the name say which.
@@ -308,13 +312,28 @@ def main():
     ap.add_argument("--tag", help="added to the package's name")
     ap.add_argument("--stale-plugin-ok", action="store_true",
                     help="package even if Foundry Console isn't the plugin built from this checkout")
+    ap.add_argument("--toolkit", default="HEAD", metavar="REF",
+                    help="the toolkit as committed at this git ref (default HEAD: other sessions' uncommitted "
+                         "edits stay out); \"worktree\" for the working tree as it is")
     ap.add_argument("--public", action="store_true",
                     help="a package for anyone: Foundry Console only, nothing of this PC's or the game's")
     args = ap.parse_args()
     public = args.public
     if public and args.out == str(ROOT / "dist" / "playtest"):
         args.out = str(ROOT / "dist" / "release")
-    sys.path.insert(0, str(ROOT))
+    # the toolkit packaged: as committed at --toolkit (an export), so a
+    # session's half-done edits in this shared checkout don't ship
+    import tempfile as _tf
+    if args.toolkit == "worktree":
+        src_root = ROOT
+    else:
+        sys.path.insert(0, str(ROOT / "packaging"))
+        import build as _build
+        src_root = _build.export(args.toolkit, Path(_tf.mkdtemp(prefix="foundry-toolkit-")))
+        print(f"toolkit: as committed at {args.toolkit} "
+              + subprocess.run(["git", "rev-parse", "--short", args.toolkit], cwd=ROOT,
+                               capture_output=True, text=True).stdout.strip())
+    sys.path.insert(0, str(src_root))
     from mercfoundry import __version__
     import hashlib
 
@@ -340,7 +359,8 @@ def main():
         loader = list(mods)
 
     # the toolkit as committed here, not whatever copy the launcher has
-    subprocess.run([sys.executable, str(ROOT / "packaging" / "build.py")], check=True, capture_output=True)
+    subprocess.run([sys.executable, str(ROOT / "packaging" / "build.py"), "--src", str(src_root)],
+                   check=True, capture_output=True)
     pyz = ROOT / "dist" / "mercfoundry.pyz"
     hang = ROOT / "tools" / "hangsnap" / "out" / "hangsnap.exe"
 
@@ -357,7 +377,7 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run([sys.executable, "-m", "mercfoundry", "mod", "build", "--data",
                                 str(_sync.retail_data(release)), "--out", tmp] + [str(s) for s in sources],
-                               cwd=ROOT, env=env, capture_output=True, text=True)
+                               cwd=src_root, env=env, capture_output=True, text=True)
         line = next((l.strip() for l in r.stdout.splitlines() if "build cache:" in l), "")
         print(f"cache for the first launch: {line or 'not filled (the build failed: ' + r.stdout[-300:] + ')'}")
 
