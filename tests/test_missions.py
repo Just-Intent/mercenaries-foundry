@@ -138,7 +138,9 @@ class MissionTests(unittest.TestCase):
                       "targets = { 'Off1' } }", bonus)
         self.assertIn("name = 'foundry3', key = 'sw.allies11.obj.foundry3', bonus = 5000, zone = 'hill'", bonus)
         self.assertIn("iFoundryFlatBonus = 10000", lua)
-        self.assertIn("if not o.reveal then foundry_Start(o)", lua)
+        # 0.533: held for the first main objective's popup
+        self.assertIn("if not o.reveal then\nif not tFoundryHeld then tFoundryHeld = {} end\ntable.insert(tFoundryHeld, o)", lua)
+        self.assertIn("if tFoundryHeld and not o.bonus then foundry_HeldBonus(", lua)
         self.assertIn("'BON_OBJ_', 2, 'OBJECTIVE_TYPE_SECONDARY', 'TARGET_TYPE_OBJECTIVE_SECONDARY'", lua)
         self.assertIn("sType = 'BON_OBJ_FAIL'", lua)
         self.assertIn("Utility_WriteMissionData( { fBonusFee = iFoundryFlatBonus + iFoundryEarned } )", lua)

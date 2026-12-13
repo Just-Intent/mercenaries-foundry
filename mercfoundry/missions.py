@@ -2689,10 +2689,17 @@ foundry_Musics('start')
 foundry_Weathers('start')
 foundry_Orders('start')
 foundry_Actions('start')
+-- 0.533: a bonus that starts with the contract waits for the first main
+-- objective's popup (Gaza: Eyewitness's bonus was announced first), and
+-- starts at once after it (foundry_Arm), or in 10 s if none shows by then
+tFoundryHeld = nil
 for i, o in ipairs(tFoundryBonus) do
-if not o.reveal then foundry_Start(o)
+if not o.reveal then
+if not tFoundryHeld then tFoundryHeld = {{}} end
+table.insert(tFoundryHeld, o)
 elseif o.reveal == 'zone' then Event_ActorInBoundary('foundry_RevealZone', 'b', 'player0', o.rzone, true) end
 end
+if tFoundryHeld then Event_RelativeTimer('foundry_HeldBonusLate', 'b', 10) end
 if iFoundryTestFrom then           -- testing: the main objectives before it are skipped
 iFoundryStep = iFoundryTestFrom - 1
 foundry_Note('testing: starts at main objective ' .. iFoundryTestFrom)
@@ -3690,8 +3697,27 @@ if sLayer and not tFoundryWaveUp[sLayer] then return sLayer end
 end
 return nil
 end
--- An objective's own set-up: its markers, events and message.
+-- An objective's own set-up: its markers, events and message; the first
+-- main one's lets the bonuses held for it start (0.533).
 function foundry_Arm(o)
+foundry_ArmNow(o)
+if tFoundryHeld and not o.bonus then foundry_HeldBonus('primary ' .. o.name .. ' (' .. tostring(o.text) .. ')') end
+end
+function foundry_HeldBonusLate()
+if tFoundryHeld then foundry_HeldBonus('no primary shown in 10 s') end
+end
+function foundry_HeldBonus(sFirst)
+local held = tFoundryHeld
+tFoundryHeld = nil
+if bFoundryOver then return end
+local names = ''
+for i, o in ipairs(held) do names = names .. (i > 1 and ', ' or '') .. o.name .. ' (' .. tostring(Utility_GetStringById(o.key)) .. ')' end
+foundry_Note('objective shown: ' .. sFirst .. ', then bonus ' .. names)
+for i, o in ipairs(held) do
+if not tFoundryActive[o.name] and not o.done then foundry_Start(o) end
+end
+end
+function foundry_ArmNow(o)
 o.waitFor = nil
 local sMsg, iIdx, sObjType, sTargetType = foundry_Kind(o)
 if o.kind == 'unless' then
