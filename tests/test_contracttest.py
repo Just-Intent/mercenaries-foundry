@@ -61,11 +61,20 @@ function HUD_AddTrayDisplay(t)
 local l = t[1]
 iHud = iHud + 1
 local h = iHud
-tHud[h] = l
+tHud[h] = t
+if l.DisplayClock then
+l.nValue, l.t0 = l.nStart, Mission_GetTime()
 Event_RelativeTimer(function() if tHud[h] then l.fCallback(h, HUD.STATE.LIMIT) end end, 'b', l.nStart)
+end
 return h
 end
 function HUD_RemoveTrayDisplay(h) tHud[h] = nil end
+function HUD_GetTrayDisplay(h)
+local t = tHud[h]
+if t and t[1].DisplayClock then t[1].nValue = t[1].nStart - (Mission_GetTime() - t[1].t0) end
+return t
+end
+function HUD_TrayUpdate() end
 """,
     "util_banter": """
 function banter_Add(t) Audio_PlayVoiceoverCB(t[1], 'x') Event_RelativeTimer(function() t.callback() end, 'b', 2) end
@@ -889,7 +898,8 @@ class RetailMechanicsTests(unittest.TestCase):
         for s in ("action spawner", "action flyby", "action traffic", "drop landed: heli1", "moment: arrived heli1",
                   "moment: alarm alarm1", "moment: filmed", "moment: seen doc", "moment: sold nk_veh_frog7",
                   "moment: detected nk", "foundry2: identified 1 of 1", "foundry3: sold 2 of 2", "action pay",
-                  "action damage", "foundry6: paid for", "COMPLETE"):
+                  "action damage", "foundry6: paid for", "COMPLETE",
+                  "+ timer 0:30 + meter doc 100%", "hud: nothing"):      # 0.536: both in the tray, logged
             self.assertIn(s, steps)
         for k in range(1, 7):
             self.assertIn(f"radio sw.sk30.radio.foundry{k}", steps)

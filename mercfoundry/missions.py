@@ -3493,7 +3493,7 @@ if tFoundryFast and tFoundryFast.hud then HUD_RemoveTrayDisplay(tFoundryFast.hud
 for sName, o in pairs(tFoundryActive) do
 if o.kind == 'defend' and o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
 if o.kind == 'morale' and o.watching then foundry_MoraleEnd(o) end
-if o.barOn then o.barOn = false Ui_ObjectiveTrayPrint('') end
+if o.barOn then o.barOn = false foundry_TrayOff(o.name) end
 end
 end
 -- Finish fast: the clock ran out first; the bonus is lost.
@@ -3981,9 +3981,9 @@ end
 -- a foe seen alive and then gone raises it, a friend lowers it, a foe inside
 -- "zone" lowers it once, and the player outside "stay" for over 5 s (once
 -- they've been in it) lowers it each second. Shown as retail's bar
--- (Ui_ObjectiveTrayPrint); empty fails.
+-- (its own tray display, 0.536: foundry_TrayText); empty fails.
 function foundry_MoraleShow(o)
-Ui_ObjectiveTrayPrint(Utility_StringFormat(Utility_GetStringById(o.meter), o.value))
+foundry_TrayText(o.name, Utility_StringFormat(Utility_GetStringById(o.meter), o.value), 'meter ' .. o.name .. ' ' .. foundry_Tenths(o.value))
 end
 function foundry_MoraleAdd(o, fBy, sWhy)
 o.value = o.value + fBy
@@ -4058,7 +4058,7 @@ end
 end
 function foundry_MoraleEnd(o)
 o.watching = false
-Ui_ObjectiveTrayPrint('')
+foundry_TrayOff(o.name)
 end
 
 -- Defend: they live until the clock runs out (at least "keep" of them).
@@ -5406,7 +5406,7 @@ function foundry_Drop(o)
 o.done, o.dropped = true, true
 foundry_Note(o.name .. ' dropped')
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
-if o.barOn then o.barOn = false Ui_ObjectiveTrayPrint('') end
+if o.barOn then o.barOn = false foundry_TrayOff(o.name) end
 foundry_Unmark(o)
 end
 -- "complete" (0.440): an objective done now; one not started yet is done as it starts.
@@ -6496,6 +6496,51 @@ o.last[k] = { h = hm, d = d }
 end
 end
 end
+-- 0.536: a meter's line in the HUD tray as a tray display of its own
+-- (retail's hud.lua draws every display into the one tray each time any of
+-- them updates; a meter printed to the tray straight was overwritten by the
+-- clock's next update and back, so the two took turns: Gaza's Lifeline).
+-- k: the objective; s: the text (its string missing: "what"); what: for the log.
+tFoundryTray = {}
+function foundry_TrayOff(k)
+if tFoundryTray[k] then HUD_RemoveTrayDisplay(tFoundryTray[k]) tFoundryTray[k] = nil foundry_HudLog(k, nil) end
+end
+function foundry_TrayText(k, s, what)
+local h = tFoundryTray[k]
+if type(s) ~= 'string' or s == '' then s = what end
+local d = h and HUD_GetTrayDisplay(h)
+if d and d[1] then
+if d[1].sText ~= s then d[1].sText = s HUD_TrayUpdate() foundry_HudLog(k, what) end
+else
+tFoundryTray[k] = HUD_AddTrayDisplay{ { DisplayText = true, sText = s, nObjStyle = HUD.STYLE.NORMAL } }
+foundry_HudLog(k, what)
+end
+end
+-- "hud: timer 2:40 + meter sw_sk21_truck2 64%": what the tray shows, logged
+-- when a meter changes or a clock comes or goes (the clocks: the contract's
+-- DisplayClock displays); k nil: only looked at (each meter tick)
+tFoundryHudWhat = {}
+function foundry_HudLog(k, what)
+if k then tFoundryHudWhat[k] = what end
+local t, shape, seen = {}, '', {}
+local function clock(h)
+if not h or seen[h] then return end
+seen[h] = true
+local d = HUD_GetTrayDisplay(h)
+if d and d[1] and d[1].DisplayClock and d[1].nValue then
+table.insert(t, 'timer ' .. Utility_SecondsToClock(d[1].nValue))
+shape = shape .. h .. ','
+end
+end
+if tFoundryTimer then clock(tFoundryTimer.hud) end
+if tFoundryFast then clock(tFoundryFast.hud) end
+for n, o in pairs(tFoundryActive) do clock(o.hud) end
+for n, w in pairs(tFoundryHudWhat) do table.insert(t, w) shape = shape .. w .. ',' end
+if shape ~= sFoundryHudShape then
+sFoundryHudShape = shape
+foundry_Note('hud: ' .. (table.getn(t) > 0 and table.concat(t, ' + ') or 'nothing'))
+end
+end
 -- Defend "bar" (0.438): their health, as retail's bar.
 function foundry_BarTick()
 local on = false
@@ -6509,12 +6554,15 @@ if Utility_DoesActorExist(a) and Actor_IsAlive(a) then fHave = fHave + Actor_Get
 end
 local iPct = 0
 if fFull > 0 then iPct = fHave * 100 / fFull end
-Ui_ObjectiveTrayPrint(Utility_StringFormat(Utility_GetStringById(o.bar), iPct))
+local who = o.targets[1] or o.name
+if table.getn(o.targets) > 1 then who = who .. ' and ' .. (table.getn(o.targets) - 1) .. ' more' end
+foundry_TrayText(o.name, Utility_StringFormat(Utility_GetStringById(o.bar), iPct), 'meter ' .. who .. ' ' .. foundry_Tenths(iPct) .. '%')
 elseif o.barOn then
 o.barOn = false
-Ui_ObjectiveTrayPrint('')
+foundry_TrayOff(o.name)
 end
 end
+foundry_HudLog()
 if on then Event_RelativeTimer('foundry_BarTick', 'b', 1.0) end
 end
 """
