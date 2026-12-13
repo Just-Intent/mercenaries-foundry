@@ -110,8 +110,8 @@ def _library(data):
         data.sound_library = xsb.Library(data.dir)
         data.sound_waves = {}           # (wave bank, index) -> (.wav bytes, mod, file label)
         data.sound_new = {}             # sound bank -> {cue name lower: (name, .wav bytes, mod, file label)}
-        data.sound_3d = set()           # "bank.cue" lower: new voice cues kept 3D ({"3d": true})
-        data.sound_flat = {}            # "bank.cue" lower: whether the new cue was made flat
+        data.sound_3d = {}              # "bank.cue" lower: a new cue's {"3d": true | false}
+        data.sound_flat = {}            # "bank.cue" lower: "flat", "3d" (a voice line), "" (not a voice line)
     return data.sound_library
 
 
@@ -134,14 +134,15 @@ def apply(data, folder, result):
         try:
             doc = json.loads(j.read_text(encoding="utf-8"))
             like = str(doc.get("like") or "")
-            three_d = doc.get("3d", False)
+            three_d = doc.get("3d")
         except (ValueError, AttributeError):
             raise ValueError(f"{label}: give {{\"like\": \"<a cue of {bank}>\"}} and/or {{\"3d\": true}}") from None
-        if not isinstance(three_d, bool) or set(doc) - {"like", "3d"}:
+        if not isinstance(three_d, (bool, type(None))) or set(doc) - {"like", "3d"}:
             raise ValueError(f"{label}: keys are \"like\" (a cue of {bank} to copy) and \"3d\" (true: "
-                             "a voice line fades with distance from where it's played, as the copied cue)")
-        if three_d:
-            data.sound_3d.add(f"{bank}.{j.stem}".lower())
+                             "a voice line fades with distance from where it's played, as the copied cue; "
+                             "false: heard wherever it's played)")
+        if three_d is not None:
+            data.sound_3d[f"{bank}.{j.stem}".lower()] = three_d
         if not like:
             continue
         sb = lib.sound_bank(bank)
@@ -149,7 +150,6 @@ def apply(data, folder, result):
         if cue is None:
             raise ValueError(f"{label}: {bank} has no cue {like!r} to copy")
         copies[(bank.lower(), j.stem.lower())] = _queue_like(data, lib, bank, j.stem, cue, label, result)
-        copies[(bank.lower(), j.stem.lower())]["3d"] = three_d
     for f in files:
         rel = f.relative_to(root)
         new = len(rel.parts) == 3 and rel.parts[1].lower() == "new"
@@ -305,6 +305,25 @@ def _flat_flot(d):
     return b"positional\x000\x00priority\x00%s\x00volume\x00%s\x00" % (vals[b"priority"], vals.get(b"volume", b"0"))
 
 
+# 0.531: the banks of the soldiers' and crowds' chatter: the main bank of each
+# voice code (a template's audioSet) that many characters share, as retail's
+# speech events (assets.dsk effects, chatter_event_npc/_press) play them from
+# the soldier: ASO aso, CSO cso, MSO mso, NKS nks, SKE ske, SKS sks, CV1/CV2
+# civ, JOU_PROP jou (the press trucks). A new voice line there stays 3D; one
+# in a character's own bank (leu, kan, ser, min...: one template each, or
+# none) plays flat, as radio and HQ lines are played with no speaker.
+CROWD_BANKS = frozenset({"aso", "cso", "mso", "nks", "ske", "sks", "civ", "jou"})
+
+
+def _plays_flat(data, bank, full, voice):
+    """Whether a new cue plays flat: its json's "3d" if given, else a voice
+    line outside the soldiers' and crowds' chatter banks."""
+    three_d = data.sound_3d.get(full.lower())
+    if three_d is not None:
+        return voice and not three_d
+    return voice and bank.lower() not in CROWD_BANKS
+
+
 def _is_voice(kids, tag, entry):
     """Whether a registry sound entry is a voice line (category voiceover)."""
     body = next((b for t, b in kids if t == tag and _entry_name(b).lower() == entry.lower()), b"")
@@ -390,11 +409,13 @@ def _add_copy(lib, data, bank, sb, kids, copy_, label, added, new_cues, new_kids
     if tag is None:
         raise ValueError(f"{label}: no sound entry for {cue_entry} ({sound_entry})")
     other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
-    # 0.530: a voice line plays flat unless the mod asks for 3D ({"3d": true})
-    flat = _is_voice(kids, tag, sound_entry) and not copy_.get("3d")
+    # 0.530: a voice line plays flat unless the mod asks for 3D ({"3d": true});
+    # 0.531: one in a soldiers' or crowd's chatter bank stays 3D
+    voice = _is_voice(kids, tag, sound_entry)
+    flat = _plays_flat(data, bank, full, voice)
     new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
     new_kids.append(_copy_entry(kids, tag, sound_entry, full, reg_map, flat=flat))
-    data.sound_flat[full.lower()] = flat
+    data.sound_flat[full.lower()] = "flat" if flat else "3d" if voice else ""
     shared = len(copy_["waves"]) - len(copy_["files"])
     result.changes.append(f"sound {bank}.{name}: {len(copy_['files'])} of {bank}.{cue.name}'s "
                           f"{len(copy_['waves'])} waves its own" + (f", {shared} shared with it" if shared else ""))
@@ -437,10 +458,10 @@ def finish(data, result):
             new_cues.append((name, index, sb.wave_banks.index(wbank), template.sound))
             full = f"{bank}.{name}"
             other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
-            flat = voice and full.lower() not in data.sound_3d
+            flat = _plays_flat(data, bank, full, voice)
             new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
             new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index), flat=flat))
-            data.sound_flat[full.lower()] = flat
+            data.sound_flat[full.lower()] = "flat" if flat else "3d" if voice else ""
             ch, rate, _ = xwb.read_wav(body)
             if (ch, rate) != (e.channels, e.rate):
                 result.warnings.append(f"{label}: converted from {ch} channel{'s' if ch != 1 else ''} at {rate} Hz "
@@ -458,8 +479,9 @@ def finish(data, result):
         three_d = tag == b"xsh_" and b"positional\x000\x00" not in entry
         result.changes.append(f"sound bank {bank}: {len(new_cues)} new cue{'s' if len(new_cues) != 1 else ''} "
                               f"(settings from {template.name}"
-                              + (", voice lines played flat (heard wherever they're played; {\"3d\": true} keeps "
-                                 "one 3D)" if three_d and voice else ", 3D: fades with distance" if three_d else "")
+                              + (", 3D: fades with distance" if three_d and (not voice or bank.lower() in CROWD_BANKS)
+                                 else ", voice lines played flat (heard wherever they're played; {\"3d\": true} keeps "
+                                 "one 3D)" if three_d else "")
                               + (", looped whole" if kind == "tracks" else "") + f"), registered in {a}")
     by_bank = {}
     for (bank, index), (body, _, label) in data.sound_waves.items():
@@ -535,9 +557,25 @@ def _check_reachable(data, lib, result):
     if bad:
         raise ValueError("new sound cues that can't reach their waves in game: " + "; ".join(bad[:8])
                          + (f"; and {len(bad) - 8} more" if len(bad) > 8 else ""))
-    flat = sum(1 for v in data.sound_flat.values() if v)
+    flat = sum(1 for v in data.sound_flat.values() if v == "flat")
     result.changes.append(f"sound check: all {n} new cue{'s' if n != 1 else ''} reach their waves in game "
                           f"({flat} voice line{'s' if flat != 1 else ''} played flat)")
+    # 0.531: how each bank's new voice lines play
+    split = {}
+    for full, how in data.sound_flat.items():
+        if how:
+            c = split.setdefault(full.partition(".")[0], {})
+            c[how] = c.get(how, 0) + 1
+    for bank, c in sorted(split.items()):
+        parts = []
+        if c.get("3d"):
+            parts.append(f"{c['3d']} 3D, " + ("from soldiers and crowds (spoken where they stand)" if bank in CROWD_BANKS
+                                              else "as their json asks"))
+        if c.get("flat"):
+            parts.append(f"{c['flat']} flat, " + ("as their json asks" if bank in CROWD_BANKS
+                                                 else "leaders', radio and HQ lines (heard wherever they're played)"))
+        total = sum(c.values())
+        result.changes.append(f"sound bank {bank}: {total} new voice line{'s' if total != 1 else ''}: " + "; ".join(parts))
 
 
 def chatter_events(data_dir):

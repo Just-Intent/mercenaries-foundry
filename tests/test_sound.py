@@ -437,6 +437,18 @@ class SoundModTest(unittest.TestCase):
         root = ucfb.parse(arc.read(arc.records[0]))[0]
         self.assertIn(b"positional\x001\x00", flot(root.children[3]))
 
+    def test_soldier_chatter_stays_3d(self):
+        """0.531: a new voice line in a soldiers' or crowd's chatter bank (aso...) keeps its 3D."""
+        build(self.data / "assets.dsk", [(name_hash("sounds"), sounds.REGISTRY, registry_record("aso", "one", "beep", b"xsh_"))])
+        self.assertIn("aso", sounds.CROWD_BANKS)
+        data = type("D", (), {"sound_3d": {}})()
+        self.assertFalse(sounds._plays_flat(data, "aso", "aso.x", True))
+        self.assertTrue(sounds._plays_flat(data, "leu", "leu.x", True))
+        self.assertFalse(sounds._plays_flat(data, "leu", "leu.x", False))
+        data.sound_3d = {"aso.x": False, "leu.x": True}
+        self.assertTrue(sounds._plays_flat(data, "aso", "aso.x", True))
+        self.assertFalse(sounds._plays_flat(data, "leu", "leu.x", True))
+
     def test_voice_lines_logged_as_played(self):
         """0.530: the scripts log each voice line the game plays (a length) or doesn't."""
         from mercfoundry import luarun, luacheck

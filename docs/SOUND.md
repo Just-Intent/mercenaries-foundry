@@ -122,16 +122,23 @@ Some limits:
 - New cues play one wave, with the settings of the bank's first simple cue
   (its volume, category and 3D settings). For a cue that picks at random or
   plays several waves, copy one that does (`{"like"}`, above).
-- **Voice lines play flat (0.530).** A new cue in a voice bank (category
-  `voiceover`: `leu`, `kan`, `ser` and the others) plays at full volume
-  wherever it's played from, even when the cue it copies is 3D. Radio lines
+- **Leaders' voice lines play flat (0.530, 0.531).** A new cue in a
+  character's voice bank (category `voiceover`: `leu`, `kan`, `ser`, `min`
+  and the others) plays at full volume wherever it's played from, even when
+  the cue it copies is 3D. The soldiers' and crowds' chatter banks (`aso`,
+  `cso`, `mso`, `nks`, `ske`, `sks`, `civ`, `jou`) keep their 3D settings,
+  as retail's speech events play them from the soldier who speaks. Those are
+  the main banks of the voice codes many templates share. Radio lines
   (banter) and HQ lines are played with no speaker, and the game puts a 3D
   cue with no speaker at the world's origin, (0, 0, 0)
   (`Audio_PlayVoiceover` 0x118370 → 0x1FFA60). On a Gaza map that is far
   out of earshot, so those lines were silent. A line that should fade with
   distance from the character who says it gets `sounds/<bank>/new/<cue>.json`
-  with `{"3d": true}` (and `"like"` if it copies a cue). The build says
-  "voice lines played flat" for the bank.
+  with `{"3d": true}` (and `"like"` if it copies a cue); `{"3d": false}`
+  makes a chatter bank's line flat. The build logs each bank's split: "sound
+  bank aso: 34 new voice lines: 34 3D, from soldiers and crowds (spoken where
+  they stand)", "sound bank leu: 57 new voice lines: 57 flat, leaders', radio
+  and HQ lines (heard wherever they're played)".
 - **The build checks every new cue (0.530):** that the built sound bank has
   it, that its wave is in a wave bank the game loads and within that bank,
   and that the registry lists it. A cue that fails any of these fails the
