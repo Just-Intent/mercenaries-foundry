@@ -1239,6 +1239,67 @@ class SyncTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+    def test_sync_uses_a_packaged_build_only_when_its_contents_match(self):
+        """0.525: a playtest package's own build (sync.package_build) is used on
+        another PC only when the toolkit, the game's archives and every source
+        file match by content (file times differ there); else it's rebuilt,
+        and the log says which file."""
+        import os
+        import shutil
+        from mercfoundry import sync
+        with tempfile.TemporaryDirectory() as tmp:
+            here, there = Path(tmp) / "here", Path(tmp) / "there"
+            modbuild.new_project(here / "mods" / "A Mod", "A Mod")
+            (here / "mods" / "A Mod" / "notes.txt").write_text("one", encoding="utf-8")
+            data = here / "game_files" / "DATAxbox"
+            data.mkdir(parents=True)
+            (data / "assets.dsk").write_bytes(b"retail")
+            pyz = Path(tmp) / "toolkit.pyz"
+            pyz.write_bytes(b"toolkit")
+            builds = []
+
+            def fake_build(sources, data_dir, out, **kw):
+                builds.append(out)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "foundry-mod.json").write_text(json.dumps({"archives": [], "files": []}), encoding="utf-8")
+            with unittest.mock.patch.object(modbuild, "build", fake_build), \
+                    unittest.mock.patch("mercfoundry.funcprofile.write_handoff", lambda g: "ok"), \
+                    unittest.mock.patch.object(sync, "toolkit_content_id",
+                                               lambda pyz=None: "pyz:" + sync._file_sha(Path(tmp) / "toolkit.pyz")):
+                built, cid = sync.package_build([here / "mods" / "A Mod"], data, here / "out", pyz)
+                # unzipped on another PC: the same contents, other file times
+                for which in ("match", "edited"):
+                    shutil.rmtree(there, ignore_errors=True)
+                    shutil.copytree(here / "mods", there / "mods")
+                    shutil.copytree(here / "game_files", there / "game_files")
+                    shutil.copytree(here / "out", there / "mods" / sync.OUTPUT)
+                    for f in (there / "mods" / "A Mod").rglob("*"):
+                        os.utime(f, (1, 1))
+                    sync.write_loader(there, [sync.Mod("A Mod", True), sync.Mod(sync.OUTPUT, True)])
+                    if which == "edited":
+                        (there / "mods" / "A Mod" / "notes.txt").write_text("two", encoding="utf-8")
+                    builds.clear()
+                    res = sync.sync(there, there / "game_files" / "DATAxbox")
+                    notes = " | ".join(res.notes)
+                    if which == "match":
+                        self.assertTrue(res.up_to_date)
+                        self.assertEqual(builds, [])
+                        self.assertIn(f"using the packaged build {cid} (sources match", notes)
+                        self.assertTrue(sync.sync(there, there / "game_files" / "DATAxbox").up_to_date)   # and after
+                        (there / "mods" / "A Mod" / "notes.txt").touch()     # changed later: rebuilt as ever
+                        res = sync.sync(there, there / "game_files" / "DATAxbox")
+                        self.assertTrue(res.built)
+                        self.assertIn("rebuilding: the sources, the toolkit or the game's archives changed",
+                                      " | ".join(res.notes))
+                    else:
+                        self.assertTrue(res.built)
+                        self.assertIn(f"rebuilding: A Mod/notes.txt differs (the packaged build {cid} doesn't match)",
+                                      notes)
+            self.assertEqual(sync.records_differ({"toolkit": "a", "data": {}, "mods": []},
+                                                 {"toolkit": "b", "data": {}, "mods": []}),
+                             "the toolkit differs from the one that built it")
+
+
 class PackTests(unittest.TestCase):
     def setUp(self):
         self.base = ModBuildTests("test_empty_project_writes_nothing")

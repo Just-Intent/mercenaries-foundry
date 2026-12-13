@@ -246,6 +246,114 @@ def _fingerprint(sources, data_dir: Path) -> str:
     return h.hexdigest()
 
 
+def toolkit_content_id(pyz=None) -> str:
+    """0.525: the toolkit by content: the .pyz's own bytes (the one running,
+    or `pyz`), else its source files' (a checkout). A playtest package
+    records its pyz's, so a test PC running that pyz matches."""
+    if pyz is None:
+        here = Path(__file__).resolve()
+        pyz = next((q for q in here.parents if q.is_file()), None)
+    if pyz is not None:
+        return "pyz:" + hashlib.sha256(Path(pyz).read_bytes()).hexdigest()
+    h = hashlib.sha256()
+    root = Path(__file__).resolve().parent
+    for f in sorted(root.rglob("*.py")):
+        h.update(f.relative_to(root).as_posix().encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return "src:" + h.hexdigest()
+
+
+def _file_sha(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def content_records(sources, data_dir: Path, toolkit=None) -> dict:
+    """0.525: what a build is made from, by content (file times differ on
+    another PC): the toolkit, the game's archives, and each source mod's
+    files (all but its package list and git's)."""
+    rec = {"toolkit": toolkit or toolkit_content_id(), "data": {}, "mods": []}
+    for name in ("assets.dsk", "english.dsk", "locked.dsk", "streamed.dsk"):
+        q = Path(data_dir) / name
+        if q.exists():
+            rec["data"][name] = _file_sha(q)
+    for src in sources:
+        files = {}
+        for f in sorted(q for q in Path(src).rglob("*") if q.is_file()):
+            rel = f.relative_to(src).as_posix()
+            if f.name == PACKAGE_LIST or ".git" in f.relative_to(src).parts:
+                continue
+            files[rel] = _file_sha(f)
+        rec["mods"].append([Path(src).name, files])
+    return rec
+
+
+def records_differ(have, want) -> str:
+    """The first difference between two content_records, in words; '' when
+    none."""
+    if not isinstance(have, dict):
+        return "the packaged build records no contents"
+    if have.get("toolkit") != want.get("toolkit"):
+        return "the toolkit differs from the one that built it"
+    for name in sorted(set(have.get("data", {})) | set(want.get("data", {}))):
+        if have.get("data", {}).get(name) != want.get("data", {}).get(name):
+            return f"the game's {name} differs"
+    hm, wm = have.get("mods", []), want.get("mods", [])
+    if [m[0] for m in hm] != [m[0] for m in wm]:
+        return (f"the source mods differ (built from {', '.join(m[0] for m in hm) or 'none'}; "
+                f"on now: {', '.join(m[0] for m in wm) or 'none'})")
+    for (name, hf), (_, wf) in zip(hm, wm):
+        for rel in sorted(set(hf) | set(wf)):
+            if rel not in wf:
+                return f"{name}/{rel} is gone"
+            if rel not in hf:
+                return f"{name}/{rel} is new"
+            if hf[rel] != wf[rel]:
+                return f"{name}/{rel} differs"
+    return ""
+
+
+def content_id(rec) -> str:
+    return hashlib.sha256(json.dumps(rec, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def build_output(sources, data_dir: Path, out: Path, fingerprint: str):
+    """The build "Foundry Mods" is: modbuild.build, the memory options, its
+    foundry-mod.json (0.525: shared by the sync and playtest.py's packaged
+    build). Returns the build result."""
+    from . import modbuild
+    build = modbuild.build(sources, data_dir, out, name=OUTPUT,
+                           description="Built on this PC from: " + ", ".join(Path(s).name for s in sources))
+    meta = out / "foundry-mod.json"
+    doc = json.loads(meta.read_text(encoding="utf-8"))
+    # The port's memory options for big mods. The launcher writes the first two
+    # itself for any mod with archives, but only when no mod brings its own
+    # modcompatibility.ini; this one adds the bigger main heap (16 MiB more,
+    # port build 0.172+; older ports ignore the line).
+    (out / COMPAT).write_text(COMPAT_TEXT, encoding="utf-8")
+    doc["files"] = sorted(set(doc.get("files", [])) | {COMPAT})
+    doc.update({"synced": True, "fingerprint": fingerprint, "risks": list(getattr(build, "risks", []))})
+    doc.pop("risks_accepted", None)
+    meta.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    return build
+
+
+def package_build(sources, data_dir, out, pyz):
+    """0.525, for playtest.py (private packages only): build "Foundry Mods"
+    into `out` and mark it packaged, with the content it was made from (the
+    toolkit as `pyz`), so a test PC's sync uses it when everything matches."""
+    out = Path(out)
+    build = build_output([Path(s) for s in sources], Path(data_dir), out, "packaged")
+    rec = content_records([Path(s) for s in sources], Path(data_dir), toolkit_content_id(pyz))
+    meta = out / "foundry-mod.json"
+    doc = json.loads(meta.read_text(encoding="utf-8"))
+    doc.update({"packaged": True, "content": rec, "content_id": content_id(rec)})
+    meta.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    return build, content_id(rec)
+
+
 def _remove_output(out: Path) -> bool:
     """Remove files an earlier sync wrote (only those)."""
     meta = out / "foundry-mod.json"
@@ -359,6 +467,7 @@ def sync(game, data_dir=None, force=False, enable=False) -> SyncResult:
         return result
     fp = _fingerprint(sources, data_dir)
     meta = out / "foundry-mod.json"
+    why = "no build here yet" if not meta.exists() else "forced" if force else ""
     if not force and meta.exists():
         doc = json.loads(meta.read_text(encoding="utf-8"))
         if doc.get("synced") and doc.get("fingerprint") == fp:
@@ -367,26 +476,32 @@ def sync(game, data_dir=None, force=False, enable=False) -> SyncResult:
             result.risks_accepted = bool(doc.get("risks_accepted"))
             _enable(game, loader, result, enable)
             return result
+        if doc.get("packaged"):
+            # 0.525: a playtest package's own build, used when it was made from
+            # exactly these files (by content: file times differ here)
+            diff = records_differ(doc.get("content"), content_records(sources, data_dir))
+            if not diff:
+                doc.update({"fingerprint": fp, "packaged": False, "adopted": doc.get("content_id")})
+                meta.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+                result.notes.append(f"using the packaged build {doc.get('content_id')} (sources match: the toolkit, "
+                                    f"the game's archives and every file of {', '.join(result.sources)})")
+                result.up_to_date = True
+                result.risks = list(doc.get("risks", []))
+                _enable(game, loader, result, enable)
+                return result
+            why = f"{diff} (the packaged build {doc.get('content_id')} doesn't match)"
+        else:
+            why = "the sources, the toolkit or the game's archives changed since the last build (file times)"
+    result.notes.append(f"rebuilding: {why}")
     # the slow steps' results (textures, compression) kept beside the toolkit
     # in foundry/cache: the next preparation (a mod edit, a toolkit update)
     # redoes only what changed, and a playtest package can carry them
     from . import buildcache
     buildcache.configure(game / "foundry" / "cache")
-    result.build = modbuild.build(sources, data_dir, out, name=OUTPUT,
-                                  description="Built on this PC from: " + ", ".join(result.sources))
+    result.build = build_output(sources, data_dir, out, fp)
     buildcache.prune()
     result.notes.append(buildcache.summary())
-    doc = json.loads(meta.read_text(encoding="utf-8"))
-    # The port's memory options for big mods. The launcher writes the first two
-    # itself for any mod with archives, but only when no mod brings its own
-    # modcompatibility.ini; this one adds the bigger main heap (16 MiB more,
-    # port build 0.172+; older ports ignore the line).
-    (out / COMPAT).write_text(COMPAT_TEXT, encoding="utf-8")
-    doc["files"] = sorted(set(doc.get("files", [])) | {COMPAT})
     result.risks = list(getattr(result.build, "risks", []))
-    doc.update({"synced": True, "fingerprint": fp, "risks": result.risks})
-    doc.pop("risks_accepted", None)
-    meta.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
     result.built = True
     _enable(game, loader, result, enable)
     return result

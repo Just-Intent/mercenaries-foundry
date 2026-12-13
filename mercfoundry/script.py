@@ -56,7 +56,7 @@ def decompress(data: bytes, expected: int) -> bytes:
     import sys
     from . import buildcache
     return buildcache.cached("unlz", sys.modules[__name__], (bytes(data), expected),
-                             lambda: _decompress(data, expected), disk=False)
+                             lambda: _decompress(data, expected))     # 0.525: on disk too (a package's cache)
 
 
 def _decompress(data: bytes, expected: int) -> bytes:

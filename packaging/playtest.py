@@ -10,6 +10,12 @@ only (no other mods), this PC's settings, the build cache and the game's
 names left out, a README for new players, the example mod, and where the
 source is.
 
+A private package also carries "Foundry Mods" built here from exactly the
+files it carries (--no-packaged-build leaves it out): the test PC's sync
+uses it, building nothing, when its toolkit, game archives and every source
+file match by content ("using the packaged build <id>" in foundry-sync.log),
+else rebuilds ("rebuilding: <file> differs ..."). Never in --public.
+
 The toolkit in it (foundry/mercfoundry.pyz and the build cache's keys) is
 as committed at HEAD (--toolkit REF for another commit, --toolkit worktree
 for the working tree): uncommitted edits in this shared checkout stay out.
@@ -247,16 +253,49 @@ def _ignored(src: Path):
     return test
 
 
-def _add_tree(z, src: Path, arc: str, skip=()):
+def _shipped(src: Path, skip=()):
+    """The files of a folder a package carries (relative, posix), in order."""
     ignored = _ignored(src)
-    written = []
+    out = []
     for p in sorted(src.rglob("*")):
         rel = p.relative_to(src).as_posix()
         if p.is_file() and not p.name.endswith(SKIP_SUFFIXES) and ".bak-" not in p.name and not ignored(rel) \
                 and rel not in skip:
-            z.write(p, f"{arc}/{rel}")
-            written.append(rel)
+            out.append(rel)
+    return out
+
+
+def _add_tree(z, src: Path, arc: str, skip=()):
+    written = _shipped(src, skip)
+    for rel in written:
+        z.write(src / rel, f"{arc}/{rel}")
     return written
+
+
+def _stage(src: Path, dest: Path):
+    """0.525: the files a package carries of a mod, hard-linked (else copied)
+    into dest, so the packaged build is made from exactly those."""
+    import os
+    import shutil
+    for rel in _shipped(src):
+        d = dest / rel
+        d.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(src / rel, d)
+        except OSError:
+            shutil.copy2(src / rel, d)
+
+
+PACKAGED_BUILD = """import sys
+from pathlib import Path
+from mercfoundry import buildcache, sync
+buildcache.configure(buildcache.default_folder())
+data, out, pyz = sys.argv[1:4]
+build, cid = sync.package_build([Path(s) for s in sys.argv[4:]], data, out, pyz)
+buildcache.prune()
+print(buildcache.summary())
+print("packaged build " + cid)
+"""
 
 
 PACKAGE_LIST = ".foundry-package.json"      # mercfoundry.sync.PACKAGE_LIST
@@ -315,6 +354,8 @@ def main():
     ap.add_argument("--toolkit", default="HEAD", metavar="REF",
                     help="the toolkit as committed at this git ref (default HEAD: other sessions' uncommitted "
                          "edits stay out); \"worktree\" for the working tree as it is")
+    ap.add_argument("--no-packaged-build", action="store_true",
+                    help="leave the built \"Foundry Mods\" out of a private package (the test PC builds it)")
     ap.add_argument("--public", action="store_true",
                     help="a package for anyone: Foundry Console only, nothing of this PC's or the game's")
     args = ap.parse_args()
@@ -368,18 +409,35 @@ def main():
     # foundry/cache: the test PC's first launch then reuses the slow steps'
     # results (textures, compression) instead of making them all again. Its
     # keys include the toolkit's source, so they match the packaged pyz.
+    # 0.525: and the build itself, "Foundry Mods", made from exactly the files
+    # the package carries (staged) by the packaged toolkit, kept in a private
+    # package: the test PC's sync uses it when the toolkit, its game archives
+    # and every source file match by content (sync.package_build), else
+    # rebuilds. Never in a public one (it holds what was made from the game's data).
     from mercfoundry import sync as _sync
     sources = [release / "mods" / m for m in loader if m != BUILT_MOD and _sync.is_source(release / "mods" / m)]
+    packaged = None
     if sources and not public:      # the cache holds what was made from the game's data
         import os
+        import shutil
         import tempfile
         env = dict(os.environ, MERCFOUNDRY_CACHE=str(release / "foundry" / "cache"))
-        with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run([sys.executable, "-m", "mercfoundry", "mod", "build", "--data",
-                                str(_sync.retail_data(release)), "--out", tmp] + [str(s) for s in sources],
-                               cwd=src_root, env=env, capture_output=True, text=True)
+        stage = Path(tempfile.mkdtemp(prefix="foundry-packaged-"))
+        for s_ in sources:
+            _stage(s_, stage / "mods" / s_.name)
+        r = subprocess.run([sys.executable, "-c", PACKAGED_BUILD, str(_sync.retail_data(release)),
+                            str(stage / "out"), str(pyz)] + [str(stage / "mods" / s_.name) for s_ in sources],
+                           cwd=src_root, env=env, capture_output=True, text=True)
         line = next((l.strip() for l in r.stdout.splitlines() if "build cache:" in l), "")
-        print(f"cache for the first launch: {line or 'not filled (the build failed: ' + r.stdout[-300:] + ')'}")
+        print(f"cache for the first launch: {line or 'not filled (the build failed: ' + (r.stdout + r.stderr)[-400:] + ')'}")
+        cid = next((l.split()[-1] for l in r.stdout.splitlines() if l.startswith("packaged build ")), None)
+        if r.returncode == 0 and cid and not args.no_packaged_build:
+            packaged = stage / "out"
+            print(f"packaged build {cid}: the test PC uses it when its sources match")
+            if BUILT_MOD not in loader:
+                loader.append(BUILT_MOD)
+        elif not args.no_packaged_build:
+            print("no packaged build (the build failed): the test PC builds the mods")
 
     pinned = {}                     # root file name -> bytes, in place of the Release folder's
     if args.exe:
@@ -465,6 +523,10 @@ def main():
             import json
             z.writestr(f"{top}/mods/{m}/{PACKAGE_LIST}",
                        json.dumps({"package": name, "files": files}, indent=0) + "\n")
+        if packaged is not None:
+            if public:          # (never: it's only made for private packages)
+                sys.exit("refusing to put the packaged build in a public package")
+            _add_tree(z, packaged, f"{top}/mods/{BUILT_MOD}")
         z.writestr(f"{top}/mod-loader.ini", loader_ini(loader))
         z.writestr(f"{top}/Freeze-Snapshot.cmd", FREEZE.replace("\n", "\r\n"))
         z.writestr(f"{top}/Collect-Logs.cmd", COLLECT.replace("\n", "\r\n"))
@@ -477,7 +539,10 @@ def main():
         z.writestr(f"{top}/Foundry Logs/README.txt",
                    "Collect-Logs.cmd and Freeze-Snapshot.cmd put zips here. Send the newest one.\r\n")
     print(f"wrote {path} ({path.stat().st_size / 1048576:.0f} MB)")
-    print(f"mods: {', '.join(mods)}")
+    print(f"mods: {', '.join(mods)}" + (f"; and {BUILT_MOD}, built (used when its sources match)" if packaged else ""))
+    if packaged is not None:
+        import shutil
+        shutil.rmtree(packaged.parent, ignore_errors=True)
     if args.exe:
         print(f"game exe pinned from {args.exe} (sha256 {exe_hash[:8]})")
     if not hang.is_file():
