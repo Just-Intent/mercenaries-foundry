@@ -994,7 +994,16 @@ def _act(g, o):
             for t in live[:int(o.get("need") or len(live))]:
                 g.enter(t, zone)
         else:
-            g.enter(_s(o.get("vehicle")), zone)
+            v = _s(o.get("vehicle"))
+            g.enter(v, zone)
+            if truthy(o.get("landed")):
+                # 0.547: "landed" (0.539): the player sets the aircraft down in
+                # the zone (on the ground, or the zone's own height), still
+                x, _y, z = g.positions.get(v, (0.0, 0.0, 0.0))
+                if o.get("x") is not None:
+                    x, z = float(o.get("x")), float(o.get("z") or 0.0)
+                g.positions[v] = (x, float(o.get("y") or 0.0), z)
+                g.notes.append(f"[sim] {v} set down in {zone}")
     elif kind == "subdue":
         for t in live:
             g.subdued.add(t)
@@ -1556,9 +1565,29 @@ def run(build, retail=None, only=None, side=True, map_=None, verbose=False, stal
     world = BuildWorld.read(build)
     rows = _contract_rows(scripts)
     lines, bad = [], 0
-    for cid, _src in contracts_in(scripts):
+    found = contracts_in(scripts)
+    have = {cid for cid, _ in found}
+    picked = 0
+    # 0.547: a contract foundry_contracts lists with no script at all (the
+    # build skipped it: an objective it took for unfinished) starts in game
+    # with nothing: a problem, not a silent pass. A script of the mod's own
+    # (scripts/<id>.lua) isn't generated, so isn't tested, only noted.
+    for cid in sorted(rows):
+        if cid in have or (only and not any(re.fullmatch(p.replace("*", ".*"), cid) for p in only)):
+            continue
+        picked += 1
+        if scripts.get(name_hash(cid)):
+            lines.append(f"ok  {cid}")
+            lines.append(f"    note: its script is the mod's own (not generated), so it isn't tested here")
+            continue
+        bad += 1
+        lines.append(f"BAD {cid}: 1 problem(s)")
+        lines.append(f"    foundry_contracts lists it but the build wrote no script for it: it starts in game "
+                     f"with nothing (see the build's warnings: an objective it took for unfinished?)")
+    for cid, _src in found:
         if only and not any(re.fullmatch(p.replace("*", ".*"), cid) for p in only):
             continue
+        picked += 1
         try:
             rep = test_contract(cid, scripts, world, names, rows, stall_drops=stall_drops)
         except Exception as e:          # the harness's own trouble: reported, not hidden
@@ -1576,4 +1605,7 @@ def run(build, retail=None, only=None, side=True, map_=None, verbose=False, stal
         lines += r2
         lines += [f"    {p}" for p in p2]
         bad += len({p.split(':', 1)[0] for p in p2})
+    if only and not picked:
+        bad += 1
+        lines.append(f"BAD no contract matches {' '.join(only)} (none in foundry_contracts or the build's scripts)")
     return bad, lines

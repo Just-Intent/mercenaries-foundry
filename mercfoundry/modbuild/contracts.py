@@ -177,7 +177,7 @@ def mission_drafts(doc):
               if (o.get("type") in ("destroy", "escort", "subdue", "use", "verify") and not (o.get("squad") or o.get("targets") or o.get("squads")))
               or (o.get("type") in ("goto", "escort", "deliver", "hold") and not o.get("zone"))
               or (o.get("type") in ("hold", "fast") and not o.get("seconds"))
-              or (o.get("type") == "deliver" and not o.get("vehicle"))
+              or (o.get("type") == "deliver" and not (o.get("vehicle") or o.get("vehicles")))
               or str(o.get("reveal") or "") in ("zone:", "dead:")]
     drafts += [f"wave {k}" for k, w in enumerate(doc.get("waves") or [], 1) if not w.get("squad") and not w.get("objects")]
     drafts += [f"fail condition {k}" for k, c in enumerate(doc.get("fail") or [], 1)

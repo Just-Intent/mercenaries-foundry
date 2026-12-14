@@ -1455,3 +1455,41 @@ class RetailMechanicsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MissingScriptTests(unittest.TestCase):
+    """0.547: a contract foundry_contracts lists with no script is a problem
+    (Ace's sw_allies24: its deliver with "vehicles" was taken for a draft, so
+    the build wrote no script and test-contracts said "all contracts ok")."""
+
+    def run_on(self, scripts, only=None):
+        with unittest.mock.patch.object(ct, "built_scripts", return_value=scripts), \
+                unittest.mock.patch.object(ct, "retail_names", return_value={}), \
+                unittest.mock.patch.object(ct.BuildWorld, "read", return_value=None):
+            return ct.run("out", only=only)
+
+    def test_a_listed_contract_with_no_script_is_bad(self):
+        rows = "{ id = 'sw_allies24', map = 'gaza', faction = 'allies', number = 24 },\n"
+        bad, lines = self.run_on({name_hash("foundry_contracts"): rows})
+        self.assertEqual(bad, 1)
+        self.assertIn("BAD sw_allies24: 1 problem(s)", lines)
+        self.assertTrue(any("wrote no script" in l for l in lines))
+
+    def test_a_listed_contract_with_its_own_script_is_noted(self):
+        rows = "{ id = 'sw_allies24', map = 'gaza', faction = 'allies', number = 24 },\n"
+        bad, lines = self.run_on({name_hash("foundry_contracts"): rows, name_hash("sw_allies24"): "-- mine\n"})
+        self.assertEqual(bad, 0)
+        self.assertTrue(any("the mod's own" in l for l in lines))
+
+    def test_only_matching_nothing_is_bad(self):
+        bad, lines = self.run_on({}, only=["sw_allies99"])
+        self.assertEqual(bad, 1)
+        self.assertTrue(lines[-1].startswith("BAD no contract matches sw_allies99"))
+
+
+class DraftTests(unittest.TestCase):
+    def test_deliver_with_vehicles_is_finished(self):
+        from mercfoundry.modbuild import mission_drafts
+        doc = {"objectives": [{"type": "deliver", "vehicles": ["a", "b"], "need": 1, "zone": "z"}]}
+        self.assertEqual(mission_drafts(doc), [])
+        self.assertEqual(mission_drafts({"objectives": [{"type": "deliver", "zone": "z"}]}), ["objective 1"])
