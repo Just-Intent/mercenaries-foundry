@@ -19,9 +19,13 @@ cleanly this way):
   The u16 at 0x1A is the size of the cue name table, max(16, cue count);
   each cue's name slot is name_slot(name, size). The game finds cues by
   name through it, so a wrong slot or size makes cues unplayable.
-  then  sounds, 20 bytes: u32 what (below), u16 category/volume, u16 ?,
-        u8 track count, u8 ?, u8 ?, u8 kind flags, 8 bytes ?
-  kind flags bit 3: simple, `what` is u16 wave + u16 wave bank
+  then  sounds, 20 bytes: u32 what (below), u8 volume (a cut, about 1/6.2
+        dB a step: 18 = -3 dB), u8 ?, u16 ?, u8 track count, u8 ?, u8 ?,
+        u8 kind flags, u8 ?, u8 ?, u8 priority, u8 3D settings, 4 bytes ?
+  (0.540: every retail sound's volume, priority and 3D flag match its
+  registry entry's volume, priority and positional)
+  kind flags bit 0: 3D (positional)
+             bit 3: simple, `what` is u16 wave + u16 wave bank
              bit 4: variation, `what` points at a variation table
              neither: `what` points at `track count` tracks
   variation table: u16 count (low 12 bits; the rest flags), u16 2*count,
@@ -49,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SIMPLE, VARIATION = 0x08, 0x10
+THREE_D = 0x01                  # kind flags bit 0: a 3D sound (0.540; retail: set exactly when positional 1)
 EVENT_SIZE = {0: 12, 1: 24, 3: 8, 4: 16, 5: 16, 12: 8, 15: 8}
 EVENT_SIZED = {8, 10, 11, 16}
 PLAY_EVENTS = {0, 1}
@@ -216,7 +221,7 @@ def add_cues(data: bytes, cues) -> bytes:
     names += b"\0" * (-(end + len(names)) % 4)
     tracks_blob = bytearray()            # new tracks sounds' track tables and events, after the names
     names_at = 0
-    for j, (name, wave, wbank, template) in enumerate(cues):
+    for j, (name, wave, wbank, template, *more) in enumerate(cues):
         new_cues += struct.pack("<HHIIII", 0, nsound + j, end + names_at, 0xFFFFFFFF, 0, 0x07FFFFFF)
         names_at += len(name.encode("latin-1")) + 1
         rec = bytearray(data[cue_end + 20 * template:cue_end + 20 * template + 20])
@@ -288,6 +293,13 @@ def add_cues(data: bytes, cues) -> bytes:
             tracks_blob += table + events + tail
             tracks_blob += b"\0" * (-len(tracks_blob) % 4)
             struct.pack_into("<I", rec, 0, table_at)
+        # 0.540: settings of its own: {"flat": no 3D (flag bit 0, as every
+        # retail sound with positional 0), "volume": byte 4, its cut}
+        opts = more[0] if more and more[0] else {}
+        if opts.get("flat"):
+            rec[11] &= ~THREE_D
+        if opts.get("volume") is not None:
+            rec[4] = opts["volume"]
         new_sounds += rec
     body = bytes(out)
     result = bytearray(body[:cue_end] + new_cues + body[cue_end:sound_end] + new_sounds

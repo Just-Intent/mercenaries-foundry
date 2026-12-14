@@ -437,6 +437,57 @@ class SoundModTest(unittest.TestCase):
         root = ucfb.parse(arc.read(arc.records[0]))[0]
         self.assertIn(b"positional\x001\x00", flot(root.children[3]))
 
+    def test_flat_voice_line_levelled_and_not_3d_in_the_bank(self):
+        """0.540: Gaza's radio was heard but quiet. A flat voice line copied from a 3D one kept the
+        bank's 3D flag (retail: set exactly when positional 1); now cleared, and the line is levelled
+        to retail radio's loudness: the cue's volume byte and its registry volume."""
+        build(self.data / "assets.dsk", [(name_hash("sounds"), sounds.REGISTRY, registry_record("fx", "one", "beep", b"xsh_"))])
+        path = self.data / "SOUND" / "sfx" / "fx.xsb"
+        raw = bytearray(path.read_bytes())
+        ncue = struct.unpack_from("<H", raw, 0x1E)[0]
+        rec = 0x38 + 20 * ncue                  # sound 0, the template: made 3D at -7 dB as retail's leaders' lines
+        raw[rec + 11] |= xsb.THREE_D
+        raw[rec + 4] = 43
+        struct.pack_into("<H", raw, 6, xsb.crc(raw))
+        path.write_bytes(bytes(raw))
+        self.lib = xsb.Library(self.data)
+        (self.mod / "sounds" / "fx" / "new").mkdir()
+        loud = tone(22050 * 2, 660, amp=16000)  # -9 LUFS or so: the cue cuts it
+        (self.mod / "sounds" / "fx" / "new" / "extra.wav").write_bytes(xwb.wav(loud, 1, 22050))
+        out = Path(self.tmp.name) / "out"
+        result = modbuild.build(self.mod, self.data, out)
+        line = next(c for c in result.changes if c.startswith("sound bank fx: 1 new voice line played flat"))
+        self.assertIn("levelled to retail radio (-18.8 LUFS as played", line)
+        self.assertIn("no global script", " ".join(result.warnings))
+
+        def sound_of(built, name):
+            sb = xsb.parse(built)
+            n = struct.unpack_from("<H", built, 0x1E)[0]
+            at = 0x38 + 20 * n + 20 * sb.cue(name).sound
+            return built[at:at + 20]
+        built = (out / "DATAxbox/SOUND/sfx/fx.xsb").read_bytes()
+        new, own = sound_of(built, "extra"), sound_of(built, "one")
+        self.assertEqual(own[11] & xsb.THREE_D, xsb.THREE_D)            # the game's own: untouched
+        self.assertEqual(own[4], 43)
+        self.assertEqual(new[11] & xsb.THREE_D, 0)                      # the new line: not 3D
+        from mercfoundry import loudness
+        have = loudness.lufs(loudness.samples(loud, 1), 22050)
+        self.assertEqual(new[4], sounds.volume_byte(loudness.RADIO_LUFS - have))
+        arc = dsk.Archive(out / "assets.dsk")
+        root = ucfb.parse(arc.read(arc.records[0]))[0]
+        flot = next(k.data for k in root.children[3].children if k.tag == b"FLOT")
+        self.assertIn(b"volume\x00%d\x00" % round(sounds.byte_db(new[4]) * 100), flot)
+        self.assertIn(b"positional\x000\x00", flot)
+        # "level": false keeps the template's volume; still not 3D
+        (self.mod / "sounds" / "fx" / "voice.json").write_text('{"level": false}')
+        out2 = Path(self.tmp.name) / "out2"
+        modbuild.build(self.mod, self.data, out2)
+        new = sound_of((out2 / "DATAxbox/SOUND/sfx/fx.xsb").read_bytes(), "extra")
+        self.assertEqual((new[4], new[11] & xsb.THREE_D), (43, 0))
+        (self.mod / "sounds" / "fx" / "voice.json").write_text('{"level": "loud"}')
+        with self.assertRaises(ValueError):
+            modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out3")
+
     def test_soldier_chatter_stays_3d(self):
         """0.531: a new voice line in a soldiers' or crowd's chatter bank (aso...) keeps its 3D."""
         build(self.data / "assets.dsk", [(name_hash("sounds"), sounds.REGISTRY, registry_record("aso", "one", "beep", b"xsh_"))])
@@ -468,6 +519,11 @@ class SoundModTest(unittest.TestCase):
                                  "no such cue, or no voice free")
         self.assertIn("sound: ser.gzh2 playing (Audio_PlayVoiceoverCB, handle 13, 2 s", log[2])
         self.assertEqual(g["T"], 2.0)
+        # 0.540: a levelled line says its cue volume (tFoundryCueVol, in the global script)
+        log.clear()
+        it.run("tFoundryCueVol = { ['leu.gzh1'] = -5.3 }\nAudio_PlayVoiceover('leu.gzh1')\n", "vo2")
+        self.assertEqual(log[0], "sound: leu.gzh1 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker, "
+                                 "cue volume -5.3 dB, levelled to retail radio)")
 
     def test_new_cue_that_exists(self):
         (self.mod / "sounds" / "fx" / "new").mkdir()

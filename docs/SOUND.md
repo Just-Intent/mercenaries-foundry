@@ -139,6 +139,39 @@ Some limits:
   bank aso: 34 new voice lines: 34 3D, from soldiers and crowds (spoken where
   they stand)", "sound bank leu: 57 new voice lines: 57 flat, leaders', radio
   and HQ lines (heard wherever they're played)".
+- **Voice lines are levelled to retail radio (0.540).** Gaza's mission radio
+  was heard but too quiet under the game's other sounds. Two causes were
+  found:
+  - **Still 3D in the bank.** The flat copies (0.530) were flat only in the
+    registry: their sound in the bank kept the copied cue's 3D flag, a pair
+    retail never has. A flat line is now 2D in the bank too.
+  - **Full-range takes.** Gaza's takes were louder than retail's (about -13
+    LUFS against Fiona's -16), but a third of their energy is under 300 Hz,
+    where explosions and music cover it. Retail's radio is band-limited:
+    about 5% under 300 Hz.
+
+  So every new voice line that plays flat is levelled to retail radio's
+  loudness as played: **-18.8 LUFS**. That figure is the median of Fiona's
+  (`fio`) lines, measured ITU-R BS.1770 style (K-weighted, gated), plus
+  their cue volume (mostly -3 dB). A loud take is cut by its cue's volume,
+  and the take itself is kept as recorded. A quiet one is raised in the wave,
+  up to a -1 dBFS peak; past that the build warns "too quiet to reach retail
+  radio's level without clipping: record them louder".
+
+  `sounds/<bank>/voice.json` (the whole bank) or a new cue's own
+  `sounds/<bank>/new/<cue>.json` takes these keys:
+  - `"level": false` plays the line as recorded, with the copied cue's
+    volume.
+  - `"radio_filter": true` gives it retail radio's band-limited sound first:
+    24 dB/octave under 300 Hz, 12 dB/octave over 4.5 kHz.
+
+  The build reports each bank, for example "sound bank leu: 57 new voice
+  lines played flat: 57 levelled to retail radio (-18.8 LUFS as played, as
+  Fiona's mission radio): recorded -13.4 LUFS on average, played -18.8 LUFS
+  (cue volume -5.5 dB on average)". The global script gets each levelled
+  line's volume (`tFoundryCueVol`), and plugins.log's voice line says it:
+  "sound: leu.gzh047a4c21 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no
+  speaker, cue volume -5.5 dB, levelled to retail radio)".
 - **The build checks every new cue (0.530):** that the built sound bank has
   it, that its wave is in a wave bank the game loads and within that bank,
   and that the registry lists it. A cue that fails any of these fails the
@@ -283,12 +316,20 @@ unplayable: when the size changes, every cue's slot changes with it.
 **Sound** (20 bytes) holds these fields in order:
 
 - u32 `what`.
-- u16 category or volume.
-- u16 ?.
+- u8 volume: a cut, about 1/6.2 dB a step (6 is -1 dB, 18 is -3, 43 is -7,
+  62 is -10, 93 is -15).
+- u8 ?, u16 ?.
 - u8 track count.
 - u8 ?, u8 ?.
-- u8 kind flags.
-- 8 bytes, unknown.
+- u8 kind flags. Bit 0: 3D.
+- u8 ?, u8 ?.
+- u8 priority.
+- u8 3D settings (an index; 0 for most 2D sounds).
+- 4 bytes, unknown.
+
+All 5,021 retail sounds with a registry entry agree with it (0.540): the
+volume byte with the entry's `volume`, the priority with its `priority`, and
+bit 0 is set exactly when the entry says `positional 1`.
 
 The kind flags say what `what` means:
 

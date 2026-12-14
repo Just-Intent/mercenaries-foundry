@@ -424,6 +424,34 @@ def _write_map_cues(data, result):
                               f"({', '.join(banks)}), with Foundry Console")
 
 
+def _write_cue_levels(data, result):
+    """0.540: after every step, before the scripts are checked: the mod's new
+    voice lines levelled to retail radio (sounds.prepare), and their volumes
+    in the global script (tFoundryCueVol), so the voice log says what volume
+    each line played at."""
+    from .. import sounds
+    if getattr(data, "sound_library", None) is None:
+        return
+    project, data.project = data.project, "Foundry"
+    try:
+        sounds.prepare(data, result)
+        text = sounds.levels_lua(data)
+        if not text:
+            return
+        hit = [(a, r) for a, r in data.records(SCRIPT) if r.key == name_hash("global")]
+        if not hit:
+            result.warnings.append("levelled voice lines: no global script, so the voice log won't say their volume")
+            return
+        for a, r in hit:
+            old = script.decode(data.current(a, r))
+            nl = "\r\n" if "\r\n" in old.source else "\n"
+            data.set(a, r, script.encode(script.with_source(old, text.replace("\n", nl) + old.source)))
+        result.changes.append(f"global script: the volumes of {len(data.sound_level)} levelled voice "
+                              "line(s) for the voice log (tFoundryCueVol)")
+    finally:
+        data.project = project
+
+
 def _write_map_templates(data, result):
     """After every step: a new map with "template_overrides" has its master
     script's ScriptInit tell Foundry Console which templates spawn with which
