@@ -185,6 +185,12 @@ Some limits:
   voice log looks at the sounds scripts played (`Audio_PlaySound`) half a
   second later, and logs one that stopped: "sound: son.gaza_adhan stopped by
   ap3.xxx".
+  0.542: `"3d": false` beside it makes the sound flat (2D in the bank,
+  positional 0 in the registry), and it still isn't levelled as radio. Use
+  that for a long sound played far from its source: a 3D copy keeps the
+  copied cue's reach, and `son`'s is 70 m (rolloff 0.5), so a call to prayer
+  played 3D at a minaret is silent past it. `{"category": "sfx_loud",
+  "3d": false}` is the call to prayer's and a drone's pass.
 - **The build checks every new cue (0.530):** that the built sound bank has
   it, that its wave is in a wave bank the game loads and within that bank,
   and that the registry lists it. A cue that fails any of these fails the

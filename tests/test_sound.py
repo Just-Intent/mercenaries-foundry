@@ -510,6 +510,19 @@ class SoundModTest(unittest.TestCase):
         flot = next(k.data for k in root.children[3].children if k.tag == b"FLOT")
         self.assertIn(b"category\x00sfx_loud\x00", strg)
         self.assertIn(b"positional\x001\x00", flot)                  # not a voice line: keeps its 3D
+        # 0.542: with "3d": false it plays flat (2D in the bank, positional 0), still not levelled as radio
+        (self.mod / "sounds" / "fx" / "new" / "adhan.json").write_text('{"category": "sfx_loud", "3d": false}')
+        out3 = Path(self.tmp.name) / "out3"
+        result = modbuild.build(self.mod, self.data, out3)
+        self.assertFalse(any("levelled to retail radio" in c for c in result.changes), result.changes)
+        self.assertIn("sound bank fx: 1 new sound that isn't a voice line (its \"category\"), played flat as its json "
+                      "asks, not levelled as radio", result.changes)
+        built = (out3 / "DATAxbox/SOUND/sfx/fx.xsb").read_bytes()
+        rec = built[0x38 + 20 * n + 20 * xsb.parse(built).cue("adhan").sound:][:20]
+        self.assertEqual((rec[10], rec[11] & xsb.THREE_D), (sounds.CATEGORIES["sfx_loud"], 0))
+        arc = dsk.Archive(out3 / "assets.dsk")
+        root = ucfb.parse(arc.read(arc.records[0]))[0]
+        self.assertIn(b"positional\x000\x00", next(k.data for k in root.children[3].children if k.tag == b"FLOT"))
         (self.mod / "sounds" / "fx" / "new" / "adhan.json").write_text('{"category": "loud"}')
         with self.assertRaises(ValueError):
             modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out2")
@@ -525,6 +538,8 @@ class SoundModTest(unittest.TestCase):
         data.sound_3d = {"aso.x": False, "leu.x": True}
         self.assertTrue(sounds._plays_flat(data, "aso", "aso.x", True))
         self.assertFalse(sounds._plays_flat(data, "leu", "leu.x", True))
+        data.sound_3d = {"son.adhan": False}                           # 0.542: not a voice line, "3d": false
+        self.assertTrue(sounds._plays_flat(data, "son", "son.adhan", False))
 
     def test_voice_lines_logged_as_played(self):
         """0.530: the scripts log each voice line the game plays (a length) or doesn't."""

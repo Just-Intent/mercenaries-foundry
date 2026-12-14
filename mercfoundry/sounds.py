@@ -320,8 +320,8 @@ def prepare(data, result):
                 voice_of[kind] = None if kind == "copy" else _cue_kind(data, lib, bank, kids, body)
             voice = voice_of[kind] if kind == "new" else _cue_kind(data, lib, bank, kids, body)
             voice = _voice_here(data, full, voice)
-            if not _plays_flat(data, bank, full, voice):
-                continue
+            if not voice or not _plays_flat(data, bank, full, voice):
+                continue          # (0.542: a flat sound that isn't a voice line isn't levelled as radio)
             opts = dict(data.sound_opts.get(bank, {}))
             opts.update(data.sound_opts.get(full.lower(), {}))
             if not opts.get("level", True) and not opts.get("radio_filter"):
@@ -521,11 +521,14 @@ CROWD_BANKS = frozenset({"aso", "cso", "mso", "nks", "ske", "sks", "civ", "jou"}
 
 
 def _plays_flat(data, bank, full, voice):
-    """Whether a new cue plays flat: its json's "3d" if given, else a voice
-    line outside the soldiers' and crowds' chatter banks."""
+    """Whether a new cue plays flat: its json's "3d" if given (0.542: for
+    any cue), else a voice line outside the soldiers' and crowds' chatter
+    banks."""
     three_d = data.sound_3d.get(full.lower())
     if three_d is not None:
-        return voice and not three_d
+        # 0.542: given, it decides, a voice line or not ({"category": "sfx_loud",
+        # "3d": false}: a long sound heard the same everywhere it's played)
+        return not three_d
     return voice and bank.lower() not in CROWD_BANKS
 
 
@@ -644,7 +647,7 @@ def _add_copy(lib, data, bank, sb, kids, copy_, label, added, new_cues, new_kids
                                                      "category": CATEGORIES.get(cat)}))
     new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
     new_kids.append(_copy_entry(kids, tag, sound_entry, full, reg_map, flat=flat, volume=volume, category=cat))
-    data.sound_flat[full.lower()] = "flat" if flat else "3d" if voice else ""
+    data.sound_flat[full.lower()] = ("flat" if voice else "flat sound") if flat else "3d" if voice else ""
     shared = len(copy_["waves"]) - len(copy_["files"])
     result.changes.append(f"sound {bank}.{name}: {len(copy_['files'])} of {bank}.{cue.name}'s "
                           f"{len(copy_['waves'])} waves its own" + (f", {shared} shared with it" if shared else ""))
@@ -696,7 +699,7 @@ def finish(data, result):
             new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
             new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index), flat=flat, volume=volume,
                                         category=cat))
-            data.sound_flat[full.lower()] = "flat" if flat else "3d" if here else ""
+            data.sound_flat[full.lower()] = ("flat" if here else "flat sound") if flat else "3d" if here else ""
             ch, rate, _ = xwb.read_wav(body)
             if (ch, rate) != (e.channels, e.rate):
                 result.warnings.append(f"{label}: converted from {ch} channel{'s' if ch != 1 else ''} at {rate} Hz "
@@ -809,8 +812,16 @@ def _check_reachable(data, lib, result):
         if c.get("flat"):
             parts.append(f"{c['flat']} flat, " + ("as their json asks" if bank in CROWD_BANKS
                                                  else "leaders', radio and HQ lines (heard wherever they're played)"))
-        total = sum(c.values())
-        result.changes.append(f"sound bank {bank}: {total} new voice line{'s' if total != 1 else ''}: " + "; ".join(parts))
+        total = c.get("3d", 0) + c.get("flat", 0)
+        if total:
+            result.changes.append(f"sound bank {bank}: {total} new voice line{'s' if total != 1 else ''}: " + "; ".join(parts))
+        # 0.543: and its new sounds that aren't voice lines, played flat ({"category", "3d": false})
+        if c.get("flat sound"):
+            one = c["flat sound"] == 1
+            result.changes.append(f"sound bank {bank}: {c['flat sound']} new sound{'' if one else 's'} "
+                                  + ("that isn't a voice line (its \"category\"), played flat as its json asks"
+                                     if one else "that aren't voice lines (their \"category\"), played flat as "
+                                     "their json asks") + ", not levelled as radio")
 
 
 def chatter_events(data_dir):
