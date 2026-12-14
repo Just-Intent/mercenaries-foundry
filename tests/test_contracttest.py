@@ -476,6 +476,41 @@ class ContractTestTests(unittest.TestCase):
             build({"objectives": [{"type": "escort", "text": "B", "targets": ["doc"], "zone": "lz",
                                    "catch_up": {"path": "p", "path_speed": 9}}]})
 
+    def test_a_deliver_whose_vehicle_died_earlier_is_lost(self):
+        # 0.550: Gaza's sw_sk20: the van destroyed while he filmed (the objective
+        # before), so the next drive's destroyed event never fired: it hung
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "deliver", "text": "Drive", "vehicle": "van", "zone": "lz",
+                               "lost": "The car was destroyed."}]}
+        scripts, world = build(doc)
+        world.actors |= {"van"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.kill("van")
+        ct.play(g)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2: van was destroyed before it started: lost", notes)
+        self.assertIn("FAILED: sw.sk30.obj.foundry2.lost", notes)
+
+    def test_board_whatever_the_player_drives(self):
+        # 0.550: "vehicle": "player": the reporter rides in the player's vehicle
+        # (not the van the contract had in mind), and the escort drive completes
+        doc = {"objectives": [{"type": "escort", "text": "Take him", "targets": ["doc"], "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "player", "expect": "van"}]}
+        scripts, world = build(doc)
+        world.actors |= {"van"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        ct.play(g)
+        notes = " | ".join(g.notes)
+        self.assertIn("board: doc rides with the player (boards whatever the player drives)", notes)
+        self.assertRegex(notes, r"board: doc boards vehicle \d+ \(the player's, not van\)")
+        self.assertRegex(notes, r"board: doc aboard vehicle \d+ \(the player's, not van\)")
+        self.assertIn("COMPLETE", notes)
+        with self.assertRaises(ValueError):
+            build({"objectives": doc["objectives"],
+                   "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "van", "expect": "van"}]})
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

@@ -2433,6 +2433,16 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if seat not in BOARD_SEATS:
                 raise ValueError(f"{what}: \"seat\" is one of {', '.join(BOARD_SEATS)}")
             row += f", vehicle = {_lua_str(o['vehicle'])}, seat = '{seat}'"
+            if str(o["vehicle"]).lower() == "player":
+                # 0.550: whatever the player drives: boarded while the player
+                # is in a vehicle, again when the player changes vehicle
+                row += ", vplayer = true"
+                if o.get("expect") is not None:
+                    if not isinstance(o["expect"], str) or not re.fullmatch(r"[A-Za-z0-9_\-]+", o["expect"]):
+                        raise ValueError(f"{what}: \"expect\" is the vehicle's name the contract had in mind (for the log)")
+                    row += f", vexpect = {_lua_str(o['expect'])}"
+            elif o.get("expect") is not None:
+                raise ValueError(f"{what}: \"expect\" goes with \"vehicle\": \"player\"")
         if act == "strike":
             spacing = o.get("spacing", 1.0)
             if not isinstance(spacing, (int, float)) or isinstance(spacing, bool) or spacing < 0:
@@ -3001,7 +3011,7 @@ end
 o.given = true
 if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- not there yet
 -- 0.534: a new order ends their pacing (follow) and their path's speed control
-if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil end end
+if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil foundry_RideOff(a, o.act) end end
 foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. o.squad)
 if o.enc then tFoundryLastOrder[o.enc .. ':' .. o.squad] = o.act .. (o.to and (' ' .. o.to) or '') end   -- 0.522: for the distance log
 -- 0.394: "faction": its members change sides first (retail's Ai_SetFaction), so
@@ -3062,6 +3072,7 @@ foundry_PaceAdd(a, o.target, o.pace, 'follow')   -- 0.534: one on foot keeps up
 end
 -- 0.522: a vehicle on Follow is watched (and kept awake, its crew too) as a drive is
 foundry_DriveStart(a, nil, 'follow ' .. tostring(o.target), nil)
+elseif o.act == 'board' and o.vplayer then foundry_RideAdd(a, o)
 elseif o.act == 'board' then Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')
 elseif o.act == 'exit' then
 -- 0.522: a rider not yet in his squad joins it as he gets out (retail's APCDrop:
@@ -4050,6 +4061,13 @@ Objective_SetTargetVector(o.name, o.zone, o.text, sTargetType, 'location', o.x, 
 end
 Event_ActorInBoundary('foundry_Delivered', 'b', o.vehicle, o.zone, true)
 Event_ActorHitPointsLessThan('foundry_Died', 'b', o.vehicle, 1)
+-- 0.550: destroyed before this objective started (during the one before:
+-- its watch was that one's, done, so nothing failed): lost now, as its
+-- destruction would have (Gaza's sw_sk20: the van killed while he filmed)
+if not Utility_DoesActorExist(o.vehicle) or not Actor_IsAlive(o.vehicle) then
+foundry_Note(o.name .. ': ' .. o.vehicle .. ' was destroyed before it started: lost')
+foundry_ObjLost(o, o.vehicle .. ' destroyed before it started')
+end
 elseif o.kind == 'escort' then
 o.arrived, o.dead, o.inZone = 0, 0, {{}}
 for j, a in ipairs(o.targets) do
@@ -4350,9 +4368,87 @@ return '?'
 end
 -- 0.481: the vehicle near the post or where it was parked when they got out
 -- (within 30 m), and how far it has gone from that parking spot (squared)
+-- 0.550: the player's vehicle (a handle), or the last one the player sat
+-- in while on foot; nil if none yet
+function foundry_PlayerVeh()
+local I = Utility_GetActorAsInt
+local v = Utility_GetActorsVehicle and Utility_GetActorsVehicle('player0')
+if v and I(v) ~= I(Utility_GetActor('player0')) then
+if I(v) ~= iFoundryLastPV then iFoundryLastPV = I(v) end
+uFoundryLastPV = v
+return v, true
+end
+return uFoundryLastPV, false
+end
+-- 0.550: a "board" order with "vehicle": "player": they board whatever the
+-- player drives while the player is in it, and again when the player changes
+-- vehicle (Gaza's sw_sk20: the press van destroyed, the reporter taken along
+-- in another). Until another order for them, or a filming post holds them.
+tFoundryRide = {{}}
+function foundry_RideAdd(a, o)
+tFoundryRide[a] = {{ seat = o.seat, expect = o.vexpect }}
+foundry_Note('board: ' .. a .. ' rides with the player (boards whatever the player drives)')
+if not bFoundryRideTick then bFoundryRideTick = true Event_RelativeTimer('foundry_RideTick', 'b', 1.0) end
+end
+function foundry_RideOff(a, act)
+if tFoundryRide[a] and act ~= 'board' then
+tFoundryRide[a] = nil
+foundry_Note('board: ' .. a .. ' no longer rides with the player (order ' .. act .. ')')
+end
+end
+function foundry_RideName(r, pv)
+local I = Utility_GetActorAsInt
+if r.expect and Utility_DoesActorExist(r.expect) and I(Utility_GetActor(r.expect)) == pv then return r.expect .. " (the player's)" end
+return 'vehicle ' .. pv .. " (the player's" .. (r.expect and (', not ' .. r.expect) or '') .. ')'
+end
+function foundry_RideTick()
+bFoundryRideTick = false
+if bFoundryOver then return end
+local I = Utility_GetActorAsInt
+local pvh, inside = foundry_PlayerVeh()
+local pv = inside and I(pvh)
+-- held by a filming post (out to film, until it sends them back)
+local busy = {{}}
+for n, w in pairs(tFoundryActive) do
+if w.post and not w.done and not w.back then for j, t in ipairs(w.targets) do busy[t] = true end end
+end
+local any, now = false, Mission_GetTime()
+for a, r in pairs(tFoundryRide) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+any = true
+if pv and not busy[a] then
+local av = Utility_GetActorsVehicle(a)
+local avi = av and I(av)
+if Ai_IsPassenger(a) and avi == pv then
+if r.said ~= pv then r.said = pv foundry_Note('board: ' .. a .. ' aboard ' .. foundry_RideName(r, pv)) end
+elseif Ai_IsPassenger(a) then
+-- in another vehicle (the one left behind): out first, then into the player's
+if r.out ~= avi then
+r.out, r.veh = avi, nil
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Exit', 'hiPri')
+foundry_Note('board: ' .. a .. ' gets out of vehicle ' .. tostring(avi) .. ' for the vehicle the player is in')
+end
+elseif r.veh ~= pv or now - (r.at or 0) > 10 then
+r.veh, r.at, r.out = pv, now, nil
+Ai_CommandClearAll(a)
+local h = Ai_CommandQueue(a, 'Operate', pvh, r.seat, 'hiPri')
+foundry_Note('board: ' .. a .. ' boards ' .. foundry_RideName(r, pv) .. (h and '' or ': Operate REFUSED'))
+end
+end
+end
+end
+if any and not bFoundryOver then bFoundryRideTick = true Event_RelativeTimer('foundry_RideTick', 'b', 1.0) end
+end
+-- a post's vehicle: its "vehicle", or the player's ("player")
+function foundry_PostV(o)
+if o.veh == 'player' then return (foundry_PlayerVeh()) end
+return o.veh
+end
 function foundry_PostVeh(o)
-if not (o.veh and Utility_DoesActorExist(o.veh)) then return nil end
-local x, y, z = Actor_GetPosition(o.veh)
+local v = foundry_PostV(o)
+if not v or (o.veh ~= 'player' and not Utility_DoesActorExist(v)) then return nil end
+local x, y, z = Actor_GetPosition(v)
 if not x then return nil end
 local dp = (x - o.post[1]) * (x - o.post[1]) + (z - o.post[3]) * (z - o.post[3])
 local dk = 0
@@ -4554,14 +4650,14 @@ if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
 foundry_PostUnanchor(o, j, a, 'the vehicle left the post')
 o.at[j], o.orderAt[j] = 'board', now
 Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
+Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri')
 foundry_Note(o.name .. ': the vehicle left the post, ' .. a .. ' goes back to it')
 elseif near then
 o.at[j] = nil                    -- back near the post: run to it again (next look)
 elseif now - o.orderAt[j] > 10 then
 o.orderAt[j] = now
 Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
+Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri')
 end
 elseif foundry_PostAt(a, o, j) then
 if o.at[j] ~= 'film' then
@@ -4654,7 +4750,7 @@ if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 if o.clip then Actor_StopAnimation(a) end
 foundry_PostUnanchor(o, j, a, 'filming done')
 Ai_CommandClearAll(a)
-if o.veh and Utility_DoesActorExist(o.veh) then Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri') end
+if foundry_PostV(o) and (o.veh == 'player' or Utility_DoesActorExist(o.veh)) then Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri') end
 end
 end
 foundry_Note(o.name .. ': filming done, back to the vehicle')
@@ -4668,9 +4764,9 @@ for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Ai_IsPassenger(a) then
 all = false
 -- asked again every 10 s (a seat taken, the vehicle moved)
-if Mission_GetTime() - o.backAt > 10 and o.veh and Utility_DoesActorExist(o.veh) then
+if Mission_GetTime() - o.backAt > 10 and foundry_PostV(o) and (o.veh == 'player' or Utility_DoesActorExist(o.veh)) then
 Ai_CommandClearAll(a)
-Ai_CommandQueue(a, 'Operate', o.veh, 'passenger', 'hiPri')
+Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri')
 end
 end
 end

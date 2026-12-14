@@ -535,12 +535,28 @@ class ContractGame(Game):
                     G.film_started(lua, m.group(1))
             return ()
 
+        def vehicle_of(a=None, *_):
+            a = _s(a)
+            rides = _tbl(G.mission_globals().get("tFoundryRide")) if G.mission else None
+            car = G.PLAYER_CAR if rides and rides.d else None
+            if a == "player0" and car:
+                return (car,)
+            if a in G.riding:
+                return (G.riding[a],)
+            if a in G.passengers and car:
+                return (car,)
+            return (a,)
+
         engine = {
             "Utility_DoesActorExist": exists, "Utility_GetActorAsInt": as_int,
             "Utility_GetActorGuidString": lambda a=None, *_: (_s(a),),
             "Actor_IsAlive": lambda a=None, *_: (exists(a)[0] and _s(a) not in G.dead,),
             "Actor_IsSubdued": lambda a=None, *_: (_s(a) in G.subdued,),
             "Ai_IsPassenger": lambda a=None, *_: (_s(a) in G.passengers,),
+            # 0.550: the stand-in player drives a car of their own while someone
+            # rides with them (a "board" order with "vehicle": "player"); a
+            # passenger sits in it; anyone else is on foot (the actor itself)
+            "Utility_GetActorsVehicle": vehicle_of,
             # 0.518: one list, of the seats asked for (driver, gunner, passenger), as the game's
             # (before, three lists with everyone in the last: a drop's riders came out empty)
             "ActorVehicle_GetRiderList": lambda v=None, d=None, g=None, p=None, *_: (
@@ -780,6 +796,7 @@ class ContractGame(Game):
     # it back
     ESCORT_WALK = False
     WENT_BACK = False
+    PLAYER_CAR = "sim_player_car"   # 0.550: the stand-in player's own car (someone rides with them)
 
     def where(self, a):
         """0.522: where an actor is: moved by the sim, else where it's placed."""
