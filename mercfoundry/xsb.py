@@ -326,6 +326,67 @@ def add_cues(data: bytes, cues) -> bytes:
     return bytes(result)
 
 
+def add_wave_bank(data: bytes, name: str):
+    """0.559: the bank naming one more wave bank (its sounds can then play
+    waves from it): (new bank bytes, the name's index). The names table (16
+    bytes a name) sits after the sounds; everything after it moves down 16
+    bytes, every offset into it with it. A name already there: as it is."""
+    bank = parse(data)
+    if bank.problems:
+        raise ValueError("can't add to a bank that doesn't read cleanly: " + "; ".join(bank.problems[:3]))
+    low = [b.lower() for b in bank.wave_banks]
+    if name.lower() in low:
+        return data, low.index(name.lower())
+    raw = name.encode("latin-1")
+    if not raw or len(raw) > 15:
+        raise ValueError(f"wave bank name {name!r}: 1 to 15 characters")
+    names_at, = struct.unpack_from("<I", data, 8)
+    nsound, ncue, ncontrol, nbank = struct.unpack_from("<4H", data, 0x1C)
+    at = names_at + 16 * nbank
+    cue_end = 0x38 + 20 * ncue
+
+    def moved(off):
+        return off + 16 if off >= at else off
+    out = bytearray(data)
+    for h in (0x08, 0x0C, 0x10, 0x14):
+        struct.pack_into("<I", out, h, moved(struct.unpack_from("<I", data, h)[0]))
+    for i in range(ncue):
+        h = 0x38 + 20 * i + 4
+        struct.pack_into("<I", out, h, moved(struct.unpack_from("<I", data, h)[0]))
+    for k in range(nsound):
+        h = cue_end + 20 * k
+        what, = struct.unpack_from("<I", data, h)
+        flags, tracks = data[h + 11], data[h + 8]
+        if flags & SIMPLE:
+            continue
+        struct.pack_into("<I", out, h, moved(what))
+        if flags & VARIATION:
+            continue
+        for t in range(tracks):
+            entry, = struct.unpack_from("<I", data, what + 4 * t)
+            p = entry >> 8
+            struct.pack_into("<I", out, what + 4 * t, (entry & 0xFF) | moved(p) << 8)
+            for _ in range(entry & 0xFF):
+                kind = data[p]
+                if kind in PLAY_EVENTS and struct.unpack_from("<I", data, p + 4)[0] & EVENT_VARIATION:
+                    struct.pack_into("<I", out, p + 8, moved(struct.unpack_from("<I", data, p + 8)[0]))
+                p += EVENT_SIZE[kind] if kind in EVENT_SIZE else 8 + struct.unpack_from("<I", data, p + 4)[0]
+    controls_at, = struct.unpack_from("<I", data, 0x14)
+    if ncontrol:
+        for i in range(ncontrol):
+            h = controls_at + 24 * i + 4
+            struct.pack_into("<I", out, h, moved(struct.unpack_from("<I", data, h)[0]))
+    result = bytearray(out[:at] + raw.ljust(16, b"\0") + out[at:])
+    struct.pack_into("<H", result, 0x22, nbank + 1)
+    struct.pack_into("<H", result, 6, crc(result))
+    check = parse(bytes(result))
+    if check.problems or check.wave_banks != bank.wave_banks + [name] or \
+            [c.name for c in check.cues] != [c.name for c in bank.cues] or \
+            [s.waves for s in check.sounds] != [s.waves for s in bank.sounds] or controls(bytes(result)) != controls(data):
+        raise ValueError(f"adding wave bank {name} to a sound bank changed what it plays")
+    return bytes(result), nbank
+
+
 def controls(data: bytes):
     """The bank's runtime controls: [(name, curve bytes)], [] when it has
     none. ValueError when they don't fit the layout (each control's curve

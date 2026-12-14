@@ -191,6 +191,24 @@ Some limits:
   copied cue's reach, and `son`'s is 70 m (rolloff 0.5), so a call to prayer
   played 3D at a minaret is silent past it. `{"category": "sfx_loud",
   "3d": false}` is the call to prayer's and a drone's pass.
+- **A second voice stream (0.559).** Every voice bank plays from one
+  streamed wave bank, `vo.xwb`, and a streamed bank plays one wave at a
+  time: a voice line cuts the one before it, and radio waits behind HQ lines.
+  The game streams each bank listed in `rsm_xbox.ini`'s `[StreamingWaveBanks]`
+  on its own (ambient, music and vo), from an XACT engine made for 20 streams.
+  The build puts some new cues' waves in a second streamed bank, `vo2.xwb`
+  beside `vo.xwb`, registers it there (the mod ships `rsm_xbox.ini`) and adds
+  `vo2` to those cues' sound banks' wave bank list:
+  - HQ lines: a cue an interior's or HQ sequence's line plays (`"sound"`);
+  - new cues that aren't voice lines (their `"category"`): the call to
+    prayer, a drone's pass.
+  Radio and mission lines stay on `vo`. `"stream": "vo"` or `"vo2"` in the
+  cue's json decides for one cue. Copies of a cue (`"like"`) keep their
+  cue's waves. The build says "voice streams: N new cues on the second voice
+  stream, vo2 (...): ..." and lists them; the voice log says each new cue's
+  stream: "sound: leu.gzh1 playing (..., stream vo2)". A line on vo2 plays
+  beside a vo line, but two vo2 lines still cut each other. Not tested in
+  game yet: the proof is radio heard over the call to prayer.
 - **The build checks every new cue (0.530):** that the built sound bank has
   it, that its wave is in a wave bank the game loads and within that bank,
   and that the registry lists it. A cue that fails any of these fails the

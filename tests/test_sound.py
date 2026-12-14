@@ -597,6 +597,95 @@ class SoundModTest(unittest.TestCase):
             modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out")
 
 
+class VoiceStreamTest(unittest.TestCase):
+    """0.559: every voice bank plays from one streamed bank, vo.xwb, one wave
+    at a time; HQ lines and new sounds that aren't voice lines (Gaza's call to
+    prayer) go on a second streamed bank, vo2.xwb, registered beside it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.data = root / "game" / "DATAxbox"
+        vo = self.data / "SOUND" / "vo"
+        (vo / "leu").mkdir(parents=True)
+        waves = [(adpcm_format(), xwb.encode_adpcm(tone(640), 1))]
+        (vo / "vo.xwb").write_bytes(make_xwb("vo", waves, alignment=2048, streaming=True))
+        (vo / "leu" / "leu.xsb").write_bytes(make_xsb(["vo"], [("one", 0)], [("simple", 0, 0)]))
+        (self.data.parent / "rsm_xbox.ini").write_text(
+            "[StreamingWaveBanks]\nbank ambient\tdataxbox/sound/ambient/ambient.xwb\nbank vo\tdataxbox/sound/vo/vo.xwb\n\n"
+            "[SoundBanks]\nbank leu\tdataxbox/sound/vo/leu/leu.xsb\n")
+        build(self.data / "assets.dsk", [(name_hash("sounds"), sounds.REGISTRY, registry_record("leu", "one", "hi"))])
+        self.mod = root / "mod"
+        (self.mod / "sounds" / "leu" / "new").mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_second_stream(self):
+        new = self.mod / "sounds" / "leu" / "new"
+        for n in ("radio1", "adhan", "hq1"):
+            (new / f"{n}.wav").write_bytes(xwb.wav(tone(4000, 500), 1, 22050))
+        (new / "adhan.json").write_text('{"category": "sfx_loud", "3d": false}')
+        (new / "hq1.json").write_text('{"stream": "vo2"}')
+        out = Path(self.tmp.name) / "out"
+        result = modbuild.build(self.mod, self.data, out)
+        line = next(c for c in result.changes if c.startswith("voice streams:"))
+        self.assertIn("2 new cues on the second voice stream, vo2 (dataxbox/sound/vo/vo2.xwb", line)
+        self.assertIn("leu.adhan, leu.hq1", line)
+        ini = (out / "rsm_xbox.ini").read_text()
+        self.assertIn("bank vo\tdataxbox/sound/vo/vo.xwb\nbank vo2\tdataxbox/sound/vo/vo2.xwb\n\n[SoundBanks]", ini)
+        vo2 = xwb.parse((out / "DATAxbox/SOUND/vo/vo2.xwb").read_bytes())
+        self.assertEqual((vo2.name, vo2.streaming, vo2.alignment, len(vo2.entries)), ("vo2", True, 2048, 2))
+        sb = xsb.parse((out / "DATAxbox/SOUND/vo/leu/leu.xsb").read_bytes())
+        self.assertEqual(sb.wave_banks, ["vo", "vo2"])
+        self.assertEqual(sb.cue_waves(sb.cue("one")), [("vo", 0)])
+        self.assertEqual(sb.cue_waves(sb.cue("radio1")), [("vo", 1)])           # radio stays on vo
+        self.assertEqual(sorted(w for c in ("adhan", "hq1") for w in sb.cue_waves(sb.cue(c))), [("vo2", 0), ("vo2", 1)])
+        self.assertEqual(len(xwb.parse((out / "DATAxbox/SOUND/vo/vo.xwb").read_bytes()).entries), 2)
+        arc = dsk.Archive(out / "assets.dsk")
+        reg = arc.read(arc.records[0])
+        self.assertIn(b"bank\0vo2\0wave_entry_index\0", reg)
+        # a stream that isn't vo or vo2
+        (new / "hq1.json").write_text('{"stream": "vo3"}')
+        with self.assertRaises(ValueError):
+            modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out2")
+
+    def test_hq_lines_found(self):
+        data = type("D", (), {})()
+        data.new_map_interiors = {"gaza": {"allies": {"greeting": "{ { text = 'x', seconds = 3, sound = 'leu.gzh1' } }",
+                                                      "idle": "{ { text = \"it's\", seconds = 3, sound = 'kan.Gzh2' } }"}}}
+        data.hq_insertions = [{"lines": ["{ { text = 'y', sound = 'ser.gzh3' } }"]}]
+        self.assertEqual(sounds.hq_cues(data), {"leu.gzh1", "kan.gzh2", "ser.gzh3"})
+
+    def test_register_stream_once(self):
+        text = "[StreamingWaveBanks]\r\nbank vo\tdataxbox/sound/vo/vo.xwb\r\n[ResidentWaveBanks]\r\n"
+        once = sounds._register_stream(text, "vo2", "dataxbox/sound/vo/vo2.xwb")
+        self.assertEqual(once, "[StreamingWaveBanks]\r\nbank vo\tdataxbox/sound/vo/vo.xwb\r\n"
+                               "bank vo2\tdataxbox/sound/vo/vo2.xwb\r\n[ResidentWaveBanks]\r\n")
+        self.assertEqual(sounds._register_stream(once, "vo2", "dataxbox/sound/vo/vo2.xwb"), once)
+
+    def test_add_wave_bank_keeps_tracks(self):
+        body = make_xsb(["a"], [("one", 0), ("t", 1)],
+                        [("simple", 0, 0), ("tracks", [[(0, struct.pack("<IHH", 0, 1, 0)), (3, b"\0" * 4)]])])
+        out, i = xsb.add_wave_bank(body, "vo2")
+        sb = xsb.parse(out)
+        self.assertEqual((i, sb.wave_banks, sb.cue_waves(sb.cue("t"))), (1, ["a", "vo2"], [("a", 1)]))
+        self.assertEqual(xsb.add_wave_bank(out, "VO2"), (out, 1))
+
+    def test_stream_in_the_voice_log(self):
+        from mercfoundry import luarun
+        from mercfoundry.missions import VO_LOG_LUA
+        log = []
+        it = luarun.Interpreter()
+        it.globals["Foundry_Log"] = lambda m, *_: log.append(m) or []
+        it.globals["Audio_PlayVoiceover"] = lambda *a: [12, 3.5]
+        it.run("tFoundryCueStream = { ['leu.hq1'] = 'vo2', ['leu.r1'] = 'vo' }\n" + VO_LOG_LUA
+               + "Audio_PlayVoiceover('leu.hq1')\nAudio_PlayVoiceover('leu.r1')\nAudio_PlayVoiceover('fio.x')\n", "st")
+        self.assertEqual(log, ["sound: leu.hq1 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker, stream vo2)",
+                               "sound: leu.r1 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker, stream vo)",
+                               "sound: fio.x playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker)"])
+
+
 class _Cue:
     def __init__(self, name):
         self.name = name

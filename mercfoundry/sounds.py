@@ -116,6 +116,7 @@ def _library(data):
         data.sound_level = {}           # 0.540: "bank.cue" lower: the cue's volume byte, levelled (prepare())
         data.sound_prepared = False
         data.sound_cat = {}             # 0.541: "bank.cue" lower: the category a new cue's json gives
+        data.sound_stream = {}          # 0.559: "bank.cue" lower: a new cue's json "stream" (vo | vo2)
     return data.sound_library
 
 
@@ -158,12 +159,18 @@ def apply(data, folder, result):
                              "streams, is sfx_quiet or sfx_loud)")
         if cat is not None:
             data.sound_cat[f"{bank}.{j.stem}".lower()] = cat
+        stream = doc.get("stream")
+        if stream is not None and stream not in STREAMS:
+            raise ValueError(f"{label}: \"stream\" is \"vo\" (the game's voice stream: radio and mission "
+                             "lines) or \"vo2\" (the second: HQ lines and long sounds beside them)")
+        if stream is not None:
+            data.sound_stream[f"{bank}.{j.stem}".lower()] = stream
         if not isinstance(three_d, (bool, type(None))) or set(doc) - {"like", "3d", "level", "radio_filter",
-                                                                          "category"}:
+                                                                          "category", "stream"}:
             raise ValueError(f"{label}: keys are \"like\" (a cue of {bank} to copy), \"3d\" (true: "
                              "a voice line fades with distance from where it's played, as the copied cue; "
                              "false: heard wherever it's played), \"level\" and \"radio_filter\" (see voice.json)")
-        opts = _voice_opts(doc, label, {"like", "3d", "category"})
+        opts = _voice_opts(doc, label, {"like", "3d", "category", "stream"})
         if opts:
             data.sound_opts[f"{bank}.{j.stem}".lower()] = opts
         if three_d is not None:
@@ -532,6 +539,106 @@ def _plays_flat(data, bank, full, voice):
     return voice and bank.lower() not in CROWD_BANKS
 
 
+# 0.559: the second voice stream. Every voice bank plays from one streamed
+# wave bank, vo.xwb, and a streamed bank plays one wave at a time: a voice
+# line cut the one before it (Gaza's call to prayer, a son cue, by a strike's
+# radio line), and radio waited behind HQ lines. The game streams as many
+# banks as rsm_xbox.ini's [StreamingWaveBanks] lists (ambient, music and vo,
+# each its own), from an XACT engine made for 20 streams at once. The build
+# puts some new voice-bank cues' waves in a second streamed bank, vo2.xwb
+# beside vo.xwb, registered there, named in their sound banks: HQ lines (an
+# interior's or HQ sequence's "sound"), and new cues that aren't voice lines
+# (their "category": the adhan, a drone pass); a cue's json "stream" decides
+# for it. Radio and mission lines stay on vo.
+STREAMS = ("vo", "vo2")
+SECOND_STREAM = "vo2"
+
+
+def _strings(x):
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, (list, tuple, set)):
+        for v in x:
+            yield from _strings(v)
+
+
+def hq_cues(data):
+    """Every cue an HQ line plays (new maps' interiors, retail HQ sequences),
+    "bank.cue" lower."""
+    out = set()
+    for text in _strings([getattr(data, "new_map_interiors", {}), getattr(data, "hq_insertions", [])]):
+        out.update(m.lower() for m in re.findall(r"sound = '([A-Za-z0-9_]+\.[A-Za-z0-9_]+)'", text))
+    return out
+
+
+def cue_streams(data):
+    """{"bank.cue": "vo" | "vo2"}: the voice stream of each new cue (not a
+    copy) of a bank that plays from vo.xwb."""
+    lib = getattr(data, "sound_library", None)
+    if lib is None or not data.sound_new:
+        return {}
+    hq = hq_cues(data)
+    out = {}
+    for bank, cues in sorted(data.sound_new.items()):
+        try:
+            banks = [b.lower() for b in lib.sound_bank(bank).wave_banks]
+        except KeyError:
+            continue
+        if "vo" not in banks:
+            continue
+        for _, (name, body, _, _) in sorted(cues.items()):
+            if isinstance(body, dict):
+                continue
+            full = f"{bank}.{name}"
+            asked = data.sound_stream.get(full.lower())
+            cat = data.sound_cat.get(full.lower())
+            if asked:
+                out[full] = asked
+            elif full.lower() in hq or (cat is not None and cat != "voiceover"):
+                out[full] = SECOND_STREAM
+            else:
+                out[full] = "vo"
+    return out
+
+
+def streams_lua(data):
+    """0.559: tFoundryCueStream, each new voice-bank cue's stream, for the
+    voice log ("sound: leu.x playing (..., stream vo2)"); "" for none."""
+    rows = []
+    for full, st in sorted(cue_streams(data).items()):
+        rows.append(f"['{full}'] = '{st}',")
+        if full.lower() != full:
+            rows.append(f"['{full.lower()}'] = '{st}',")
+    if not rows:
+        return ""
+    return "-- 0.559: the voice stream of the mod's new voice-bank cues (vo, or the second, vo2), for the voice log\n" \
+        "tFoundryCueStream = {\n" + "\n".join(rows) + "\n}\n"
+
+
+def _register_stream(text, name, rel):
+    """rsm_xbox.ini's text with `bank <name>\t<rel>` in [StreamingWaveBanks]
+    (as it is if there)."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+    try:
+        at = next(i for i, l in enumerate(lines) if l.strip().lower() == "[streamingwavebanks]")
+    except StopIteration:
+        raise ValueError("rsm_xbox.ini has no [StreamingWaveBanks] section") from None
+    end = at + 1
+    while end < len(lines) and not lines[end].strip().startswith("["):
+        if lines[end].split() [:2] == ["bank", name]:
+            return text
+        end += 1
+    last = end
+    while last > at + 1 and not lines[last - 1].strip():
+        last -= 1
+    lines.insert(last, f"bank {name}\t{rel}")
+    return nl.join(lines)
+
+
 # 0.541: the sound categories, by their index in a sound record (byte 10):
 # every retail sound's matches its registry entry's "category". Voiceover
 # lines stream from vo.xwb one at a time (Gaza's call to prayer, a son cue,
@@ -666,8 +773,12 @@ def finish(data, result):
                          f"{GAME_CUES} of them the game's: keep a mod's new cues under "
                          f"{CUE_TABLE - CUE_ROOM - GAME_CUES}")
     added = {}                  # wave bank -> [(format, data, name)]
+    streams = cue_streams(data)
+    second = []                 # the cues on the second voice stream
     for bank, cues in sorted(data.sound_new.items()):
         sb = lib.sound_bank(bank)
+        bank_bytes = lib.sound_paths[bank].read_bytes()
+        second_index = None
         a, r, kids, pad = _registry(data, bank)
         simple = any(not isinstance(body, dict) for _, body, _, _ in cues.values())
         if simple:
@@ -685,19 +796,29 @@ def finish(data, result):
                 wave = xwb.encode_like(e, body)
             except ValueError as err:
                 raise ValueError(f"{label}: {err}") from err
-            adds = added.setdefault(wbank.lower(), [])
-            index = len(lib.wave_bank(wbank).entries) + len(adds)
-            adds.append((e.format, wave, name, e.flags))
             full = f"{bank}.{name}"
+            if wbank.lower() == "vo" and streams.get(full) == SECOND_STREAM:
+                # 0.559: its wave in vo2.xwb, the second voice stream
+                if second_index is None:
+                    bank_bytes, second_index = xsb.add_wave_bank(bank_bytes, SECOND_STREAM)
+                adds = added.setdefault(SECOND_STREAM, [])
+                index, bank_index = len(adds), second_index
+                second.append(full)
+            else:
+                adds = added.setdefault(wbank.lower(), [])
+                index, bank_index = len(lib.wave_bank(wbank).entries) + len(adds), sb.wave_banks.index(wbank)
+            adds.append((e.format, wave, name, e.flags))
             other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
             here = _voice_here(data, full, voice)
             flat = _plays_flat(data, bank, full, here)
             volume = data.sound_level.get(full.lower()) if flat else None
             cat = data.sound_cat.get(full.lower())
-            new_cues.append((name, index, sb.wave_banks.index(wbank), template.sound,
+            new_cues.append((name, index, bank_index, template.sound,
                              {"flat": flat, "volume": volume, "category": CATEGORIES.get(cat)}))
             new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
-            new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index), flat=flat, volume=volume,
+            new_kids.append(_copy_entry(kids, tag, sound_entry, full,
+                                        (SECOND_STREAM if bank_index == second_index else wbank, index),
+                                        flat=flat, volume=volume,
                                         category=cat))
             data.sound_flat[full.lower()] = ("flat" if here else "flat sound") if flat else "3d" if here else ""
             ch, rate, _ = xwb.read_wav(body)
@@ -705,7 +826,7 @@ def finish(data, result):
                 result.warnings.append(f"{label}: converted from {ch} channel{'s' if ch != 1 else ''} at {rate} Hz "
                                        f"to the bank's {e.channels} at {e.rate} Hz")
         path = lib.sound_paths[bank]
-        data.files[lib.rel(path)] = xsb.add_cues(path.read_bytes(), new_cues)
+        data.files[lib.rel(path)] = xsb.add_cues(bank_bytes, new_cues)
         body = ucfb.pack_chunk(b"ucfb", ucfb.pack_children(kids + new_kids, pad[1]), pad[0])
         data.set(a, r, body)
         if not simple:
@@ -724,6 +845,8 @@ def finish(data, result):
     by_bank = {}
     for (bank, index), (body, _, label) in data.sound_waves.items():
         by_bank.setdefault(bank.lower(), {})[index] = (body, label)
+    if added.get(SECOND_STREAM):
+        _write_second_stream(data, lib, added.pop(SECOND_STREAM), second, result)
     for bank in sorted(set(by_bank) | set(added)):
         waves = by_bank.get(bank, {})
         wb = lib.wave_bank(bank)
@@ -749,6 +872,31 @@ def finish(data, result):
         parts += [f"{len(new)} wave{'s' if len(new) != 1 else ''} added"] if new else []
         result.changes.append(f"wave bank {bank}: " + ", ".join(parts))
     _check_reachable(data, lib, result)
+
+
+def _write_second_stream(data, lib, waves, cues, result):
+    """0.559: vo2.xwb beside vo.xwb with the second stream's waves, and
+    rsm_xbox.ini registering it as a streamed bank."""
+    vo_path = lib.wave_paths["vo"]
+    path = vo_path.parent / f"{SECOND_STREAM}.xwb"
+    body = xwb.new_like(lib.wave_bank("vo"), SECOND_STREAM, waves)
+    data.files[lib.rel(path)] = body
+    lib.wave_paths[SECOND_STREAM] = path
+    ini = "rsm_xbox.ini"
+    if ini in data.files:
+        text = data.files[ini].decode("latin-1")
+    elif (data.dir.parent / ini).exists():
+        text = (data.dir.parent / ini).read_bytes().decode("latin-1")
+    else:
+        raise ValueError("the second voice stream: the game has no rsm_xbox.ini beside DATAxbox")
+    rel = "dataxbox/" + path.relative_to(lib.dir).as_posix().lower()
+    data.files[ini] = _register_stream(text, SECOND_STREAM, rel).encode("latin-1")
+    shown = sorted(cues)
+    result.changes.append(f"voice streams: {len(cues)} new cue{'s' if len(cues) != 1 else ''} on the second voice "
+                          f"stream, {SECOND_STREAM} ({rel}, {len(body) // 1024} KB, registered in rsm_xbox.ini's "
+                          "[StreamingWaveBanks]): it plays beside vo's line instead of cutting it or waiting; "
+                          "radio and mission lines stay on vo: " + ", ".join(shown[:40])
+                          + (f" and {len(shown) - 40} more" if len(shown) > 40 else ""))
 
 
 def _check_reachable(data, lib, result):

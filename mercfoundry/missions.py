@@ -985,14 +985,17 @@ VO_LOG_LUA = """-- 0.530: every voice line the game is asked to play, in plugins
 -- a handle and the line's length; a length means the cue was found and a
 -- voice started. Wrapped once per script (retail's banter calls them too).
 -- 0.540: a voice line the build levelled to retail radio says its cue volume
--- (tFoundryCueVol, put in the global script by the build).
+-- (tFoundryCueVol, put in the global script by the build). 0.559: a new
+-- voice-bank cue says its stream: vo, or the second, vo2 (tFoundryCueStream).
 function foundry_VoSaid(how, c, h, t, who)
 if not Foundry_Log then return end
 if type(t) == 'number' and t > 0 then
 local v = tFoundryCueVol and tFoundryCueVol[c]
+local st = tFoundryCueStream and tFoundryCueStream[c]
 Foundry_Log('sound: ' .. tostring(c) .. ' playing (' .. how .. ', handle ' .. tostring(h) .. ', ' .. tostring(t) .. ' s, '
             .. (who and ('from ' .. tostring(who)) or 'no speaker')
-            .. (v and (', cue volume ' .. v .. ' dB, levelled to retail radio') or '') .. ')')
+            .. (v and (', cue volume ' .. v .. ' dB, levelled to retail radio') or '')
+            .. (st and (', stream ' .. st) or '') .. ')')
 else
 Foundry_Log('sound: ' .. tostring(c) .. ' NOT played (' .. how .. ': handle ' .. tostring(h) .. ', length ' .. tostring(t)
             .. '): no such cue, or no voice free')

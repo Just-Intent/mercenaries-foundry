@@ -444,7 +444,8 @@ def _write_cue_levels(data, result):
     project, data.project = data.project, "Foundry"
     try:
         sounds.prepare(data, result)
-        text = sounds.levels_lua(data)
+        levels = sounds.levels_lua(data)
+        text = levels + sounds.streams_lua(data)     # 0.559: and each new voice cue's stream
         if not text:
             return
         hit = [(a, r) for a, r in data.records(SCRIPT) if r.key == name_hash("global")]
@@ -455,8 +456,12 @@ def _write_cue_levels(data, result):
             old = script.decode(data.current(a, r))
             nl = "\r\n" if "\r\n" in old.source else "\n"
             data.set(a, r, script.encode(script.with_source(old, text.replace("\n", nl) + old.source)))
-        result.changes.append(f"global script: the volumes of {len(data.sound_level)} levelled voice "
-                              "line(s) for the voice log (tFoundryCueVol)")
+        if levels:
+            result.changes.append(f"global script: the volumes of {len(data.sound_level)} levelled voice "
+                                  "line(s) for the voice log (tFoundryCueVol)")
+        if text != levels:
+            result.changes.append("global script: each new voice cue's stream (vo or vo2) for the voice log "
+                                  "(tFoundryCueStream)")
     finally:
         data.project = project
 

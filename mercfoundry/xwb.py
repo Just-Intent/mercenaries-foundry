@@ -236,7 +236,8 @@ def rebuild(bank: WaveBank, replace: dict, add=()) -> bytes:
         return bytes(head) + bytes(out_waves)
     # New waves go at the end: the entry table and name table grow, and the
     # wave data starts again at the next aligned offset after them.
-    names = bytearray(data[regions[2][0]:regions[2][0] + regions[2][1]]) if regions[2][1] else None
+    names = bytearray(data[regions[2][0]:regions[2][0] + regions[2][1]]) \
+        if regions[2][1] or (bank.flags & 0x10000 and not bank.entries) else None
     _, name_size, _ = struct.unpack_from("<III", data, regions[0][0] + 24)
     for item in add:
         fmt, body, label = item[:3]
@@ -258,6 +259,30 @@ def rebuild(bank: WaveBank, replace: dict, add=()) -> bytes:
     struct.pack_into("<4I", head, 8 + 8 * 1, regions[1][0], len(entries), names_at, len(names or b""))
     struct.pack_into("<II", head, 8 + 8 * 3, len(head), len(out_waves))
     return bytes(head) + bytes(out_waves)
+
+
+def new_like(template: WaveBank, name: str, add) -> bytes:
+    """0.559: a new bank laid out as the template (its flags, alignment and
+    entry sizes: a streamed voice bank like vo.xwb), named `name`, holding
+    only the waves in `add` ([(format, data, name[, entry flags])], as
+    rebuild's)."""
+    raw = name.encode("latin-1")
+    if not raw or len(raw) > 15:
+        raise ValueError(f"wave bank name {name!r}: 1 to 15 characters")
+    head = bytearray(template.data[:template.regions[1][0]])
+    b0 = template.regions[0][0]
+    struct.pack_into("<I", head, b0 + 4, 0)
+    head[b0 + 8:b0 + 24] = raw.ljust(16, b"\0")
+    align = max(template.alignment, 1)
+    end = len(head) + (-len(head) % align)
+    struct.pack_into("<4I", head, 8 + 8 * 1, len(head), 0, 0, 0)
+    struct.pack_into("<II", head, 8 + 8 * 3, end, 0)
+    head += b"\0" * (end - len(head))
+    empty = parse(bytes(head))
+    if empty.flags & 0x10000:
+        # rebuild keeps a names table only when there is one already
+        empty.regions[2] = (len(head), 0)
+    return rebuild(empty, {}, add)
 
 
 def decode_adpcm(data: bytes, channels: int) -> bytes:
