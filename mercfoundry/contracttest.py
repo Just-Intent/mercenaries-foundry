@@ -1356,7 +1356,8 @@ def _names(globals_, world, made=()):
                 actor(_s(t), what + " target")
             actor(_s(o.get("vehicle")), what + " vehicle")
             # 0.475: a defend "post": its path, the vehicle back, what it films
-            actor(_s(o.get("veh")), what + " vehicle to go back to")
+            if (_s(o.get("veh")) or "").lower() != "player":      # 0.550: the player's vehicle, whichever
+                actor(_s(o.get("veh")), what + " vehicle to go back to")
             actor(_s(o.get("wactor")), what + " \"watch\"")
             if o.get("pmark") is not None:
                 actor(_s(o.get("pmark")), what + "'s post marker")
@@ -1379,8 +1380,10 @@ def _names(globals_, world, made=()):
     for i, o in enumerate(_items(globals_.get("tFoundryOrders")), 1):
         for m in _items(o.get("members")):
             actor(_s(m), f"order {i} member")
-        if _s(o.get("act")) == "board":
+        if _s(o.get("act")) == "board" and not truthy(o.get("vplayer")):
             actor(_s(o.get("vehicle")), f"order {i} vehicle")
+        if o.get("vexpect") is not None:
+            actor(_s(o.get("vexpect")), f"order {i}'s \"expect\" vehicle")
         to = _s(o.get("to"))
         if to and _s(o.get("act")) == "path" and to.lower() not in world.paths:
             out.add(f"order {i}'s path {to!r} isn't in the build's layers")

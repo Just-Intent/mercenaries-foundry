@@ -507,6 +507,12 @@ class ContractTestTests(unittest.TestCase):
         self.assertRegex(notes, r"board: doc boards vehicle \d+ \(the player's, not van\)")
         self.assertRegex(notes, r"board: doc aboard vehicle \d+ \(the player's, not van\)")
         self.assertIn("COMPLETE", notes)
+        # 0.551: the name check takes "player" (and checks "expect")
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertFalse([p for p in rep.problems if "isn't in the build's layers" in p], rep.problems)
+        world.actors.discard("van")
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertIn("order 1's \"expect\" vehicle 'van' isn't in the build's layers", rep.problems)
         with self.assertRaises(ValueError):
             build({"objectives": doc["objectives"],
                    "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "van", "expect": "van"}]})
