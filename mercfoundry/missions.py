@@ -8138,7 +8138,7 @@ Foundry_Log('hq mode: outside sound ' .. ({P}HqDucked and 'ducked (Audio_SetCine
   .. ', room ambience ' .. tostring(h and h.amb or 'none')
   .. (table.getn(said) > 0 and ('; stopped ' .. table.concat(said, ', ')) or '; no script sound playing'))
 end
-if h and h.hidehud then Ui_EnableHud(FALSE) {P}HqHudOff = 1 end
+if h and h.hidehud then {P}HqHud(false, 'on entry (' .. tostring({P}HqIn) .. ')') {P}HqHudOff = 1 end
 -- 0.459: the room's atmosphere preset (its AmbientRGB: retail's rooms 80, 80, 80), as retail's briefing
 if h and h.atmos then Mission_EnableAtmosphere(h.atmos, TRUE) {P}HqAtmosOn = h.atmos end
 -- 0.459: the room's people in their poses (a looping clip each: seated at a table)
@@ -8319,8 +8319,7 @@ if {P}HqAtmosOn then Mission_EnableAtmosphere({P}HqAtmosOn, FALSE) {P}HqAtmosOn 
 if {P}HqPosed then for a, c in {P}HqPosed do if Utility_DoesActorExist(a) then Actor_StopAnimation(a) end end {P}HqPosed = nil end
 -- the HUD back whatever hid it, as retail's Briefing_Exit does (the 0.241
 -- playtest lost it for good after a visit)
-Ui_EnableHud(TRUE)
-if ({P}HqTalkHud or {P}HqHudOff) and Foundry_Log then Foundry_Log('hq mode: HUD back (out of the HQ)') end
+{P}HqHud(true, 'out of the HQ')
 {P}HqHudOff = nil
 {P}HqTalkHud = nil
 if not {P}HqHeld then return end
@@ -8371,16 +8370,8 @@ local h = {P}Hq[{P}HqIn]
 -- {P}HqRelease brings it back however the player leaves. A room's
 -- "hide_hud": false keeps it.
 if h.hidehud and not {P}HqHudOff then
-Ui_EnableHud(FALSE)
+{P}HqHud(false, 'on entry (' .. {P}HqIn .. ')')
 {P}HqHudOff = 1
-if Foundry_Log then Foundry_Log('hq mode: HUD hidden on entry (' .. {P}HqIn .. ')') end
-end
--- 0.552: held off while the player is inside (the 0.551 playtest still saw
--- it: the fade-in, the camera or the game's own code may turn it on again;
--- the game has no call to ask, so it's hidden again each half second)
-if {P}HqHudOff and not {P}HqHudHeld then
-{P}HqHudHeld = 1
-Event_RelativeTimer('{P}HqHudHold', 'b', 0.5)
 end
 if h.chair and h.chair.auto then
 -- by the chair, to be seated at once (retail's AutoInteractWithChair)
@@ -8399,26 +8390,28 @@ end
 {P}HqCam(h.leaders[1])
 Event_RelativeTimer('{P}HqLit', 'b', 0.5)
 end
-function {P}HqHudHold()
-if not {P}HqIn or not {P}HqHudOff then
-{P}HqHudHeld = nil
-return
+-- 0.553: the HUD off and on. The release game's Ui_EnableHud does nothing
+-- (0x115990 only prints the call stack, compiled out), so 0.549-0.552 never
+-- hid it. The HUD hides itself for a cinematic: Cinematic_SignalStart posts
+-- the event its handler (0x10AA70) takes to put the minimap, gauges and
+-- prompts away, Cinematic_SignalEnd brings them back. No other code listens
+-- for them. One start per hide, one end per show.
+function {P}HqHud(on, why)
+if on then
+if not {P}HqHudGone then return end
+{P}HqHudGone = nil
+Cinematic_SignalEnd()
+if Foundry_Log then Foundry_Log('hq mode: HUD back (' .. why .. '; Cinematic_SignalEnd)') end
+else
+if {P}HqHudGone then return end
+{P}HqHudGone = 1
+Cinematic_SignalStart()
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden ' .. why .. ' (Cinematic_SignalStart: the game ignores Ui_EnableHud)') end
 end
-Ui_EnableHud(FALSE)
-if {P}HqHudHeld == 1 then
-{P}HqHudHeld = 2
-if Foundry_Log then Foundry_Log('hq mode: HUD held off in the HQ (hidden again every 0.5 s until the player leaves)') end
-end
-Event_RelativeTimer('{P}HqHudHold', 'b', 0.5)
 end
 function {P}HqLit()
 local h = {P}Hq[{P}HqIn]
 Cinematic_FadeIn(0.5)
--- 0.552: the fade-in may bring the HUD back: hidden again after it
-if {P}HqHudOff then
-Ui_EnableHud(FALSE)
-if Foundry_Log then Foundry_Log('hq mode: HUD hidden again after the fade-in') end
-end
 {P}HqDump('entered')
 {P}HqDumpN = 0
 {P}HqDumpTag = nil
@@ -8668,12 +8661,11 @@ if {P}HqNextTimer then Event_CancelEvent({P}HqNextTimer) {P}HqNextTimer = nil en
 {P}HqDone = fDone
 local h = {P}HqIn and {P}Hq[{P}HqIn]
 -- 0.541: the HUD (the minimap, gauges, prompts) hidden while the leaders
--- speak, as retail's briefing (Ui_EnableHud); back for the choice after
--- ({P}HqHudBack). A nag over a waiting prompt leaves it.
+-- speak, as retail's briefing; back for the choice after ({P}HqHudBack).
+-- A nag over a waiting prompt leaves it.
 if fDone and table.getn(lines) > 0 and not {P}HqHudOff then
-Ui_EnableHud(FALSE)
+{P}HqHud(false, 'while the leaders speak')
 {P}HqTalkHud = 1
-if Foundry_Log then Foundry_Log('hq mode: HUD hidden (the leaders speak)') end
 end
 if h and table.getn(lines) > 0 then {P}HqCam(h.leaders[1]) end
 {P}HqNext()
@@ -8737,8 +8729,7 @@ function {P}HqHudBack(why)
 if not {P}HqTalkHud then return end
 {P}HqTalkHud = nil
 if {P}HqHudOff then return end       -- the room's "hide_hud": hidden for the whole visit
-Ui_EnableHud(TRUE)
-if Foundry_Log then Foundry_Log('hq mode: HUD back (' .. why .. ')') end
+{P}HqHud(true, why)
 end
 -- 0.541: the radio started the line: hold for its length (retail's banter_Fired)
 function {P}HqFired(sMessage, nTime)

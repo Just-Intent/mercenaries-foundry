@@ -924,7 +924,7 @@ class ModBuildTests(unittest.TestCase):
         self.assertNotIn("Camera_MoveToPosition", text)
         # the HUD back on every way out and on the map's start (0.241 lost it for good)
         rel = text[text.index("function foundry_newmap_HqRelease()"):]
-        self.assertIn("Ui_EnableHud(TRUE)", rel[:rel.index("if not foundry_newmap_HqHeld then return end")])
+        self.assertIn("foundry_newmap_HqHud(true, 'out of the HQ')", rel[:rel.index("if not foundry_newmap_HqHeld then return end")])
         self.assertIn("Ui_EnableHud(TRUE)", text[:text.index("\nend\n")])
         # "fixed": the 0.231 camera at its spot
         doc["interiors"]["allies"]["camera"] = {"mode": "fixed", "position": [12, 2, 12]}
@@ -1766,7 +1766,7 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("Actor_EnableScriptedUse(name, TRUE, prompt, FALSE, dist)", text)
         # 0.549: the HUD hidden for the whole visit, as retail's briefing rooms
         # (an interior's "hide_hud": false keeps it)
-        self.assertIn("if h.hidehud and not foundry_newmap_HqHudOff then\nUi_EnableHud(FALSE)", text.replace("\r\n", "\n"))
+        self.assertIn("if h.hidehud and not foundry_newmap_HqHudOff then\nfoundry_newmap_HqHud(false, ", text.replace("\r\n", "\n"))
         self.assertIn("hidehud = TRUE", text)
         self.assertIn("function foundry_newmap_HqLog()", text)
         self.assertIn("starter = 'allied_second', acceptprompt = 'Accept contract'", text)
