@@ -249,6 +249,16 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
                          for s in [s for e in ldoc.get("encounters", []) for s in e.get("squads", [])]
                          + list(ldoc.get("game_squads", [])) for mm in s.get("members", []) if mm.get("name")]
 
+    # 0.548: everyone and everything the mission's own layer places (its
+    # squads' members and its named objects: its wave layers are split from
+    # it), removed if the contract fails or is cancelled (foundry_Cleanup)
+    squad_members.layer_all = list(dict.fromkeys(
+        [mm["name"] for stem, ldoc in layers if stem.lower() == asset_id
+         for s in [s for e in ldoc.get("encounters", []) for s in e.get("squads", [])]
+         + list(ldoc.get("game_squads", [])) for mm in s.get("members", []) if mm.get("name")]
+        + [str(o["name"]) for stem, ldoc in layers if stem.lower() == asset_id
+           for o in ldoc.get("objects") or [] if o.get("name")]))
+
     def zone_centre(name):
         for _, ldoc in layers:
             zone = (ldoc.get("boundaries") or {}).get(name)
@@ -461,8 +471,11 @@ def _apply_missions(data, folder, result, files=None):
         known = {r.key for _, r in data.records(SCRIPT)} | {k for k, kind, _ in data.added() if kind == SCRIPT}
         drafts = mission_drafts(doc)
         if drafts:
-            result.warnings.append(f"missions/{f.name}: {', '.join(drafts)} isn't finished (no squad, zone or time "
-                                   "yet), so no script was written for it")
+            # 0.548: an error, not a warning: the contract was listed with no
+            # script and started in game with nothing (sw_allies24, 0.538-0.546)
+            raise ValueError(f"missions/{f.name}: {', '.join(drafts)} isn't finished (no squad, zone, time or "
+                             "vehicle yet): the contract would be offered in game with no script. Finish it, "
+                             "or move the file out of missions/ until it is")
         if doc.get("objectives") and not drafts and name_hash(asset_id) not in known:
             # No script of the mod's own: one written from the objectives.
             # Squads: in the mission's layer, or a layer of the mod that loads

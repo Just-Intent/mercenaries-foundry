@@ -2617,6 +2617,8 @@ tFoundryUnlocks = {{ {", ".join(_lua_str(u) for u in unlocks)} }}   -- shop item
 sFoundryDoneMail = {_lua_str(done[0]) if done else "nil"}   -- the follow-up mail
 tFoundryDeleteMails = {{ {", ".join(_lua_str(m) for m in delete_mails)} }}   -- mails taken from the inbox on completion
 tFoundryRemove = {{ {", ".join(removes)} }}   -- actors removed on completion (name, unseen, near, far)
+tFoundryOwnActors = {{ {", ".join(_lua_str(n) for n in getattr(squad_members, "layer_all", None) or [])} }}   -- 0.548: its layer's, removed if it fails or is cancelled
+tFoundryMade = {{}}         -- 0.548: who it spawned (Mission_Spawn), the same
 
 function ScriptInit()
 Utility_LoadUtilityScript('mission')
@@ -5144,6 +5146,7 @@ end
 -- reload the level after, so they'd stay on the targets (the world and the
 -- radar). Every marker the objectives can have and every use prompt goes.
 function pre_MissionCleanup()
+if not bFoundryCompleted then foundry_Cleanup() end
 foundry_StopTimer()
 foundry_RestoreWorld()
 if bFoundryMusic then foundry_NormalMusic() end
@@ -5162,6 +5165,48 @@ end
 if o.vehicle and Utility_DoesActorExist(o.vehicle) then Actor_EnableScriptedUse(o.vehicle, FALSE) end
 end
 end
+end
+
+-- 0.548: a contract that failed or was cancelled leaves nothing behind: its
+-- layers (its own and its waves') and its spawns stay loaded on a new map
+-- until the next full load, so a retry found them standing (Gaza's
+-- sw_china22: the face card still in the church after a cancel). Each of
+-- them still there is removed now, but the vehicle the player sits in; one
+-- riding with the player goes by Foundry_RemoveUnseen (out of the seat, and
+-- a carried captive let go of, first).
+function foundry_Cleanup()
+if bFoundryCleaned then return end
+bFoundryCleaned = true
+local why = 'cancelled'
+if bFoundryOver then why = 'failed' end
+local I = Utility_GetActorAsInt
+local p = I(Utility_GetActor('player0'))
+local pv = Utility_GetActorsVehicle and I(Utility_GetActorsVehicle('player0'))
+if pv == p then pv = nil end
+local gone, kept, later, seen = {{}}, {{}}, {{}}, {{}}
+local all = {{}}
+for i, n in ipairs(tFoundryOwnActors) do table.insert(all, n) end
+for i, n in ipairs(tFoundryMade) do table.insert(all, n) end
+for i, n in ipairs(all) do
+if not seen[n] and Utility_DoesActorExist(n) then
+seen[n] = true
+Objective_Remove(n)
+local a = I(Utility_GetActor(n))
+if pv and a == pv then
+table.insert(kept, n)
+elseif pv and I(Utility_GetActorsVehicle(n)) == pv and Foundry_RemoveUnseen and Foundry_RemoveUnseen(n, 0, 0, 1) then
+table.insert(later, n)
+else
+Actor_Remove(n)
+table.insert(gone, n)
+end
+end
+end
+local s = 'cleanup: {asset_id} ' .. why .. ', removed ' .. table.getn(gone)
+if table.getn(gone) > 0 then s = s .. ' (' .. table.concat(gone, ', ') .. ')' end
+if table.getn(later) > 0 then s = s .. '; riding with the player, out and removed in a second: ' .. table.concat(later, ', ') end
+if table.getn(kept) > 0 then s = s .. '; left: ' .. table.concat(kept, ', ') .. ' (the player is in it)' end
+foundry_Note(s)
 end
 
 function foundry_Tenths(v)
@@ -5211,6 +5256,7 @@ foundry_Done(u)
 end
 end
 bFoundryOver = true
+bFoundryCompleted = true
 foundry_Note('COMPLETE, earned ' .. iFoundryEarned .. ' in bonuses; last objective done at '
              .. foundry_Tenths(fFoundryLastDone) .. ' s, completed at ' .. foundry_Tenths(Mission_GetTime()) .. ' s')
 foundry_StopTimer()
@@ -6218,6 +6264,7 @@ end
 end
 if x then
 Mission_Spawn(s.template, n, x, y, z, yaw)
+table.insert(tFoundryMade, n)
 table.insert(a.list, n)
 a.air[n] = s.air
 foundry_Note('pursue: ' .. n .. ' (' .. s.template .. ') made ' .. how)
@@ -6502,6 +6549,7 @@ iFoundrySpawned = iFoundrySpawned + 1
 a.made = a.made + 1
 local sName = a.prefix .. iFoundrySpawned
 Mission_Spawn(a.template, sName, x + n * 1.5, y, z, a.yaw)
+table.insert(tFoundryMade, sName)
 if a.vsq then foundry_SetSquad(sName, a.vsq[1], a.vsq[2], 'spawned') end      -- 0.517
 if a.attack then Ai_CommandQueue(sName, 'Attack', 'player0', 'hiPri') end
 end
@@ -6537,6 +6585,7 @@ a.made = a.made + 1
 local sName = a.vname or (a.prefix .. iFoundrySpawned)
 local v = Mission_Spawn(a.template, sName, x + (n - 1) * 6, y, z, yaw or a.yaw)
 if type(v) == 'string' then sName = v end
+table.insert(tFoundryMade, sName)
 if not Utility_DoesActorExist(sName) then
 foundry_Note('drive-in ' .. a.template .. ': NOT made ' .. where)
 else

@@ -1581,3 +1581,47 @@ class HqVoicedLinesTest(unittest.TestCase):
                        "'greeting (first visit)'", "(att == 3 and 'friendly' or att == 2 and 'neutral' or 'unfriendly')"):
             self.assertIn(moment, lua)
         self.assertIn("Ui_MessageBoxPrint(l.text)", lua)          # a line with no recording keeps its text
+
+
+class CleanupTests(unittest.TestCase):
+    """0.548: a contract that fails or is cancelled removes its layer's actors
+    and its spawns (sw_china22's card stood in the church after a cancel)."""
+
+    def test_its_layer_and_spawns_go_but_the_players_vehicle(self):
+        from mercfoundry import luacheck, luarun
+
+        def members(name):
+            return ["sw_allies21_g1"]
+        members.layer_all = ["sw_allies21_g1", "gaza_card_clubs13", "sw_allies21_car", "sw_allies21_hostage"]
+        doc = {"objectives": [{"type": "destroy", "squad": "enc:Guards"}]}
+        lua = missions.objectives_script("sw_allies21", doc, members)
+        self.assertEqual(luacheck.check(lua), [])
+        self.assertIn("tFoundryOwnActors = { 'sw_allies21_g1', 'gaza_card_clubs13', 'sw_allies21_car', "
+                      "'sw_allies21_hostage' }", lua)
+        self.assertIn("if not bFoundryCompleted then foundry_Cleanup() end", lua)
+        fn = lua[lua.index("function foundry_Cleanup()"):]
+        fn = fn[:fn.index("\nfunction foundry_Tenths")]
+        it = luarun.Interpreter()
+        ids = {"player0": 1, "sw_allies21_car": 2, "gaza_card_clubs13": 3, "sw_allies21_hostage": 4, "sw_allies21_g1": 5,
+               "sw_allies21_spawn7": 6}
+        vehicle = {"player0": "sw_allies21_car", "sw_allies21_hostage": "sw_allies21_car"}
+        removed, unseen, notes = [], [], []
+        it.globals.update({
+            "Utility_GetActorAsInt": lambda a, *_: (ids.get(a, 0),),
+            "Utility_GetActor": lambda n, *_: (n,),
+            "Utility_GetActorsVehicle": lambda n, *_: (vehicle.get(n, n),),
+            "Utility_DoesActorExist": lambda n, *_: (n != "sw_allies21_g1",),     # he died and is gone
+            "Objective_Remove": lambda *a: (),
+            "Actor_Remove": lambda n, *_: removed.append(n) or (),
+            "Foundry_RemoveUnseen": lambda n, *a: unseen.append((n,) + tuple(a)) or (True,),
+            "foundry_Note": lambda s, *_: notes.append(s) or ()})
+        it.run("tFoundryOwnActors = { 'sw_allies21_g1', 'gaza_card_clubs13', 'sw_allies21_car', 'sw_allies21_hostage' }\n"
+               "tFoundryMade = { 'sw_allies21_spawn7' }\n" + fn, "cleanup")
+        it.call("foundry_Cleanup")
+        self.assertEqual(removed, ["gaza_card_clubs13", "sw_allies21_spawn7"])
+        self.assertEqual(unseen, [("sw_allies21_hostage", 0.0, 0.0, 1.0)])
+        self.assertEqual(notes, ["cleanup: sw_allies21 cancelled, removed 2 (gaza_card_clubs13, sw_allies21_spawn7); "
+                                 "riding with the player, out and removed in a second: sw_allies21_hostage; "
+                                 "left: sw_allies21_car (the player is in it)"])
+        it.call("foundry_Cleanup")                                  # once
+        self.assertEqual(len(notes), 1)

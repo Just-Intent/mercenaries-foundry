@@ -108,11 +108,21 @@ def _check_lua(data, result):
             known |= set(luacheck.names(source)[0])
         except luacheck.LuaSyntaxError:
             pass
+    # 0.548: a script the game can't compile is an error, not a warning: in
+    # game it's lost whole, and all the game says is "ran <name>: false"
+    # (syntax, and Lua 5.0's limits: locals, upvalues, registers, nesting)
+    from .. import lua50limits
+    fatal = []
     for name, source in scripts:
         problems = luacheck.check(source)
-        if not problems:
-            problems = luacheck.unknown(source, known) + luacheck.choices(source)
-        result.warnings += [f"script {name}: {p}" for p in problems]
+        if problems:
+            fatal += [f"script {name}: {p}" for p in problems]
+            continue
+        fatal += [f"script {name}: {p}" for p in lua50limits.check(source)]
+        result.warnings += [f"script {name}: {p}" for p in luacheck.unknown(source, known) + luacheck.choices(source)]
+    if fatal:
+        raise ValueError("the game's Lua 5.0 can't compile these scripts (each would be lost whole in game):\n  "
+                         + "\n  ".join(fatal))
 
 
 # names from the build's other parts (imported last: the parts use each other)

@@ -959,9 +959,17 @@ class ModBuildTests(unittest.TestCase):
         # a mod's scripts are checked as the game's Lua 5.0 will compile them
         self.write("scripts/mission.lua", "if x then\n  y = #t\nend\n")
         self.write("scripts/brand_new.lua", "Not_A_Game_Function(1)\nEvent_X('helper', 'b')\n")
-        result = modbuild.build(self.project, self.data, self.out)
+        # 0.548: a script the game can't compile fails the build
+        with self.assertRaises(ValueError) as cm:
+            modbuild.build(self.project, self.data, self.out)
         self.assertIn("script mission: line 2: unexpected character '#' (the length operator # came with Lua 5.1; "
-                      "use table.getn)", result.warnings)
+                      "use table.getn)", str(cm.exception))
+        self.write("scripts/mission.lua", "local " + ", ".join(f"a{i}" for i in range(201)) + "\n")
+        with self.assertRaisesRegex(ValueError, "script mission: line 1: the script's main chunk has 201 local "
+                                                "variables at once: Lua 5.0 allows 200"):
+            modbuild.build(self.project, self.data, self.out)
+        self.write("scripts/mission.lua", "if x then\n  y = table.getn(t)\nend\n")
+        result = modbuild.build(self.project, self.data, self.out)
         self.assertIn("script brand_new: line 1: calls Not_A_Game_Function, which nothing defines "
                       "(not this script, not the game's)", result.warnings)
         self.assertIn("script brand_new: line 2: an event calls back helper, which nothing defines", result.warnings)
