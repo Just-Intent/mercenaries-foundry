@@ -4351,6 +4351,22 @@ end
 -- logged the first time and whenever the game's answer changes
 function foundry_PostFilm(o, a, first)
 if not o.clip then return end
+-- 0.542: on the 2 s check, ask whether the pose still plays
+-- (Actor_IsAnimating): still on, it isn't restarted; stopped, played again;
+-- each change logged with how long it's been since it was played
+o.filmAnim = o.filmAnim or {{}}
+o.filmAt = o.filmAt or {{}}
+if not first and Actor_IsAnimating then
+local on = Actor_IsAnimating(a) and true or false
+local since = o.filmAt[a] and (Mission_GetTime() - o.filmAt[a]) or 0
+if o.filmAnim[a] ~= on then
+o.filmAnim[a] = on
+foundry_Note('film: ' .. a .. (on and ' still playing ' or ' stopped, played again; ') .. o.clip
+             .. ' ' .. foundry_Tenths(since) .. ' s after it was played (Actor_IsAnimating)')
+end
+if on then return false end
+end
+o.filmAt[a] = Mission_GetTime()
 local ok, how
 if o.byhandle then
 how = 'handle ' .. o.clip
@@ -4372,6 +4388,7 @@ else
 foundry_Note('film: ' .. a .. ': ' .. how .. ' refused (not in his animation table?) facing ' .. tostring(t))
 end
 end
+return true
 end
 -- 0.486: the yaw that faces "watch" from where they film (an actor: where it is now)
 function foundry_PostYaw(o, j)
@@ -4541,10 +4558,11 @@ foundry_PostLook(a, o, j)
 o.clipAt = o.clipAt or {{}}
 if o.hold and o.clip and now - (o.clipAt[j] or 0) >= 2 then
 o.clipAt[j] = now
-foundry_PostFilm(o, a, false)
+if foundry_PostFilm(o, a, false) then
 o.replays = (o.replays or 0) + 1
 if o.replays == 1 or o.replays == 10 or o.replays == 50 then
 foundry_Note(o.name .. ': ' .. a .. ' camera raised again (' .. o.replays .. ' times), clip ' .. o.clip)
+end
 end
 end
 -- 0.486: still facing what they film (the AI may turn them to the player
