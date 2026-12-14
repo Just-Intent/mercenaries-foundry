@@ -94,7 +94,12 @@ def map_path_count(data, name):
 # used the next new name spins for ever: Gaza's map hung loading
 # (2026-12-06, 0.465) once a layer of 27 people went in. NAME_ROOM is kept
 # free for what missions and spawns name later.
-NAME_TABLE = 2048
+# 0.556: the Foundry port (Mercenaries-Recompiled 0.556) moves the table to
+# 8192 slots ("names: table 8192" in its log); an older or stock exe keeps
+# 2048 and leaves names past 2047 out (the 0.467 port) or hangs (stock), so a
+# map past RETAIL_NAME_TABLE is noted as needing the new runtime.
+NAME_TABLE = 8192
+RETAIL_NAME_TABLE = 2048
 NAME_ROOM = 150
 
 
@@ -155,13 +160,17 @@ def _check_map_names(data, result):
             continue
         parts = ", ".join(f"{l} {n}" for l, n in sorted(counts.items(), key=lambda kv: -kv[1])[:12])
         result.changes.append(f"map {name}: {total} named objects of the game's {NAME_TABLE - 1} ({parts})")
+        if total > RETAIL_NAME_TABLE - 1 - NAME_ROOM:
+            result.changes.append(f"map {name}: {total} named objects needs the Foundry runtime 0.556 or later "
+                                  f"(its table holds {NAME_TABLE - 1}; older runtimes {RETAIL_NAME_TABLE - 1}, "
+                                  f"the names past it left out)")
         if total > NAME_TABLE - 1 - NAME_ROOM:
             # (0.467: the port leaves a name past 2047 out of the table, and
             # logs it, rather than hanging; a script can't find that object)
             _risk(result, f"map {name}: {total} named objects ({parts}); the game's named-object table holds "
                           f"{NAME_TABLE - 1} (a layer gated in or out, a challenge's and the template layers count "
                           f"here; less loads at one time). Past it, objects are left without names (scripts and "
-                          f"gates can't find them; before the 0.467 port the load hung): give scenery layers "
+                          f"gates can't find them): give scenery layers "
                           f"\"unnamed\": true and crowds \"unnamed_members\": true (one a script needs keeps "
                           f"\"named\": true)")
 
