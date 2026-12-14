@@ -172,6 +172,19 @@ Some limits:
   line's volume (`tFoundryCueVol`), and plugins.log's voice line says it:
   "sound: leu.gzh047a4c21 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no
   speaker, cue volume -5.5 dB, levelled to retail radio)".
+- **A new cue's category (0.541).** `sounds/<bank>/new/<cue>.json` takes
+  `"category"`: `music`, `voiceover`, `interface`, `sfx_quiet`, `sfx_loud`,
+  `sfx_very_loud` or `sfx_extremely_loud`. The build writes it to the sound
+  record (byte 10: 0 music, 1 voiceover, 2 interface, 4 to 7 the sfx levels,
+  as every retail sound's matches its registry entry) and to the registry. The
+  game's voiceover lines stream from `vo.xwb` one at a time, so a long sound
+  in a voice bank is cut by the next radio line. Gaza's call to prayer, a
+  `son` cue, was cut by a strike's radio line. The ambient streams are
+  `sfx_quiet` or `sfx_loud`. A cue that isn't voiceover isn't a voice line:
+  it keeps its 3D settings and isn't levelled. When a voice line starts, the
+  voice log looks at the sounds scripts played (`Audio_PlaySound`) half a
+  second later, and logs one that stopped: "sound: son.gaza_adhan stopped by
+  ap3.xxx".
 - **The build checks every new cue (0.530):** that the built sound bank has
   it, that its wave is in a wave bank the game loads and within that bank,
   and that the registry lists it. A cue that fails any of these fails the

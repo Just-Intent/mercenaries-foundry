@@ -488,6 +488,32 @@ class SoundModTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out3")
 
+    def test_category_takes_a_long_sound_off_the_voice_lines(self):
+        """0.541: Gaza's call to prayer (a voice bank's cue) was cut by a strike's radio line;
+        "category": "sfx_loud" plays it as the ambient streams are: not a voice line, so not flat
+        or levelled, and the sound record's category (byte 10) and the registry's say so."""
+        build(self.data / "assets.dsk", [(name_hash("sounds"), sounds.REGISTRY, registry_record("fx", "one", "beep", b"xsh_"))])
+        (self.mod / "sounds" / "fx" / "new").mkdir()
+        (self.mod / "sounds" / "fx" / "new" / "adhan.wav").write_bytes(xwb.wav(tone(22050, 660, amp=16000), 1, 22050))
+        (self.mod / "sounds" / "fx" / "new" / "adhan.json").write_text('{"category": "sfx_loud"}')
+        out = Path(self.tmp.name) / "out"
+        result = modbuild.build(self.mod, self.data, out)
+        self.assertFalse(any("played flat" in c and "levelled" in c for c in result.changes), result.changes)
+        built = (out / "DATAxbox/SOUND/sfx/fx.xsb").read_bytes()
+        sb = xsb.parse(built)
+        n = struct.unpack_from("<H", built, 0x1E)[0]
+        rec = built[0x38 + 20 * n + 20 * sb.cue("adhan").sound:][:20]
+        self.assertEqual(rec[10], sounds.CATEGORIES["sfx_loud"])
+        arc = dsk.Archive(out / "assets.dsk")
+        root = ucfb.parse(arc.read(arc.records[0]))[0]
+        strg = next(k.data for k in root.children[3].children if k.tag == b"STRG")
+        flot = next(k.data for k in root.children[3].children if k.tag == b"FLOT")
+        self.assertIn(b"category\x00sfx_loud\x00", strg)
+        self.assertIn(b"positional\x001\x00", flot)                  # not a voice line: keeps its 3D
+        (self.mod / "sounds" / "fx" / "new" / "adhan.json").write_text('{"category": "loud"}')
+        with self.assertRaises(ValueError):
+            modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out2")
+
     def test_soldier_chatter_stays_3d(self):
         """0.531: a new voice line in a soldiers' or crowd's chatter bank (aso...) keeps its 3D."""
         build(self.data / "assets.dsk", [(name_hash("sounds"), sounds.REGISTRY, registry_record("aso", "one", "beep", b"xsh_"))])
@@ -524,6 +550,19 @@ class SoundModTest(unittest.TestCase):
         it.run("tFoundryCueVol = { ['leu.gzh1'] = -5.3 }\nAudio_PlayVoiceover('leu.gzh1')\n", "vo2")
         self.assertEqual(log[0], "sound: leu.gzh1 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker, "
                                  "cue volume -5.3 dB, levelled to retail radio)")
+        # 0.541: a sound a voice line stops is logged (Gaza's call to prayer)
+        log.clear()
+        playing = {7: True}
+        timers = []
+        g["Audio_PlaySound"] = lambda *a: [7]
+        g["Audio_SoundIsPlaying"] = lambda h: [playing.get(h, False)]
+        g["Event_RelativeTimer"] = lambda *a: timers.append(a[0]) or []
+        g["fFoundryPlaySound"] = None
+        it.run(VO_LOG_LUA + "Audio_PlaySound('son.gaza_adhan', 'minaret')\nAudio_PlayVoiceover('ap3.roger')\n", "vo3")
+        self.assertEqual(timers, ["foundry_VoCutCheck"])
+        playing[7] = False
+        it.run("foundry_VoCutCheck()\n", "vo4")
+        self.assertIn("sound: son.gaza_adhan stopped by ap3.roger", " | ".join(log))
 
     def test_new_cue_that_exists(self):
         (self.mod / "sounds" / "fx" / "new").mkdir()

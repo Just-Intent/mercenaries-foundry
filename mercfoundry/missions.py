@@ -1001,6 +1001,7 @@ end
 if Audio_PlayVoiceover and not fFoundryPlayVO then
 fFoundryPlayVO = Audio_PlayVoiceover
 function Audio_PlayVoiceover(...)
+foundry_VoWatch(arg[1])
 local h, t = fFoundryPlayVO(unpack(arg))
 foundry_VoSaid('Audio_PlayVoiceover', arg[1], h, t, arg[2])
 return h, t
@@ -1009,9 +1010,46 @@ end
 if Audio_PlayVoiceoverCB and not fFoundryPlayVOCB then
 fFoundryPlayVOCB = Audio_PlayVoiceoverCB
 function Audio_PlayVoiceoverCB(...)
+foundry_VoWatch(arg[1])
 local h, t = fFoundryPlayVOCB(unpack(arg))
 foundry_VoSaid('Audio_PlayVoiceoverCB', arg[1], h, t, arg[3])
 return h, t
+end
+end
+-- 0.541: the sounds scripts play (Audio_PlaySound) that are still playing
+-- when a voice line starts are looked at again half a second later; one
+-- that stopped is logged (Gaza's call to prayer, a voiceover cue, was cut
+-- by a strike's radio line: the game streams one voiceover line at a time)
+tFoundrySounds = tFoundrySounds or {}
+if Audio_PlaySound and not fFoundryPlaySound then
+fFoundryPlaySound = Audio_PlaySound
+function Audio_PlaySound(...)
+local h = fFoundryPlaySound(unpack(arg))
+if h and Audio_SoundIsPlaying then tFoundrySounds[h] = tostring(arg[1]) end
+return h
+end
+end
+function foundry_VoWatch(c)
+if not Audio_SoundIsPlaying or not Foundry_Log then return end
+local on, any = {}, false
+for h, cue in pairs(tFoundrySounds) do
+if Audio_SoundIsPlaying(h) then on[h], any = cue, true else tFoundrySounds[h] = nil end
+end
+if any then
+tFoundryVoCut = { by = tostring(c), on = on }
+Event_RelativeTimer('foundry_VoCutCheck', 'b', 0.5)
+end
+end
+function foundry_VoCutCheck()
+local w = tFoundryVoCut
+tFoundryVoCut = nil
+if not w then return end
+for h, cue in pairs(w.on) do
+if not Audio_SoundIsPlaying(h) then
+tFoundrySounds[h] = nil
+Foundry_Log('sound: ' .. cue .. ' stopped by ' .. w.by .. ' (a voice line, started half a second before; '
+            .. 'a long sound beside voice lines wants a non-voiceover "category", as the ambient streams)')
+end
 end
 end
 """
@@ -1360,6 +1398,14 @@ def people_warnings(doc, squad_members):
 # raises his camera, template_pic_digicam, with it), looped there while the
 # clock runs (0.490: played again every 2 s)
 FILM_CLIP = "all_american_ub_law_upright_aim_idle"
+# 0.541: the held reporter never raised his camera (Gaza's sw_sk20, Signal):
+# Actor_PlayHumanAnimation plays a clip by name, as retail's cutscenes do,
+# outside the actor's animation table, and the AI's own idle replaces an
+# upper-body clip played that way. In the world retail plays a handle of
+# the actor's table (Actor_PlayHumanAnimationByHandleInGame: casino clubs2's
+# 'fb_danger_fidget'); the press table's ub_upright_aim_stand is that raise
+# (all_american_ub_law_upright_aim_idle, priority 40, looped).
+FILM_HANDLE = "ub_upright_aim_stand"
 POST_SPEED = 1.0
 # 0.479: what a post is, in the mission's own layer: a copy of retail's
 # allies5 journalist's filming spot (an invisible location marker the
@@ -1528,10 +1574,17 @@ def _post(asset_id, i, o, objectives, zone_centre):
         if isinstance(strength, bool) or not isinstance(strength, (int, float)) or not 0 < strength <= 1:
             raise ValueError(f"objective {i}: \"film_anchor_strength\" is above 0, up to 1 (default 1; the game's .45)")
         out += f", anchor = {float(anchor):g}, astr = {float(strength):g}"
-    clip = o.get("film_clip", FILM_CLIP if not free else False)
+    clip = o.get("film_clip", False)
     if clip is not False:
         if not isinstance(clip, str) or not clip:
             raise ValueError(f"objective {i}: \"film_clip\" is a clip's name, or false (none)")
+    handle = o.get("film_handle", FILM_HANDLE if not free and clip is False else False)
+    if handle is not False and (not isinstance(handle, str) or not handle):
+        raise ValueError(f"objective {i}: \"film_handle\" is a handle of the actor's animation table "
+                         f"(default {FILM_HANDLE} when held), or false (none)")
+    if handle is not False:
+        out += f", clip = {_lua_str(handle)}, byhandle = true"
+    elif clip is not False:
         out += f", clip = {_lua_str(clip)}"
     vehicle = o.get("vehicle")
     if vehicle is None:
@@ -3334,7 +3387,11 @@ if not r.waiting then r.waiting = true Event_RelativeTimer(r.cb, 'b', r.delay) e
 return
 end
 r.said = true
-foundry_Note('radio ' .. (r.sound or r.text))
+-- 0.541: a voiced line shows only as the game's subtitle (the banter queue's
+-- Radio_QueueMessage, as retail's radio; the player's subtitle setting
+-- decides); only a line with no recording is the message at the top
+foundry_Note(r.sound and ('radio: ' .. r.sound .. ' voiced, subtitle only')
+             or ('radio: ' .. r.text .. ' text only, no recording'))
 if r.sound then
 iFoundryRadioPending = iFoundryRadioPending + 1
 banter_Add{{ r.sound, prePad = 3.5, callback = foundry_RadioDone }}
@@ -4289,6 +4346,33 @@ foundry_Note(o.name .. ': ' .. a .. ' ' .. foundry_PostM(foundry_PostD2(a, o.pos
   .. (o.ppath and ('PathMove ' .. o.ppath) or ('MoveToActor ' .. o.pmark))
   .. (h and '' or ', order refused') .. (o.pmark and not Utility_DoesActorExist(o.pmark) and ', the marker is missing' or '') .. ')')
 end
+-- 0.541: the camera raised: by the handle of his animation table, in game
+-- (as retail plays animations on actors in the world), or a clip by name;
+-- logged the first time and whenever the game's answer changes
+function foundry_PostFilm(o, a, first)
+if not o.clip then return end
+local ok, how
+if o.byhandle then
+how = 'handle ' .. o.clip
+if Actor_PlayHumanAnimationByHandleInGame then ok = Actor_PlayHumanAnimationByHandleInGame(a, o.clip)
+elseif Actor_PlayHumanAnimationByHandle then ok = Actor_PlayHumanAnimationByHandle(a, o.clip) how = how .. ' (not in game)' end
+else
+how = 'clip ' .. o.clip
+ok = Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP)
+end
+local said = ok and 'ok' or 'refused'
+o.filmSaid = o.filmSaid or {{}}
+if first or o.filmSaid[a] ~= said then
+o.filmSaid[a] = said
+local t = foundry_PostWatch(o, a)
+if ok == nil or ok then
+foundry_Note('film: ' .. a .. ' playing ' .. how .. ' facing ' .. tostring(t or 'the "face" spot')
+             .. (ok == nil and ' (the game gave no answer)' or ''))
+else
+foundry_Note('film: ' .. a .. ': ' .. how .. ' refused (not in his animation table?) facing ' .. tostring(t))
+end
+end
+end
 -- 0.486: the yaw that faces "watch" from where they film (an actor: where it is now)
 function foundry_PostYaw(o, j)
 local yaw = o.wyaw
@@ -4443,7 +4527,7 @@ if o.hold then Ai_CommandQueue(a, 'Wait', 'hiPri') end
 local put = foundry_PostAnchor(o, j, a)
 local yaw = foundry_PostYaw(o, j)
 if yaw then Actor_SetYaw(a, yaw) end
-if o.clip then Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP) end
+foundry_PostFilm(o, a, true)
 o.clipAt = o.clipAt or {{}}
 o.clipAt[j] = now
 foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
@@ -4457,7 +4541,7 @@ foundry_PostLook(a, o, j)
 o.clipAt = o.clipAt or {{}}
 if o.hold and o.clip and now - (o.clipAt[j] or 0) >= 2 then
 o.clipAt[j] = now
-Actor_PlayHumanAnimation(a, o.clip, RS_AFLG_LOOP)
+foundry_PostFilm(o, a, false)
 o.replays = (o.replays or 0) + 1
 if o.replays == 1 or o.replays == 10 or o.replays == 50 then
 foundry_Note(o.name .. ': ' .. a .. ' camera raised again (' .. o.replays .. ' times), clip ' .. o.clip)
@@ -6890,6 +6974,9 @@ def _lines(where, lines):
         if sound and not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", str(sound)):
             raise ValueError(f"{where} line {k}: \"sound\" is <bank>.<cue>, like fio.S10START, not {sound!r}")
         extra = f", sound = {_lua(sound)}" if sound else ""
+        if sound and l.get("speaker"):
+            # 0.541: the speaker kept apart, for the subtitle's name (line_voices)
+            extra += f", who = {_lua(l['speaker'])}"
         if l.get("seconds"):
             extra += ", fixed = true"
         actor = l.get("actor")
@@ -7270,6 +7357,37 @@ def line_clips(*docs):
         for m in re.finditer(r"anims = \{ ([^}]*) \}", _json.dumps(d, default=str)):
             out.update(re.findall(r"'([A-Za-z0-9_]+)'", m.group(1)))
     return sorted(out)
+
+
+def line_voices(*docs):
+    """0.541: the voiced staged lines anywhere in docs (a map's interiors,
+    its contracts' briefings) as [(cue, text, speaker or None)]: an HQ's
+    voiced line shows as the game's subtitle (vo.<cue>, the speaker's name
+    from interface.subtitlename.<bank>), not in the message box."""
+    out, seen = [], set()
+
+    def unq(t):
+        return re.sub(r"\\(.)", r"\1", t)
+
+    def walk(v):
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str) and "sound = '" in v:
+            for m in re.finditer(r"\{ text = '((?:[^'\\]|\\.)*)', seconds = [^,]*, sound = '([^']*)'"
+                                 r"(?:, who = '((?:[^'\\]|\\.)*)')?", v):
+                text, cue, who = unq(m.group(1)), m.group(2), m.group(3) and unq(m.group(3))
+                if who and text.startswith(who + ": "):
+                    text = text[len(who) + 2:]
+                if cue.lower() not in seen:
+                    seen.add(cue.lower())
+                    out.append((cue, text, who))
+    for d in docs:
+        walk(d)
+    return out
 
 
 # Retail's bouncer banter (bouncer.lua BouncerUsed): <bank>.<cue prefix>, 1-5
@@ -7964,7 +8082,9 @@ if {P}HqPosed then for a, c in {P}HqPosed do if Utility_DoesActorExist(a) then A
 -- the HUD back whatever hid it, as retail's Briefing_Exit does (the 0.241
 -- playtest lost it for good after a visit)
 Ui_EnableHud(TRUE)
+if ({P}HqTalkHud or {P}HqHudOff) and Foundry_Log then Foundry_Log('hq mode: HUD back (out of the HQ)') end
 {P}HqHudOff = nil
+{P}HqTalkHud = nil
 if not {P}HqHeld then return end
 {P}HqHeld = nil
 if Foundry_HqMode then Foundry_HqMode(FALSE) end
@@ -8274,6 +8394,14 @@ if {P}HqNextTimer then Event_CancelEvent({P}HqNextTimer) {P}HqNextTimer = nil en
 {P}HqLine = 0
 {P}HqDone = fDone
 local h = {P}HqIn and {P}Hq[{P}HqIn]
+-- 0.541: the HUD (the minimap, gauges, prompts) hidden while the leaders
+-- speak, as retail's briefing (Ui_EnableHud); back for the choice after
+-- ({P}HqHudBack). A nag over a waiting prompt leaves it.
+if fDone and table.getn(lines) > 0 and not {P}HqHudOff then
+Ui_EnableHud(FALSE)
+{P}HqTalkHud = 1
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden (the leaders speak)') end
+end
 if h and table.getn(lines) > 0 then {P}HqCam(h.leaders[1]) end
 {P}HqNext()
 end
@@ -8287,10 +8415,24 @@ Ui_MessageBoxClear()
 if not l then
 {P}HqLines = nil
 {P}HqCam('player0')
+{P}HqHudBack('the choice')
 if {P}HqDone then {P}HqDone() end
 return
 end
+-- 0.541: a voiced line is the game's subtitle (Radio_QueueMessage, as
+-- retail's banter: vo.<cue>, the player's subtitle setting decides), not the
+-- message box; a line with no recording keeps its text there
+local voiced = l.sound and Radio_QueueMessage
+if voiced then
+{P}HqHeard = l.sound
+Radio_QueueMessage(l.sound, '{P}HqFired')
+{P}HqTrace('line ' .. l.sound .. ' voiced, subtitle only')
+if Foundry_Log then Foundry_Log('hq: ' .. l.sound .. ' voiced, subtitle only') end
+else
 Ui_MessageBoxPrint(l.text)
+if Foundry_Log then Foundry_Log('hq: ' .. (l.sound or 'a line') .. ' text only'
+                                .. (l.sound and ' (no Radio_QueueMessage)' or ', no recording')) end
+end
 -- 0.459: the speaking leader: the camera on them, a clip, the others' eyes
 local h = {P}Hq[{P}HqIn]
 if l.actor and Utility_DoesActorExist(l.actor) then
@@ -8310,14 +8452,33 @@ end
 end
 end
 local t = l.seconds
-if l.sound then
+if l.sound and not voiced then
 -- a voiced line holds for its cue's length (Audio_PlayVoiceoverCB gives it, as retail's banter reads it)
 local _, len = Audio_PlayVoiceoverCB(l.sound, '{P}HqVoiced')
 if not l.fixed and len and len > 0 then t = len + 0.5 end
 end
+-- (voiced: the text's estimate until the radio says the line's length, {P}HqFired)
+if voiced then t = t + 10 end
 {P}HqNextTimer = Event_RelativeTimer('{P}HqNext', 'b', t)
 end
 function {P}HqVoiced() end
+function {P}HqHudBack(why)
+if not {P}HqTalkHud then return end
+{P}HqTalkHud = nil
+if {P}HqHudOff then return end       -- the room's "hide_hud": hidden for the whole visit
+Ui_EnableHud(TRUE)
+if Foundry_Log then Foundry_Log('hq mode: HUD back (' .. why .. ')') end
+end
+-- 0.541: the radio started the line: hold for its length (retail's banter_Fired)
+function {P}HqFired(sMessage, nTime)
+if not {P}HqLines or not {P}HqHeard then return end
+local l = {P}HqLines[{P}HqLine]
+if not l or l.sound ~= {P}HqHeard then return end
+{P}HqHeard = nil
+if l.fixed or not nTime or nTime <= 0 then return end
+if {P}HqNextTimer then Event_CancelEvent({P}HqNextTimer) end
+{P}HqNextTimer = Event_RelativeTimer('{P}HqNext', 'b', nTime + 0.5)
+end
 -- the leaders who watched the last speaker: back to the player
 function {P}HqLookBack()
 if {P}HqRepose then

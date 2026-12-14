@@ -115,6 +115,7 @@ def _library(data):
         data.sound_opts = {}            # 0.540: "bank" or "bank.cue" lower: {"level", "radio_filter"}
         data.sound_level = {}           # 0.540: "bank.cue" lower: the cue's volume byte, levelled (prepare())
         data.sound_prepared = False
+        data.sound_cat = {}             # 0.541: "bank.cue" lower: the category a new cue's json gives
     return data.sound_library
 
 
@@ -150,11 +151,19 @@ def apply(data, folder, result):
             three_d = doc.get("3d")
         except (ValueError, AttributeError):
             raise ValueError(f"{label}: give {{\"like\": \"<a cue of {bank}>\"}} and/or {{\"3d\": true}}") from None
-        if not isinstance(three_d, (bool, type(None))) or set(doc) - {"like", "3d", "level", "radio_filter"}:
+        cat = doc.get("category")
+        if cat is not None and cat not in CATEGORIES:
+            raise ValueError(f"{label}: \"category\" is one of " + ", ".join(CATEGORIES) + " (the game's own: "
+                             "voiceover lines play one at a time; a long sound beside them, as the ambient "
+                             "streams, is sfx_quiet or sfx_loud)")
+        if cat is not None:
+            data.sound_cat[f"{bank}.{j.stem}".lower()] = cat
+        if not isinstance(three_d, (bool, type(None))) or set(doc) - {"like", "3d", "level", "radio_filter",
+                                                                          "category"}:
             raise ValueError(f"{label}: keys are \"like\" (a cue of {bank} to copy), \"3d\" (true: "
                              "a voice line fades with distance from where it's played, as the copied cue; "
                              "false: heard wherever it's played), \"level\" and \"radio_filter\" (see voice.json)")
-        opts = _voice_opts(doc, label, {"like", "3d"})
+        opts = _voice_opts(doc, label, {"like", "3d", "category"})
         if opts:
             data.sound_opts[f"{bank}.{j.stem}".lower()] = opts
         if three_d is not None:
@@ -310,6 +319,7 @@ def prepare(data, result):
             if kind not in voice_of:
                 voice_of[kind] = None if kind == "copy" else _cue_kind(data, lib, bank, kids, body)
             voice = voice_of[kind] if kind == "new" else _cue_kind(data, lib, bank, kids, body)
+            voice = _voice_here(data, full, voice)
             if not _plays_flat(data, bank, full, voice):
                 continue
             opts = dict(data.sound_opts.get(bank, {}))
@@ -519,13 +529,28 @@ def _plays_flat(data, bank, full, voice):
     return voice and bank.lower() not in CROWD_BANKS
 
 
+# 0.541: the sound categories, by their index in a sound record (byte 10):
+# every retail sound's matches its registry entry's "category". Voiceover
+# lines stream from vo.xwb one at a time (Gaza's call to prayer, a son cue,
+# was cut by a strike's radio line); the ambient streams are sfx_quiet/_loud.
+CATEGORIES = {"music": 0, "voiceover": 1, "interface": 2, "sfx_quiet": 4, "sfx_loud": 5, "sfx_very_loud": 6,
+              "sfx_extremely_loud": 7}
+
+
+def _voice_here(data, full, voice):
+    """Whether a new cue is a voice line: the copied entry's category, or
+    its json's "category"."""
+    cat = getattr(data, "sound_cat", {}).get(full.lower())
+    return voice if cat is None else cat == "voiceover"
+
+
 def _is_voice(kids, tag, entry):
     """Whether a registry sound entry is a voice line (category voiceover)."""
     body = next((b for t, b in kids if t == tag and _entry_name(b).lower() == entry.lower()), b"")
     return b"category\0voiceover\0" in body
 
 
-def _copy_entry(kids, tag, old, new, wave=None, also=(), flat=False, volume=None):
+def _copy_entry(kids, tag, old, new, wave=None, also=(), flat=False, volume=None, category=None):
     """A copy of a registry chunk renamed from old to new (and, for a sound,
     playing `wave` = (wave bank, index)); `also`: more (old, new) names in
     it to rename (a cue entry's sound entry). flat (0.530): positional 0 in
@@ -540,6 +565,11 @@ def _copy_entry(kids, tag, old, new, wave=None, also=(), flat=False, volume=None
             return ucfb.pack_chunk(c.tag, b"".join(ser(k, c.tag, edit) for k in c.children))
         if c.tag == b"FLOT" and flat and edit is not _same:
             return ucfb.pack_chunk(c.tag, _flat_flot(c.data, volume))
+        if c.tag == b"STRG" and category and edit is not _same:
+            d = edit(c.data, parent)
+            d = (re.sub(rb"category\x00[^\x00]*\x00", b"category\x00%s\x00" % category.encode(), d)
+                 if b"category\x00" in d else d + b"category\x00%s\x00" % category.encode())
+            return ucfb.pack_chunk(c.tag, d)
         return ucfb.pack_chunk(c.tag, edit(c.data, parent))
 
     def _same(d, p):
@@ -605,13 +635,15 @@ def _add_copy(lib, data, bank, sb, kids, copy_, label, added, new_cues, new_kids
     other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
     # 0.530: a voice line plays flat unless the mod asks for 3D ({"3d": true});
     # 0.531: one in a soldiers' or crowd's chatter bank stays 3D
-    voice = _is_voice(kids, tag, sound_entry)
+    voice = _voice_here(data, full, _is_voice(kids, tag, sound_entry))
     flat = _plays_flat(data, bank, full, voice)
     volume = data.sound_level.get(full.lower()) if flat else None
+    cat = data.sound_cat.get(full.lower())
     # 0.540: a flat one's sound isn't 3D in the bank either (retail: 3D there exactly when positional 1)
-    new_cues.append((name, remap, None, cue.sound, {"flat": flat, "volume": volume}))
+    new_cues.append((name, remap, None, cue.sound, {"flat": flat, "volume": volume,
+                                                     "category": CATEGORIES.get(cat)}))
     new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
-    new_kids.append(_copy_entry(kids, tag, sound_entry, full, reg_map, flat=flat, volume=volume))
+    new_kids.append(_copy_entry(kids, tag, sound_entry, full, reg_map, flat=flat, volume=volume, category=cat))
     data.sound_flat[full.lower()] = "flat" if flat else "3d" if voice else ""
     shared = len(copy_["waves"]) - len(copy_["files"])
     result.changes.append(f"sound {bank}.{name}: {len(copy_['files'])} of {bank}.{cue.name}'s "
@@ -655,12 +687,16 @@ def finish(data, result):
             adds.append((e.format, wave, name, e.flags))
             full = f"{bank}.{name}"
             other = [(sound_entry, full)] if sound_entry.lower() != cue_entry.lower() else []
-            flat = _plays_flat(data, bank, full, voice)
+            here = _voice_here(data, full, voice)
+            flat = _plays_flat(data, bank, full, here)
             volume = data.sound_level.get(full.lower()) if flat else None
-            new_cues.append((name, index, sb.wave_banks.index(wbank), template.sound, {"flat": flat, "volume": volume}))
+            cat = data.sound_cat.get(full.lower())
+            new_cues.append((name, index, sb.wave_banks.index(wbank), template.sound,
+                             {"flat": flat, "volume": volume, "category": CATEGORIES.get(cat)}))
             new_kids.append(_copy_entry(kids, b"xcl_", cue_entry, full, also=other, flat=flat))
-            new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index), flat=flat, volume=volume))
-            data.sound_flat[full.lower()] = "flat" if flat else "3d" if voice else ""
+            new_kids.append(_copy_entry(kids, tag, sound_entry, full, (wbank, index), flat=flat, volume=volume,
+                                        category=cat))
+            data.sound_flat[full.lower()] = "flat" if flat else "3d" if here else ""
             ch, rate, _ = xwb.read_wav(body)
             if (ch, rate) != (e.channels, e.rate):
                 result.warnings.append(f"{label}: converted from {ch} channel{'s' if ch != 1 else ''} at {rate} Hz "

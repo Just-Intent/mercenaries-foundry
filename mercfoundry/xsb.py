@@ -300,6 +300,8 @@ def add_cues(data: bytes, cues) -> bytes:
             rec[11] &= ~THREE_D
         if opts.get("volume") is not None:
             rec[4] = opts["volume"]
+        if opts.get("category") is not None:
+            rec[10] = opts["category"]             # 0.541: its category (sounds.CATEGORIES)
         new_sounds += rec
     body = bytes(out)
     result = bytearray(body[:cue_end] + new_cues + body[cue_end:sound_end] + new_sounds

@@ -940,6 +940,21 @@ def _apply_maps(data, folder, result):
                         result.warnings.append(f"{where}: \"portraits\": {t} is {w}x{h}; the box draws 64x64, "
                                                f"so 128 or 256 square is plenty (big textures cost the game's heap)")
         inside = getattr(data, "new_map_interiors", {}).get(name.lower())
+        # 0.541: the HQ's voiced lines show as the game's subtitles (vo.<cue>), as
+        # voiced radio does: each new cue's text, unless the mod's texts give one.
+        # The speaker's name is the bank's (interface.subtitlename.<bank>, from
+        # the radio lines' "speaker"), the same leader's.
+        voices = missions.line_voices(inside or {}, [c for c in getattr(data, "interior_contracts", [])
+                                                     if c.get("map") == name.lower()])
+        if voices:
+            from .game import game_strings
+            from .text import _set_strings
+            have = {k.lower() for k in game_strings(data)}
+            edits = {f"vo.{cue}": text for cue, text, _ in voices if f"vo.{cue}".lower() not in have}
+            if edits:
+                _set_strings(data, edits)
+            result.changes.append(f"{name}: {len(voices)} voiced HQ line(s) shown as the game's subtitles (vo.<cue>), "
+                                  f"not in the message box ({len(edits)} subtitle text(s) written)")
         clips = missions.chair_clips(inside or {})
         # 0.459: and what the staged lines play (theirs and its contracts' briefings)
         clips = sorted(set(clips) | set(missions.line_clips(inside or {}, [c for c in getattr(data, "interior_contracts", [])

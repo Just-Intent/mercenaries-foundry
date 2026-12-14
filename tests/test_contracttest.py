@@ -138,7 +138,7 @@ class ContractTestTests(unittest.TestCase):
         rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for s in ("foundry1 done", "radio sw.sk30.radio.foundry1", "foundry2: 2 of 2 down", "COMPLETE"):
+        for s in ("foundry1 done", "radio: sw.sk30.radio.foundry1 text only, no recording", "foundry2: 2 of 2 down", "COMPLETE"):
             self.assertIn(s, steps)
         self.assertIn("paid 5,000; mails sw_sk30_initial, sw_sk30_done; unlocked template_support_x", rep.steps[-1])
 
@@ -304,6 +304,15 @@ class ContractTestTests(unittest.TestCase):
                      "foundry2: back in the vehicle", "foundry2 done"):
             self.assertIn(line, steps)
         self.assertLess(steps.index("at the post, filming"), steps.index("filming done"))
+        self.assertNotIn("film: ", steps)                         # left to his own AI: no clip
+        # 0.541: held ("film_free": false): the camera raised by the press table's handle, in game
+        doc["objectives"][1]["film_free"] = False
+        scripts2, world2 = build(doc)
+        world2.strings["sw.sk30.obj.foundry2.foot"] = "Let him out"
+        world2.actors.add("foundry_post_sw_sk30_2")
+        rep2 = self.run_one(scripts2, world2)
+        self.assertEqual(rep2.problems, [])
+        self.assertIn("film: tank1 playing handle ub_upright_aim_stand facing", " | ".join(rep2.steps))
         # its path missing from the build's layers: said
         world.actors.discard("foundry_post_sw_sk30_2")
         rep = self.run_one(scripts, world)
@@ -902,7 +911,7 @@ class RetailMechanicsTests(unittest.TestCase):
                   "+ timer 0:30 + meter doc 100%", "hud: nothing"):      # 0.536: both in the tray, logged
             self.assertIn(s, steps)
         for k in range(1, 7):
-            self.assertIn(f"radio sw.sk30.radio.foundry{k}", steps)
+            self.assertIn(f"radio: sw.sk30.radio.foundry{k} text only, no recording", steps)
         self.assertIn("paid 30,000", rep.steps[-1])          # the fee and the mid-contract payment
 
     def test_drop_drive_watched(self):

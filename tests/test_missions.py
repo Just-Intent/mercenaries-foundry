@@ -1372,7 +1372,7 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         held = dict(doc["objectives"][1], film_free=False)
         hsrc = missions.objectives_script("sw_sk30", dict(doc, objectives=[doc["objectives"][0], held]),
                                           lambda n: [], [], lambda z: None)
-        self.assertIn("wz = 20.00, hold = true, clip = 'all_american_ub_law_upright_aim_idle', veh = 'car'", hsrc)
+        self.assertIn("wz = 20.00, hold = true, clip = 'ub_upright_aim_stand', byhandle = true, veh = 'car'", hsrc)
         with self.assertRaises(ValueError):
             missions.objectives_script("sw_sk30", dict(doc, objectives=[dict(held, film_free="yes")]),
                                        lambda n: [], [], lambda z: None)
@@ -1549,3 +1549,17 @@ class NewMapMissionTests(unittest.TestCase):
         self.assertIn("foundry_isle_Said('running ' .. q .. '_' .. f .. a)", funcs)
         self.assertIn("Utility_WriteStringToScribbleMemory('SkipTo_Map', 'isle')", free)
         self.assertIn("Utility_EraseValueFromScribbleMemory('foundry_play_arc')", free)
+
+
+class HqVoicedLinesTest(unittest.TestCase):
+    def test_voiced_lines_found_for_subtitles(self):
+        """0.541: an HQ's voiced lines show as the game's subtitles, so the build finds them (cue, text, speaker)."""
+        from mercfoundry import missions
+        rows = missions._lines("x", [{"speaker": "Abu Khalil", "text": "It's done, go.", "sound": "par.gz1"},
+                                     {"text": "plain"}, {"text": "No name", "sound": "kan.gz2"}])
+        got = missions.line_voices({"greeting": rows}, [{"briefing": rows}])
+        self.assertEqual(got, [("par.gz1", "It's done, go.", "Abu Khalil"), ("kan.gz2", "No name", None)])
+        lua = missions.interiors_lua("gaza_", {})
+        self.assertIn("Radio_QueueMessage(l.sound, 'gaza_HqFired')", lua)
+        self.assertIn("hq mode: HUD hidden (the leaders speak)", lua)
+        self.assertIn("Ui_MessageBoxPrint(l.text)", lua)          # a line with no recording keeps its text
