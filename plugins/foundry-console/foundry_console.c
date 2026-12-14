@@ -6409,7 +6409,7 @@ static void unseated_poll(double dt)
  * buildings"). While on, every wheeled vehicle within 250 m of the player
  * with someone other than the player in its driver's seat (a traffic car, a
  * contract's driven vehicle) is sampled twice a second: its physics core's
- * velocity against the body's forward axis (actor+0x2C0+0x1C the body, +0x3C
+ * velocity against the body's forward (-z) axis (actor+0x2C0+0x1C the body, +0x3C
  * its core: rotation +0x30, velocity +0x40, as Foundry_KeepUpright reads
  * them). One line, then nothing for that vehicle for 10 s (30 after STUCK),
  * at most 200 a session:
@@ -6609,7 +6609,9 @@ static void traffic_watch_poll(double dt)
         if (!host->read_guest(host->context, actor + 0x2C0u + 0x1Cu, &body, 4) || body < 0x10000u || body >= 0x04000000u ||
             !host->read_guest(host->context, body + 0x3Cu, &core, 4) || core < 0x10000u || core >= 0x04000000u) continue;
         float q[4], v[3], f[3];
-        static const float Z[3] = {0, 0, 1};
+        /* forward is the body's -z (as an actor's: Foundry_Sees; 0.540: +z had every car driving
+         * forward along its lane logged BACKWARD at 180 degrees, Gaza's playtest of 2026-12-13) */
+        static const float Z[3] = {0, 0, -1};
         if (!host->read_guest(host->context, core + 0x30u, q, 16) || !host->read_guest(host->context, core + 0x40u, v, 12)) continue;
         const float qn = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
         if (!(qn > 0.9f && qn < 1.1f)) continue;
