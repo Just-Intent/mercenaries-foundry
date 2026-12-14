@@ -1675,7 +1675,7 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("if foundry_newmap_HqNextTimer then Event_CancelEvent(foundry_newmap_HqNextTimer)", text)
         self.assertIn("foundry_newmap_HqNextTimer = Event_RelativeTimer('foundry_newmap_HqNext', 'b', t)", text)
         # 0.459: a voiced line holds for its cue; the speaker's look and clip
-        self.assertIn("local _, len = Audio_PlayVoiceoverCB(l.sound, 'foundry_newmap_HqVoiced')", text)
+        self.assertIn("local _, n = Audio_PlayVoiceoverCB(l.sound, 'foundry_newmap_HqVoiced')", text)
         self.assertIn("Actor_LookAtActor(o, l.actor)", text)
         self.assertIn("Actor_LookAtActor(o, 'player0')", text)
 
@@ -1764,9 +1764,10 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("exitdelay = 5.0", text)
         self.assertIn("doordist = 3.0", text)
         self.assertIn("Actor_EnableScriptedUse(name, TRUE, prompt, FALSE, dist)", text)
-        # our lines and rings are HUD: hidden only when an interior asks ("hide_hud")
-        self.assertIn("if h and h.hidehud then Ui_EnableHud(FALSE)", text)
-        self.assertIn("hidehud = FALSE", text)
+        # 0.549: the HUD hidden for the whole visit, as retail's briefing rooms
+        # (an interior's "hide_hud": false keeps it)
+        self.assertIn("if h.hidehud and not foundry_newmap_HqHudOff then\nUi_EnableHud(FALSE)", text.replace("\r\n", "\n"))
+        self.assertIn("hidehud = TRUE", text)
         self.assertIn("function foundry_newmap_HqLog()", text)
         self.assertIn("starter = 'allied_second', acceptprompt = 'Accept contract'", text)
         # a hostile faction's guard offers retail's bribe

@@ -1573,10 +1573,12 @@ class HqVoicedLinesTest(unittest.TestCase):
         got = missions.line_voices({"greeting": rows}, [{"briefing": rows}])
         self.assertEqual(got, [("par.gz1", "It's done, go.", "Abu Khalil"), ("kan.gz2", "No name", None)])
         lua = missions.interiors_lua("gaza_", {})
-        self.assertIn("Radio_QueueMessage(l.sound, 'gaza_HqFired')", lua)
-        self.assertIn("hq mode: HUD hidden (the leaders speak)", lua)
+        # 0.549: voiced lines as retail's briefing rooms play theirs, not the radio
+        self.assertIn("local _, n = Audio_PlayVoiceoverCB(l.sound, 'gaza_HqVoiced')", lua)
+        self.assertNotIn("Radio_QueueMessage(l.sound", lua)
+        self.assertIn("hq mode: HUD hidden on entry (", lua)
         # 0.546: each line's log names the moment it plays for
-        self.assertIn("Foundry_Log('hq ' .. tostring(gaza_HqIn) .. ' ' .. gaza_HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only')", lua)
+        self.assertIn("Foundry_Log('hq ' .. tostring(gaza_HqIn) .. ' ' .. gaza_HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only (voiceover, '", lua)
         for moment in ("'briefing ' .. c.id", "'idle'", "'nag ' .. gaza_HqNagN", "'deck greeting ' .. g.card",
                        "'greeting (first visit)'", "(att == 3 and 'friendly' or att == 2 and 'neutral' or 'unfriendly')"):
             self.assertIn(moment, lua)

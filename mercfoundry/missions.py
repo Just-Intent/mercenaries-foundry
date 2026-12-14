@@ -7265,7 +7265,7 @@ def interiors(where, map_name, doc):
                                 if moods.get(m)},
                   "deck_greetings": deck_greetings,
                   "nags":_lines(f"{w} nags", i.get("nags")),
-                  "ambience": str(ambience) if ambience else None, "hide_hud": bool(i.get("hide_hud")),
+                  "ambience": str(ambience) if ambience else None, "hide_hud": i.get("hide_hud", True) is not False,
                   "atmosphere": str(atmosphere) if atmosphere else None,
                   "poses": {str(a): c for a, c in poses.items()},
                   "banter": list(banter), "guard_moods": bool(guard_moods), "respawn": respawn,
@@ -8248,6 +8248,15 @@ end
 function {P}HqInside()
 local h = {P}Hq[{P}HqIn]
 {P}HqTrace('inside')
+-- 0.549: the HUD (minimap, gauges) hidden for the whole visit, as retail's
+-- briefing rooms (Ui_EnableHud(FALSE) on entry, back in Briefing_Exit);
+-- {P}HqRelease brings it back however the player leaves. A room's
+-- "hide_hud": false keeps it.
+if h.hidehud and not {P}HqHudOff then
+Ui_EnableHud(FALSE)
+{P}HqHudOff = 1
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden on entry (' .. {P}HqIn .. ')') end
+end
 if h.chair and h.chair.auto then
 -- by the chair, to be seated at once (retail's AutoInteractWithChair)
 Actor_SetPosition('player0', h.chair.x, h.chair.y, h.chair.z)
@@ -8541,19 +8550,22 @@ if not l then
 if {P}HqDone then {P}HqDone() end
 return
 end
--- 0.541: a voiced line is the game's subtitle (Radio_QueueMessage, as
--- retail's banter: vo.<cue>, the player's subtitle setting decides), not the
--- message box; a line with no recording keeps its text there
-local voiced = l.sound and Radio_QueueMessage
+-- 0.549: a voiced line plays as retail's briefing rooms play their
+-- leaders (Audio_PlayVoiceover): its subtitle is the game's (vo.<cue>, as the
+-- player's subtitle setting has it), with no message box and not through
+-- the radio (0.541-0.548: Radio_QueueMessage drew the radio's own text at
+-- the top of the screen). A line with no recording keeps its text there.
+local voiced = l.sound
+local len = nil
 if voiced then
-{P}HqHeard = l.sound
-Radio_QueueMessage(l.sound, '{P}HqFired')
+local _, n = Audio_PlayVoiceoverCB(l.sound, '{P}HqVoiced')
+len = n
 {P}HqTrace('line ' .. l.sound .. ' voiced, subtitle only')
-if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only') end
+if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only (voiceover, '
+                                .. (len and len > 0 and (tostring(len) .. ' s') or 'length unknown') .. ')') end
 else
 Ui_MessageBoxPrint(l.text)
-if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. (l.sound or 'a line') .. ' text only'
-                                .. (l.sound and ' (no Radio_QueueMessage)' or ', no recording')) end
+if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': a line text only, no recording') end
 end
 -- 0.459: the speaking leader: the camera on them, a clip, the others' eyes
 local h = {P}Hq[{P}HqIn]
@@ -8574,13 +8586,8 @@ end
 end
 end
 local t = l.seconds
-if l.sound and not voiced then
 -- a voiced line holds for its cue's length (Audio_PlayVoiceoverCB gives it, as retail's banter reads it)
-local _, len = Audio_PlayVoiceoverCB(l.sound, '{P}HqVoiced')
-if not l.fixed and len and len > 0 then t = len + 0.5 end
-end
--- (voiced: the text's estimate until the radio says the line's length, {P}HqFired)
-if voiced then t = t + 10 end
+if voiced and not l.fixed and len and len > 0 then t = len + 0.5 end
 {P}HqNextTimer = Event_RelativeTimer('{P}HqNext', 'b', t)
 end
 function {P}HqVoiced() end
