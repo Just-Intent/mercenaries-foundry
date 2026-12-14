@@ -8121,6 +8121,23 @@ if Foundry_HqMode then Foundry_HqMode(TRUE) end
 local h = {P}HqIn and {P}Hq[{P}HqIn]
 Audio_StopMusic()
 if h and h.amb then Briefing_SetAmbientSoundCue(h.amb, 30, 40) {P}HqAmbOn = 1 end
+-- 0.552: the world outside quietened, as retail's intro cinematic does while
+-- its own ambience plays (Audio_SetCinematicDuckQuiet); and the sounds the
+-- scripts play that are still on (Gaza's call to prayer) stopped: the room
+-- is on the map, so the city's emitters and sounds carried in
+local said = {{}}
+if Audio_SetCinematicDuckQuiet then Audio_SetCinematicDuckQuiet(1) {P}HqDucked = 1 end
+if tFoundrySounds and Audio_SoundIsPlaying and Audio_StopSound then
+for hs, cue in pairs(tFoundrySounds) do
+if Audio_SoundIsPlaying(hs) then Audio_StopSound(hs) table.insert(said, cue) end
+tFoundrySounds[hs] = nil
+end
+end
+if Foundry_Log then
+Foundry_Log('hq mode: outside sound ' .. ({P}HqDucked and 'ducked (Audio_SetCinematicDuckQuiet)' or 'NOT ducked (no Audio_SetCinematicDuckQuiet)')
+  .. ', room ambience ' .. tostring(h and h.amb or 'none')
+  .. (table.getn(said) > 0 and ('; stopped ' .. table.concat(said, ', ')) or '; no script sound playing'))
+end
 if h and h.hidehud then Ui_EnableHud(FALSE) {P}HqHudOff = 1 end
 -- 0.459: the room's atmosphere preset (its AmbientRGB: retail's rooms 80, 80, 80), as retail's briefing
 if h and h.atmos then Mission_EnableAtmosphere(h.atmos, TRUE) {P}HqAtmosOn = h.atmos end
@@ -8292,6 +8309,11 @@ function {P}HqRelease()
 {P}HqCamOff()
 {P}HqNagStop()
 if {P}HqAmbOn then Briefing_SetAmbientSoundCue('', 0, 0) {P}HqAmbOn = nil end
+if {P}HqDucked then
+Audio_SetCinematicDuckQuiet(0)
+{P}HqDucked = nil
+if Foundry_Log then Foundry_Log('hq mode: outside sound back') end
+end
 -- the world's weather back (the preset's own light with it)
 if {P}HqAtmosOn then Mission_EnableAtmosphere({P}HqAtmosOn, FALSE) {P}HqAtmosOn = nil end
 if {P}HqPosed then for a, c in {P}HqPosed do if Utility_DoesActorExist(a) then Actor_StopAnimation(a) end end {P}HqPosed = nil end
@@ -8353,6 +8375,13 @@ Ui_EnableHud(FALSE)
 {P}HqHudOff = 1
 if Foundry_Log then Foundry_Log('hq mode: HUD hidden on entry (' .. {P}HqIn .. ')') end
 end
+-- 0.552: held off while the player is inside (the 0.551 playtest still saw
+-- it: the fade-in, the camera or the game's own code may turn it on again;
+-- the game has no call to ask, so it's hidden again each half second)
+if {P}HqHudOff and not {P}HqHudHeld then
+{P}HqHudHeld = 1
+Event_RelativeTimer('{P}HqHudHold', 'b', 0.5)
+end
 if h.chair and h.chair.auto then
 -- by the chair, to be seated at once (retail's AutoInteractWithChair)
 Actor_SetPosition('player0', h.chair.x, h.chair.y, h.chair.z)
@@ -8370,9 +8399,26 @@ end
 {P}HqCam(h.leaders[1])
 Event_RelativeTimer('{P}HqLit', 'b', 0.5)
 end
+function {P}HqHudHold()
+if not {P}HqIn or not {P}HqHudOff then
+{P}HqHudHeld = nil
+return
+end
+Ui_EnableHud(FALSE)
+if {P}HqHudHeld == 1 then
+{P}HqHudHeld = 2
+if Foundry_Log then Foundry_Log('hq mode: HUD held off in the HQ (hidden again every 0.5 s until the player leaves)') end
+end
+Event_RelativeTimer('{P}HqHudHold', 'b', 0.5)
+end
 function {P}HqLit()
 local h = {P}Hq[{P}HqIn]
 Cinematic_FadeIn(0.5)
+-- 0.552: the fade-in may bring the HUD back: hidden again after it
+if {P}HqHudOff then
+Ui_EnableHud(FALSE)
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden again after the fade-in') end
+end
 {P}HqDump('entered')
 {P}HqDumpN = 0
 {P}HqDumpTag = nil

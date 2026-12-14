@@ -1577,6 +1577,11 @@ class HqVoicedLinesTest(unittest.TestCase):
         self.assertIn("local _, n = Audio_PlayVoiceoverCB(l.sound, 'gaza_HqVoiced')", lua)
         self.assertNotIn("Radio_QueueMessage(l.sound", lua)
         self.assertIn("hq mode: HUD hidden on entry (", lua)
+        # 0.552: held off while inside, again after the fade-in; the outside ducked
+        self.assertIn("function gaza_HqHudHold()", lua)
+        self.assertIn("hq mode: HUD hidden again after the fade-in", lua)
+        self.assertIn("if Audio_SetCinematicDuckQuiet then Audio_SetCinematicDuckQuiet(1) gaza_HqDucked = 1 end", lua)
+        self.assertIn("Audio_SetCinematicDuckQuiet(0)", lua)
         # 0.546: each line's log names the moment it plays for
         self.assertIn("Foundry_Log('hq ' .. tostring(gaza_HqIn) .. ' ' .. gaza_HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only (voiceover, '", lua)
         for moment in ("'briefing ' .. c.id", "'idle'", "'nag ' .. gaza_HqNagN", "'deck greeting ' .. g.card",
