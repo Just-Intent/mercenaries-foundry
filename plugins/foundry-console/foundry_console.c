@@ -5885,7 +5885,12 @@ static int MERC_PLUGIN_CALL cmd_fly_loop(void *ud, uint32_t L)
  * as retail's sw_mafia5), its getting out logged with where; max_wait > 0:
  * removed that many seconds on even in sight or near (never while it rides
  * with the player: kicked out first). Gaza's The Informants: the delivered
- * officer stayed seated and was removed 5,840 m on. */
+ * officer stayed seated and was removed 5,840 m on.
+ * 0.544: max_wait counts while it rides with the player too (Gaza's PIJ 1:
+ * the officer stayed in the player's vehicle after COMPLETE, four reports):
+ * past it, or after 8 tries with no max_wait, its orders are cleared, it's
+ * kicked out and removed seated or not, each call's answer logged; it stays
+ * queued until it's gone. */
 #define UNSEEN_MAX 64
 typedef struct { char name[48]; float near_, far_, max_wait; char why[96]; double logged, waited, riding; int told, out; } Unseen;
 static Unseen unseen[UNSEEN_MAX];
@@ -5973,11 +5978,18 @@ static void unseen_poll(double dt)
             "local pv = I(Utility_GetActorsVehicle('player0')) "
             "if pv == I(Utility_GetActor(n)) then return 'wait|the player is in it' end "
             "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then "
+            /* 0.544: past max_wait (or 8 tries with none), still aboard: his
+             * orders cleared, kicked out, and removed seated or not; what each
+             * call gave is logged, and he stays queued until he's gone */
+            "if %d == 1 then local v = Utility_GetActorsVehicle(n) Ai_CommandClearAll(n) "
+            "local k = ActorVehicle_KickoutPassenger and ActorVehicle_KickoutPassenger(v, n) "
+            "local still = I(Utility_GetActorsVehicle(n)) == pv Objective_Remove(n) Actor_Remove(n) "
+            "return 'hard|' .. tostring(k) .. '|' .. tostring(still) .. '|' .. tostring(Utility_DoesActorExist(n)) end "
             /* 0.526, 0.535: riding with the player: told to get out every 2 s,
-             * at once (Ai_Command), then kicked out too */
-            "if %d == 1 then local v = Utility_GetActorsVehicle(n) Ai_CommandClearAll(n) Ai_Command(n, 'Exit', 'hiPri') "
-            "if %d == 1 and ActorVehicle_KickoutPassenger then ActorVehicle_KickoutPassenger(v, n) end "
-            "local s = Actor_GetVelocity and Actor_GetVelocity(v) return 'ride|told to get out|' .. tostring(s) end "
+             * at once (Ai_Command), then kicked out too (0.544: their answers logged) */
+            "if %d == 1 then local v = Utility_GetActorsVehicle(n) Ai_CommandClearAll(n) local e = Ai_Command(n, 'Exit', 'hiPri') "
+            "local k = 'not tried' if %d == 1 and ActorVehicle_KickoutPassenger then k = ActorVehicle_KickoutPassenger(v, n) end "
+            "local s = Actor_GetVelocity and Actor_GetVelocity(v) return 'ride|told to get out|' .. tostring(s) .. '|' .. tostring(e) .. '|' .. tostring(k) end "
             "return 'ride|it rides with the player' end "
             "local x, y, z = Actor_GetPosition(n) local px, py, pz = Actor_GetPosition('player0') "
             "local dd = (x - px) * (x - px) + (z - pz) * (z - pz) "
@@ -5986,7 +5998,8 @@ static void unseen_poll(double dt)
             "if dd < %.0f then return 'near|' .. dd end "
             "if dd < %.0f and Foundry_Sees('player0', n, %.0f, 140, 0, 1) then return 'seen|' .. dd end "
             "Objective_Remove(n) Actor_Remove(n) return 'removed|' .. dd",
-            u->name, u->riding >= 2.0 ? 1 : 0, u->told >= 1 ? 1 : 0, (u->told && !u->out) ? 1 : 0, late,
+            u->name, (late || (u->max_wait <= 0 && u->told >= 8)) ? 1 : 0,
+            u->riding >= 2.0 ? 1 : 0, u->told >= 1 ? 1 : 0, (u->told && !u->out) ? 1 : 0, late,
             u->near_ * u->near_, u->far_ * u->far_, u->far_);
         int st = lua_line_any(lua, res, sizeof(res));
         char why[96];
@@ -5999,8 +6012,12 @@ static void unseen_poll(double dt)
             if (!strncmp(res + 5, "told to get out", 15)) {
                 u->told++;
                 const char *sp = strchr(res + 5, '|');
-                snprintf(why, sizeof(why), "still aboard (try %d%s, vehicle speed %.6s m/s)", u->told,
-                         u->told > 1 ? ": Exit and kicked out" : ": Exit", sp ? sp + 1 : "?");
+                const char *ep = sp ? strchr(sp + 1, '|') : NULL, *kp = ep ? strchr(ep + 1, '|') : NULL;
+                char spd[16] = "?", ex[16] = "?";
+                if (sp) snprintf(spd, sizeof(spd), "%.*s", (int)(ep ? ep - sp - 1 : 6), sp + 1);
+                if (ep) snprintf(ex, sizeof(ex), "%.*s", (int)(kp ? kp - ep - 1 : 8), ep + 1);
+                snprintf(why, sizeof(why), "still aboard (try %d: Exit gave %s, kick gave %.12s, vehicle speed %.6s m/s)",
+                         u->told, ex, kp ? kp + 1 : "?", spd);
                 u->riding = 0.5;                          /* again in 2 s if it stays */
                 u->logged = 15;                           /* each try logged */
             } else {
@@ -6011,6 +6028,17 @@ static void unseen_poll(double dt)
         else if (!strncmp(res, "near|", 5)) snprintf(why, sizeof(why), "the player within %.0f m (%.0f m)", u->near_, m);
         else if (!strncmp(res, "seen|", 5)) snprintf(why, sizeof(why), "in the player's sight, %.0f m", m);
         else if (!strncmp(res, "removed|", 8) || !strncmp(res, "late|", 5)) why[0] = 0;
+        else if (!strncmp(res, "hard|", 5)) {
+            /* 0.544: kicked and removed while still riding with the player */
+            const char *a = res + 5, *b = strchr(a, '|'), *c2 = b ? strchr(b + 1, '|') : NULL;
+            snprintf(line, sizeof(line), "remove: %s still aboard the player's vehicle %.0f s after COMPLETE (%d tries): "
+                     "kick gave %.*s, %s after it; Actor_Remove: %s",
+                     u->name, u->waited, u->told, (int)(b ? b - a : 8), a,
+                     b && !strncmp(b + 1, "true", 4) ? "still seated" : "out of the seat",
+                     c2 && !strncmp(c2 + 1, "false", 5) ? "gone" : "REFUSED, he's still there (tried again in a second)");
+            host->log(host->context, line);
+            snprintf(why, sizeof(why), "removed from the player's vehicle");
+        }
         else if (!strncmp(res, "out|", 4)) {
             /* 0.535: out of the player's vehicle at last */
             const char *xs = strchr(res + 4, '|'), *zs = xs ? strchr(xs + 1, '|') : NULL;
@@ -6022,7 +6050,8 @@ static void unseen_poll(double dt)
         }
         else snprintf(why, sizeof(why), "can't check: %.80s", res);
         if (strncmp(res, "ride|", 5)) u->riding = 0;
-        int done = !strncmp(res, "removed|", 8) || !strncmp(res, "late|", 5) || !strcmp(res, "gone");
+        int done = !strncmp(res, "removed|", 8) || !strncmp(res, "late|", 5) || !strcmp(res, "gone") ||
+                   (!strncmp(res, "hard|", 5) && strlen(res) >= 6 && !strcmp(res + strlen(res) - 6, "|false"));
         if (done) {
             if (!strcmp(res, "gone")) snprintf(line, sizeof(line), "remove: %s already gone", u->name);
             else if (!strncmp(res, "late|", 5))
