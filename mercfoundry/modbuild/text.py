@@ -417,6 +417,15 @@ def _write_map_cues(data, result):
         for i in range(0, len(pairs), CUES_PER_CALL):
             chunk = " ".join(f"{name_hash(a):08x}:{name_hash(b):08x}" for a, b in pairs[i:i + CUES_PER_CALL])
             calls.append(f"Foundry_MapCues({missions._lua(chunk)}){nl}")
+        # 0.546: the cues' names, for the plugin's log ("aso.541336aso played as
+        # aso.gz541336aso"); a plugin without Foundry_MapCueNames logs hashes
+        names = {}
+        for a, b in pairs:
+            names.setdefault(name_hash(a), a)
+            names.setdefault(name_hash(b), b)
+        rows = [f"{h:08x}={n}" for h, n in sorted(names.items())]
+        for i in range(0, len(rows), CUES_PER_CALL):
+            calls.append(f"if Foundry_MapCueNames then Foundry_MapCueNames({missions._lua(' '.join(rows[i:i + CUES_PER_CALL]))}) end{nl}")
         call = f"if Foundry_MapCues then{nl}" + "".join(calls) + f"end{nl}"
         data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
         banks = sorted({a.partition(".")[0].lower() for a, _ in pairs})

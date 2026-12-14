@@ -1663,7 +1663,7 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("local bQuiet = foundry_HqFinished(f)", text)
         self.assertIn("Objective_Remove(h.guard)\nfoundry_newmap_HqUnuse(h.guard)", text)
         # one greeting per visit, then the briefing; a new set of lines stops the one playing
-        self.assertIn("foundry_newmap_HqSay(h.greeting, foundry_newmap_HqOffer)", text)
+        self.assertIn("foundry_newmap_HqSay(h.greeting, foundry_newmap_HqOffer, 'greeting (first visit)')", text)
         self.assertIn("if foundry_newmap_HqNextTimer then Event_CancelEvent(foundry_newmap_HqNextTimer)", text)
         self.assertIn("foundry_newmap_HqNextTimer = Event_RelativeTimer('foundry_newmap_HqNext', 'b', t)", text)
         # 0.459: a voiced line holds for its cue; the speaker's look and clip
@@ -1692,6 +1692,24 @@ class MapScriptTests(unittest.TestCase):
             d = {"interiors": {"allies": dict(doc["interiors"]["allies"], **bad)}}
             with self.assertRaises(ValueError):
                 missions.interiors("maps/newmap.json", "newmap", d)
+
+    def test_hq_guard_fights_during_a_contract(self):
+        """0.545: a guard with "fights" keeps its template's hostile range while its contract runs."""
+        from mercfoundry import luacheck, missions
+        base = {"guard": {"position": [10, 0, 20], "heading": 90}, "room": {"position": [500, -50, 500], "heading": 180},
+                "exit": {"object": "allied_door"}, "leaders": ["allied_chief"]}
+        for fights, row in ((False, "gfights = FALSE"), (True, "gfights = TRUE"),
+                            (["sw_mafia20"], "gfights = { ['sw_mafia20'] = true }")):
+            doc = {"interiors": {"allies": dict(base, guard=dict(base["guard"], fights=fights))}}
+            text = modbuild.map_script("newmap", {}, [], inside=missions.interiors("maps/newmap.json", "newmap", doc))
+            self.assertEqual(luacheck.check(text), [])
+            self.assertIn(row, text)
+            self.assertIn("foundry_newmap_HqRules(h.guard, not h.gsafe, h.gfights)", text)
+            self.assertIn("' fights during ' .. c", text)
+        for bad in ("yes", [], [1]):
+            doc = {"interiors": {"allies": dict(base, guard=dict(base["guard"], fights=bad))}}
+            with self.assertRaises(ValueError):
+                missions.interiors("maps/newmap.json", "newmap", doc)
 
     def test_interior_contract_in_free_roam(self):
         from mercfoundry import luacheck, missions

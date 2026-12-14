@@ -4631,6 +4631,25 @@ static void push_number(uint32_t L, double v);
 #define MAPCUE_SLOTS 8192                       /* a power of two, over 2 x MAPCUE_MAX */
 static uint32_t mapcue_from[MAPCUE_SLOTS], mapcue_to[MAPCUE_SLOTS];
 static unsigned mapcue_count, mapcue_used, mapcue_logged;
+/* 0.546: each swap logged once (up to MAPCUE_SAID), by name where the build
+ * gave the names (Foundry_MapCueNames, "<hash>=<name> ..."): a pool of
+ * names keyed by hash, open addressing */
+#define MAPCUE_SAID 300
+#define CUENAME_SLOTS 16384
+#define CUENAME_POOL (256 * 1024)
+static unsigned char mapcue_said[MAPCUE_SLOTS];
+static unsigned mapcue_said_count;
+static uint32_t cuename_hash[CUENAME_SLOTS], cuename_at[CUENAME_SLOTS];
+static char cuename_pool[CUENAME_POOL];
+static unsigned cuename_used;
+static const char *cue_name(uint32_t h)
+{
+    for (uint32_t i = (h * 2654435761u) >> 18, n = 0; n < CUENAME_SLOTS; n++, i = (i + 1) & (CUENAME_SLOTS - 1)) {
+        if (!cuename_hash[i]) return NULL;
+        if (cuename_hash[i] == h) return cuename_pool + cuename_at[i];
+    }
+    return NULL;
+}
 
 static uint32_t *mapcue_slot(uint32_t from)
 {
@@ -4662,9 +4681,17 @@ static void MERC_PLUGIN_CALL findcue_before(void *ud, MercHookContext *c)
     if (!at || !*at) return;
     uint32_t to = mapcue_to[at - mapcue_from];
     host->write_guest(host->context, c->esp + 4, &to, 4);
-    if (mapcue_used++ < 5 || !mapcue_logged) {
-        char line[96];
-        snprintf(line, sizeof(line), "map cues: %08x played as %08x", hash, to);
+    mapcue_used++;
+    unsigned char *said = &mapcue_said[at - mapcue_from];
+    if (!*said && mapcue_said_count < MAPCUE_SAID) {
+        *said = 1;
+        mapcue_said_count++;
+        char line[200], a[24], b[24];
+        const char *na = cue_name(hash), *nb = cue_name(to);
+        if (!na) { snprintf(a, sizeof(a), "%08x", hash); na = a; }
+        if (!nb) { snprintf(b, sizeof(b), "%08x", to); nb = b; }
+        snprintf(line, sizeof(line), "map cues: %s played as %s%s", na, nb,
+                 mapcue_said_count == MAPCUE_SAID ? " (the last swap logged; the rest play unlogged)" : "");
         host->log(host->context, line);
         mapcue_logged = 1;
     }
@@ -4678,7 +4705,9 @@ static void mapcue_forget(void)
         host->log(host->context, line);
     }
     memset(mapcue_from, 0, sizeof(mapcue_from));
-    mapcue_count = mapcue_used = mapcue_logged = 0;
+    memset(mapcue_said, 0, sizeof(mapcue_said));
+    memset(cuename_hash, 0, sizeof(cuename_hash));
+    mapcue_count = mapcue_used = mapcue_logged = mapcue_said_count = cuename_used = 0;
 }
 
 static int MERC_PLUGIN_CALL cmd_map_cues(void *ud, uint32_t L)
@@ -4716,6 +4745,42 @@ static int MERC_PLUGIN_CALL cmd_map_cues(void *ud, uint32_t L)
         snprintf(line, sizeof(line), "map cues: %u of them play cues the game's cue table hasn't got (e.g. %08x): "
                  "those play nothing", unknown, first_unknown);
         host->log(host->context, line);
+    }
+    push_number(L, (double)taken);
+    return 1;
+}
+
+/* Foundry_MapCueNames(text) (0.546): "<hash>=<name> ..." for the map cues'
+ * log lines; forgotten with the swaps. Returns how many it took. */
+static int MERC_PLUGIN_CALL cmd_map_cue_names(void *ud, uint32_t L)
+{
+    (void)ud;
+    static char text[16384];
+    unsigned taken = 0;
+    if (!lua_arg_text(L, 1, text, sizeof(text))) return 0;
+    for (char *p = text; *p;) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        char *end;
+        unsigned long h = strtoul(p, &end, 16);
+        if (*end != '=') { while (*p && *p != ' ') p++; continue; }
+        char *nm = end + 1, *stop = nm;
+        while (*stop && *stop != ' ') stop++;
+        size_t len = (size_t)(stop - nm);
+        p = stop;
+        if (!h || !len || len > 63 || cuename_used + len + 1 > CUENAME_POOL) continue;
+        for (uint32_t i = ((uint32_t)h * 2654435761u) >> 18, n = 0; n < CUENAME_SLOTS; n++, i = (i + 1) & (CUENAME_SLOTS - 1)) {
+            if (cuename_hash[i] == (uint32_t)h) break;
+            if (!cuename_hash[i]) {
+                cuename_hash[i] = (uint32_t)h;
+                cuename_at[i] = cuename_used;
+                memcpy(cuename_pool + cuename_used, nm, len);
+                cuename_pool[cuename_used + len] = 0;
+                cuename_used += (unsigned)len + 1;
+                taken++;
+                break;
+            }
+        }
     }
     push_number(L, (double)taken);
     return 1;
@@ -5890,7 +5955,11 @@ static int MERC_PLUGIN_CALL cmd_fly_loop(void *ud, uint32_t L)
  * the officer stayed in the player's vehicle after COMPLETE, four reports):
  * past it, or after 8 tries with no max_wait, its orders are cleared, it's
  * kicked out and removed seated or not, each call's answer logged; it stays
- * queued until it's gone. */
+ * queued until it's gone.
+ * 0.546: the PIJ 1 officer was no passenger but the player's carried captive
+ * (on his back, and in the vehicle in the carrier's seat): before a forced
+ * remove one is let go of (captive_release), logged "captive: <name>
+ * released from player0 (in vehicle | on foot), to be removed". */
 #define UNSEEN_MAX 64
 typedef struct { char name[48]; float near_, far_, max_wait; char why[96]; double logged, waited, riding; int told, out; } Unseen;
 static Unseen unseen[UNSEEN_MAX];
@@ -5939,6 +6008,59 @@ static int MERC_PLUGIN_CALL cmd_remove_unseen(void *ud, uint32_t L)
     return 1;
 }
 
+/* 0.546: a captive the player carries, let go of before he's removed (Gaza's
+ * PIJ 1: the delivered officer, carried on the player's back, rode along in
+ * the player's vehicle after COMPLETE and was only removed once dropped).
+ * Read from the game (0.546 study): the carrier's +0x79C is the actor he
+ * carries (0x52DC0 sets it, 0x4FEB0 clears it); his carry state is at +0x760
+ * (+0x738 picking up, +0x748 dropping). On foot: ReleaseCarried, 0x4FEB0
+ * (thiscall, the carrier, no arguments: the game's own call when the carrier
+ * dies or gets into a vehicle; the captive stays where he is). In a vehicle
+ * the carrier's +0x79C is 0 and the captive sits in the carrier's seat
+ * record (the carrier's +0x768): seat +0xC0 is the captive and his own +0x768
+ * the same record; 0x1645D0 (thiscall, the seat, no arguments) takes him out
+ * of it, as the game's Remove (0x56670) does first. Returns 1 if he was
+ * carried and is let go of, logged. */
+static int captive_release(const char *name, char *how, size_t hsize)
+{
+    MercGuestCall c;
+    uint32_t hash = hash_name(name), actor = 0, player = find_player(), carried = 0, state = 0, seat = 0, rider = 0, back = 0;
+    snprintf(how, hsize, "not carried");
+    if (!hash || !player || !guest(MF_FN_World_FindActorByName, 0, 1, &hash, &c) || !(actor = c.eax) ||
+        actor < 0x10000u || actor >= 0x04000000u)
+        return 0;
+    host->read_guest(host->context, player + 0x79Cu, &carried, 4);
+    if (carried == actor) {
+        host->read_guest(host->context, player + 0x760u, &state, 4);
+        if (state == player + 0x738u || state == player + 0x748u) {
+            snprintf(how, hsize, "carried on foot, %s under way: waited for", state == player + 0x738u ? "the pick-up" : "a drop");
+            return 0;
+        }
+        if (!guest(0x0004FEB0u, player, 0, NULL, &c)) {
+            snprintf(how, hsize, "carried on foot, the release (0x4FEB0) refused: %.60s", c.error);
+            return 0;
+        }
+        host->read_guest(host->context, player + 0x79Cu, &carried, 4);
+        snprintf(how, hsize, "released from player0 (on foot)%s", carried == actor ? ", BUT still carried" : "");
+        return carried != actor;
+    }
+    host->read_guest(host->context, player + 0x768u, &seat, 4);
+    if (seat >= 0x10000u && seat < 0x04000000u) {
+        host->read_guest(host->context, seat + 0xC0u, &rider, 4);
+        host->read_guest(host->context, actor + 0x768u, &back, 4);
+        if (rider == actor && back == seat) {
+            if (!guest(0x001645D0u, seat, 0, NULL, &c)) {
+                snprintf(how, hsize, "carried in the vehicle, the release (0x1645D0) refused: %.60s", c.error);
+                return 0;
+            }
+            host->read_guest(host->context, seat + 0xC0u, &rider, 4);
+            snprintf(how, hsize, "released from player0 (in vehicle)%s", rider == actor ? ", BUT still in the seat" : "");
+            return rider != actor;
+        }
+    }
+    return 0;
+}
+
 /* a line of Lua in the newest script still loaded */
 static int lua_line_any(const char *line, char *result, size_t rsize)
 {
@@ -5972,6 +6094,17 @@ static void unseen_poll(double dt)
         Unseen *u = &unseen[i];
         char lua[2000], res[256], line[300];
         int late = u->max_wait > 0 && u->waited >= u->max_wait;
+        /* 0.546: a forced remove due (max_wait, or 8 tries with none): a
+         * captive the player carries (on foot or into a vehicle) let go of
+         * first, so the remove below takes him */
+        if (late || (u->max_wait <= 0 && u->told >= 8)) {
+            char how[128];
+            int let = captive_release(u->name, how, sizeof(how));
+            if (let || strcmp(how, "not carried")) {
+                snprintf(line, sizeof(line), "captive: %s %s%s", u->name, how, let ? ", to be removed" : "");
+                host->log(host->context, line);
+            }
+        }
         snprintf(lua, sizeof(lua),
             "local n = '%s' if not Utility_DoesActorExist(n) then return 'gone' end "
             "local I = Utility_GetActorAsInt local p = I(Utility_GetActor('player0')) "
@@ -7699,6 +7832,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_HqMode", cmd_hq_mode, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapTemplate", cmd_map_template, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCues", cmd_map_cues, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_MapCueNames", cmd_map_cue_names, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCaptives", cmd_map_captives, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopUrl", cmd_shop_url, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapFines", cmd_map_fines, NULL) ||

@@ -1153,9 +1153,9 @@ end
 end
 -- an attack on this squad that found nobody left goes on (0.517)
 for i, o in ipairs(tFoundryOrders or {}) do
-if o.foesquad == r.key and o.given and not o.pending and not o.hunting and o.act == 'attack' then
+if (o.foesquad == r.key or (o.fkeys and o.fkeys[r.key])) and o.given and not o.pending and not o.hunting and o.act == 'attack' then
 o.hunting, o.cur, o.how = true, nil, nil
-foundry_Note('attack: ' .. o.foesquad .. ' has someone again, the attack goes on')
+foundry_Note('attack: ' .. r.key .. ' has someone again, the attack goes on')
 if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
 end
 end
@@ -2392,22 +2392,31 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                     raise ValueError(f"{what}: \"target\" is the actor to attack (default player0)")
                 row += f", target = {_lua_str(target)}"
             elif o.get("target_squad") is not None:
-                ts = str(o["target_squad"])
-                tenc, _, tsq = ts.rpartition(":")
-                if not tenc or not tsq:
-                    raise ValueError(f"{what}: \"target_squad\" is \"encounter:squad\"")
-                row += f", foesquad = {_lua_str(ts)}, foes = {_roster_expr([], [ts], squad_members)}"
-                fwave = wave_of.get((tenc.lower(), tsq.lower()))
-                if fwave:
-                    row += f", fwave = {_lua_str(fwave[1])}"
+                # 0.545: a list too (one pick order over every wave of attackers)
+                tss = o["target_squad"] if isinstance(o["target_squad"], list) else [o["target_squad"]]
+                waves = []
+                for ts in tss:
+                    tenc, _, tsq = str(ts).rpartition(":")
+                    if not isinstance(ts, str) or not tenc or not tsq:
+                        raise ValueError(f"{what}: \"target_squad\" is \"encounter:squad\" or a list of them")
+                    fwave = wave_of.get((tenc.lower(), tsq.lower()))
+                    waves.append(fwave[1] if fwave else None)
+                if not tss:
+                    raise ValueError(f"{what}: \"target_squad\" is \"encounter:squad\" or a list of them")
+                row += (f", foesquad = {_lua_str(', '.join(tss))}, fkeys = {{ {', '.join(f'[{_lua_str(t)}] = true' for t in tss)} }}, "
+                        f"foes = {_roster_expr([], [str(t) for t in tss], squad_members)}")
+                # waiting for the attackers to arrive: every squad a wave, none up yet
+                if all(waves):
+                    row += f", fwave = {{ {', '.join(_lua_str(w) for w in dict.fromkeys(waves))} }}"
             # 0.515: "pick": "seen" (Hold the Fence: attackers ran to the fence for a
             # defender behind a wall and stood): every 3 s the nearest living foe
             # one of them can see (Foundry_Sees, line of sight), else the nearest;
             # Attack again when the pick changes, as retail's KillEmAll
             pick = o.get("pick")
             if pick is not None or o.get("player") is not None or o.get("range") is not None:
-                if pick != "seen":
-                    raise ValueError(f"{what}: \"pick\" is \"seen\" (the nearest foe one of them can see, looked at every 3 s)")
+                if pick not in ("seen", "seen_only"):
+                    raise ValueError(f"{what}: \"pick\" is \"seen\" (the nearest foe one of them can see, looked at every 3 s, "
+                                     f"else the nearest) or \"seen_only\" (0.545: no order while they see none)")
                 if o.get("target_squad") is None:
                     raise ValueError(f"{what}: \"pick\" needs \"target_squad\" (the foes to pick from)")
                 if o.get("player", False) not in (True, False):
@@ -2415,7 +2424,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 rng = o.get("range", 150)
                 if not isinstance(rng, (int, float)) or isinstance(rng, bool) or not 10 <= rng <= 400:
                     raise ValueError(f"{what}: \"range\" is metres they look (10 to 400)")
-                row += f", pick = true, prange = {float(rng):g}" + (", pplayer = true" if o.get("player") else "")
+                row += (f", pick = true, prange = {float(rng):g}" + (", pplayer = true" if o.get("player") else "")
+                        + (", ponly = true" if pick == "seen_only" else ""))
         if act == "board":
             if not o.get("vehicle") or not re.fullmatch(r"[A-Za-z0-9_\-]+", str(o["vehicle"])):
                 raise ValueError(f"{what}: \"board\" needs \"vehicle\" (its name)")
@@ -3248,9 +3258,16 @@ for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) then Ai_CommandQueue(a, 'Attack', sTarget, 'hiPri') end
 end
 end
+-- 0.545: the foes' waves (one or several): true once any of them is up
+function foundry_FoesHere(o)
+if not o.fwave then return true end
+if type(o.fwave) ~= 'table' then return tFoundryWaveUp[o.fwave] end
+for i, w in ipairs(o.fwave) do if tFoundryWaveUp[w] then return true end end
+return false
+end
 function foundry_AttackNext(o)
 o.cur = nil
-if o.fwave and not tFoundryWaveUp[o.fwave] then return end      -- they haven't arrived yet
+if not foundry_FoesHere(o) then return end      -- they haven't arrived yet
 for j, a in ipairs(o.foes) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then o.cur = a break end
 end
@@ -3267,7 +3284,7 @@ end
 -- again when the pick changes, and every 12 s anyway (retail's KillEmAll
 -- gives it every 5 s)
 function foundry_AttackPick(o)
-if o.fwave and not tFoundryWaveUp[o.fwave] then return end
+if not foundry_FoesHere(o) then return end
 local tAt = {{}}
 for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
@@ -3307,6 +3324,15 @@ end
 end
 local how = 'nearest'
 if seenb then best, bestd, how = seenb, seend, 'seen' end
+-- 0.545: "seen_only": none seen, no order (they keep their posts and their own AI)
+if o.ponly and not seenb then
+if o.how ~= 'none' then
+o.cur, o.how, o.ticks = nil, 'none', 0
+foundry_Note('attack: ' .. (o.enc and (o.enc .. ':') or '') .. o.squad .. ' sees no foe within ' .. o.prange
+             .. ' m: no order, left at their posts (nearest ' .. (bestd and foundry_Tenths(foundry_Root(bestd)) or '?') .. ' m)')
+end
+return
+end
 if not best then return end
 o.ticks = (o.ticks or 0) + 1
 if best ~= o.cur or how ~= o.how then
@@ -7169,6 +7195,10 @@ def interiors(where, map_name, doc):
                   # retail's bouncers can be shot (bouncer.lua makes one invincible only
                   # through its bribe); "invincible": true keeps this guard unhurt
                   "guard_safe": bool(g.get("invincible", False)),
+                  # 0.545: "fights": true (any contract) or [contract ids]: while one
+                  # runs, the guard keeps its template's hostile range (it fights
+                  # attackers in its compound) instead of 0
+                  "guard_fights": _guard_fights(w, g.get("fights", False)),
                   # "parking": {position, heading?}: the player's last vehicle is put
                   # there on going in (retail's HQ visit reloads the world instead)
                   "parking": _parking(f"{w}: \"parking\"", i.get("parking")),
@@ -7412,6 +7442,16 @@ def line_voices(*docs):
 BANTER_BANKS = {"allies": "aso.bouaso0", "sk": "sks.bousks0", "china": "cso.boucso0", "mafia": "mso.boumso0"}
 
 
+def _guard_fights(w, v):
+    """0.545: an HQ guard's "fights": false (never: the HQ code holds its fire),
+    true (during any contract) or a list of contract ids."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, list) and v and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_]+", x) for x in v):
+        return list(v)
+    raise ValueError(f"{w}: the guard's \"fights\" is true (during any contract), false, or [contract ids]")
+
+
 def interiors_lua(prefix, inside, flagged=(), park_models=None):
     """Lua for a new map's HQ interiors, made to play as retail's HQs
     (bouncer.lua, briefing.lua, briefing_utilities.lua):
@@ -7459,7 +7499,7 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
             "%s = { guard = %s, prompt = %s, name = %s, side = %s, marker = %s, ttype = %s, blip = %s, rx = %.2f, ry = %.2f, rz = %.2f, "
             "rh = %.1f, leaders = { %s }, door = %s, doorprompt = %s, doordist = %.1f, exitdelay = %.1f, talkprompt = %s,\n"
             " starter = %s, acceptprompt = %s, bribe = %s, bribecost = %s,%s cx = %.2f, cy = %.2f, cz = %.2f,\n"
-            " amb = %s, atmos = %s, hidehud = %s, banter = { %s }, moods = %s, respawn = %s, gsafe = %s, park = %s,\n"
+            " amb = %s, atmos = %s, hidehud = %s, banter = { %s }, moods = %s, respawn = %s, gsafe = %s, gfights = %s, park = %s,\n"
             " chair = %s,\n follow = %s,\n poses = { %s },\n"
             " greeting = %s,\n gmood = { %s },\n gdeck = { %s },\n nags = %s,\n idle = %s },"
             % (f, _lua(i["guard"]), _lua_str(i["prompt"]), _lua_str(i["name"]), _lua(i["side"]),
@@ -7480,6 +7520,8 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
                "TRUE" if i.get("guard_moods") else "FALSE",
                "TRUE" if i.get("respawn") else "FALSE",
                "TRUE" if i.get("guard_safe") else "FALSE",
+               ("{ " + ", ".join(f"[{_lua(c)}] = true" for c in i["guard_fights"]) + " }"
+                if isinstance(i.get("guard_fights"), list) else "TRUE" if i.get("guard_fights") else "FALSE"),
                ("{ %.2f, %.2f, %.2f, %.1f }" % (*i["parking"][0], i["parking"][1])) if i.get("parking") else "false",
                _chair_row(i.get("chair")), _follow_row(i.get("follow")),
                ", ".join(f"[{_lua(a)}] = {_lua(c)}" for a, c in sorted((i.get("poses") or {}).items())),
@@ -7557,8 +7599,19 @@ end
 -- bHurt: the guard outside can be shot, as retail's bouncers (unless its
 -- "invincible"); the leaders in the room can't (retail's briefing cast).
 -- Until 0.264 the guard was invincible too, and bullets went through it.
-function {P}HqRules(name, bHurt)
+function {P}HqRules(name, bHurt, fights)
+-- 0.545: a guard that "fights" keeps its template's hostile range while a
+-- contract it fights in runs (the contract's level load made it new)
+local c = fights and Utility_ReadStringFromScribbleMemory('foundry_active_contract')
+if c and (fights == TRUE or fights == true or (type(fights) == 'table' and fights[c])) then
+if {P}HqFightSaid ~= name .. c then
+{P}HqFightSaid = name .. c
+if Foundry_Log then Foundry_Log('hq: ' .. name .. ' fights during ' .. c .. ' (hostile range as the template sets it, '
+                                .. (bHurt and 'can be hurt' or 'invincible') .. ')') end
+end
+else
 Ai_SetHostileRange(name, 0.0)
+end
 Actor_SetVerifiable(name, FALSE)
 if bHurt then Actor_SetInvincible(name, false) else Actor_SetInvincible(name, true) end
 end
@@ -7780,11 +7833,11 @@ Objective_Remove(h.guard)
 {P}HqUnuse(h.guard)
 end
 Ai_SetFaction(h.guard, h.side)
-{P}HqRules(h.guard, not h.gsafe)
+{P}HqRules(h.guard, not h.gsafe, h.gfights)
 elseif Utility_DoesActorExist(h.guard) then
 local iActor = Utility_GetActorAsInt(h.guard)
 Ai_SetFaction(h.guard, h.side)   -- again each look: a side set while it slept doesn't hold
-{P}HqRules(h.guard, not h.gsafe)
+{P}HqRules(h.guard, not h.gsafe, h.gfights)
 local sWants = {P}HqGuardWants(f)
 if {P}HqArmed[h.guard] ~= iActor then
 {P}HqArmed[h.guard] = iActor
@@ -8184,7 +8237,7 @@ if Utility_ReadNumberFromScribbleMemory(sKey) == 1 or table.getn(h.greeting) == 
 else
 Utility_WriteNumberToScribbleMemory(sKey, 1)
 {P}HqTrace('lit: greeting')
-{P}HqSay(h.greeting, {P}HqOffer)
+{P}HqSay(h.greeting, {P}HqOffer, 'greeting (first visit)')
 end
 end
 -- Every visit: a greeting by the faction's mood toward the player (retail's
@@ -8202,7 +8255,7 @@ local said = 'foundry_hq_deck_' .. f .. '_' .. g.card
 if (s == 'killed' or s == 'captured') and not Utility_ReadNumberFromScribbleMemory(said) then
 Utility_WriteNumberToScribbleMemory(said, 1)
 {P}HqTrace('deck greeting ' .. g.card)
-{P}HqSay(g.lines, {P}HqOffer)
+{P}HqSay(g.lines, {P}HqOffer, 'deck greeting ' .. g.card)
 return
 end
 end
@@ -8214,7 +8267,7 @@ elseif att == 2 then lines = h.gmood.neutral
 else lines = h.gmood.unfriendly end
 if lines and table.getn(lines) > 0 then
 {P}HqTrace('mood greeting ' .. att)
-{P}HqSay(lines, {P}HqOffer)
+{P}HqSay(lines, {P}HqOffer, 'greeting ' .. (att == 3 and 'friendly' or att == 2 and 'neutral' or 'unfriendly'))
 else
 {P}HqOffer()
 end
@@ -8293,10 +8346,10 @@ if c then
 {P}HqOffered = c
 -- (no dateline: retail shows it only in its briefing scene, which the
 -- world's reload clears; in a room on the map it stayed on screen)
-{P}HqSay(c.briefing or {{}}, {P}HqAsk)
+{P}HqSay(c.briefing or {{}}, {P}HqAsk, 'briefing ' .. c.id)
 else
 {P}HqTrace('no contract: idle lines')
-{P}HqSay(h.idle, {P}HqTalkArm)
+{P}HqSay(h.idle, {P}HqTalkArm, 'idle')
 end
 end
 -- After the briefing: the second in command takes the contract (retail's
@@ -8335,7 +8388,7 @@ if {P}HqLines then {P}HqNagTimer = Event_RelativeTimer('{P}HqNag', 'b', 2.0) ret
 {P}HqNagN = ({P}HqNagN or 0) + 1
 local l = h.nags[{P}HqNagN]
 if not l then return end
-{P}HqSay({{ l }}, nil)
+{P}HqSay({{ l }}, nil, 'nag ' .. {P}HqNagN)
 {P}HqNagTimer = Event_RelativeTimer('{P}HqNag', 'b', l.seconds + 8.0)
 end
 function {P}HqNagStop()
@@ -8405,7 +8458,9 @@ if foundry_SetupContracts then foundry_SetupContracts() end   -- a placed giver'
 end
 -- Lines one after another (a message each, for its seconds; a sound cue too
 -- if it has one), then fDone.
-function {P}HqSay(lines, fDone)
+function {P}HqSay(lines, fDone, sMoment)
+-- 0.546: the moment the lines play for, in each line's log
+{P}HqMoment = sMoment or 'lines'
 -- one set at a time: the set playing stops (its next line's timer with it)
 if {P}HqNextTimer then Event_CancelEvent({P}HqNextTimer) {P}HqNextTimer = nil end
 {P}HqLines = lines
@@ -8445,10 +8500,10 @@ if voiced then
 {P}HqHeard = l.sound
 Radio_QueueMessage(l.sound, '{P}HqFired')
 {P}HqTrace('line ' .. l.sound .. ' voiced, subtitle only')
-if Foundry_Log then Foundry_Log('hq: ' .. l.sound .. ' voiced, subtitle only') end
+if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only') end
 else
 Ui_MessageBoxPrint(l.text)
-if Foundry_Log then Foundry_Log('hq: ' .. (l.sound or 'a line') .. ' text only'
+if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. (l.sound or 'a line') .. ' text only'
                                 .. (l.sound and ' (no Radio_QueueMessage)' or ', no recording')) end
 end
 -- 0.459: the speaking leader: the camera on them, a clip, the others' eyes

@@ -1008,14 +1008,27 @@ class MissionTests(unittest.TestCase):
             {"when": "start", "targets": ["tank1"], "do": "attack", "target_squad": "camp:Patrol"},
             {"when": "start", "squad": "camp:Guards", "do": "attack", "target": "boss"}]), lambda squad: members[squad])
         self.assertIn("act = 'attack', enc = false, squad = 'tank1', foesquad = 'camp:Patrol', "
+                      "fkeys = { ['camp:Patrol'] = true }, "
                       "foes = foundry_Sub({  }, { { 'camp', 'Patrol', { 'P1' } } }), "
                       "members = { 'tank1' } }", lua)
+        # 0.545: a list of foe squads (one pick order over every wave), and "seen_only"
+        members["camp:Patrol2"] = ["P2"]
+        lua2 = missions.objectives_script("sw_allies11", dict(doc, orders=[
+            {"when": "start", "targets": ["tank1"], "do": "attack", "target_squad": ["camp:Patrol", "camp:Patrol2"],
+             "pick": "seen_only"}]), lambda squad: members[squad])
+        self.assertIn("foesquad = 'camp:Patrol, camp:Patrol2', fkeys = { ['camp:Patrol'] = true, ['camp:Patrol2'] = true }, "
+                      "foes = foundry_Sub({  }, { { 'camp', 'Patrol', { 'P1' } }, { 'camp', 'Patrol2', { 'P2' } } })", lua2)
+        self.assertIn("pick = true, prange = 150, ponly = true", lua2)
+        self.assertIn("sees no foe within", lua2)
         self.assertIn("act = 'attack', enc = 'camp', squad = 'Guards', target = 'boss' }", lua)
         self.assertIn("foundry_AttackAt(o, o.target or 'player0')", lua)
         for bad in ({"squad": "camp:Guards", "do": "dance"}, {"squad": "Guards", "do": "hold"},
                     {"squad": "camp:Guards", "do": "move"}, {"squad": "camp:Guards", "do": "path"},
                     {"squad": "camp:Guards", "do": "attack", "target": "a", "target_squad": "camp:Patrol"},
                     {"squad": "camp:Guards", "do": "attack", "target_squad": "Patrol"},
+                    {"squad": "camp:Guards", "do": "attack", "target_squad": []},
+                    {"squad": "camp:Guards", "do": "attack", "target_squad": ["camp:Patrol", 3]},
+                    {"squad": "camp:Guards", "do": "attack", "target_squad": "camp:Patrol", "pick": "nearest"},
                     {"squad": "camp:Guards", "do": "hold", "target_squad": "camp:Patrol"},
                     {"squad": "camp:Guards", "do": "hold", "target": "a"}):
             with self.assertRaises(ValueError):
@@ -1562,4 +1575,9 @@ class HqVoicedLinesTest(unittest.TestCase):
         lua = missions.interiors_lua("gaza_", {})
         self.assertIn("Radio_QueueMessage(l.sound, 'gaza_HqFired')", lua)
         self.assertIn("hq mode: HUD hidden (the leaders speak)", lua)
+        # 0.546: each line's log names the moment it plays for
+        self.assertIn("Foundry_Log('hq ' .. tostring(gaza_HqIn) .. ' ' .. gaza_HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only')", lua)
+        for moment in ("'briefing ' .. c.id", "'idle'", "'nag ' .. gaza_HqNagN", "'deck greeting ' .. g.card",
+                       "'greeting (first visit)'", "(att == 3 and 'friendly' or att == 2 and 'neutral' or 'unfriendly')"):
+            self.assertIn(moment, lua)
         self.assertIn("Ui_MessageBoxPrint(l.text)", lua)          # a line with no recording keeps its text
