@@ -1385,7 +1385,13 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         held = dict(doc["objectives"][1], film_free=False)
         hsrc = missions.objectives_script("sw_sk30", dict(doc, objectives=[doc["objectives"][0], held]),
                                           lambda n: [], [], lambda z: None)
-        self.assertIn("wz = 20.00, hold = true, clip = 'ub_upright_aim_stand', byhandle = true, veh = 'car'", hsrc)
+        self.assertIn("wz = 20.00, hold = true, clip = 'ub_upright_aim_stand', byhandle = true, "
+                      "holdclip = 'all_american_ub_law_upright_aim_idle', veh = 'car'", hsrc)
+        # 0.554: the raise held by the looped clip, not replayed; the follow default dropped
+        self.assertIn("if o.holdclip and o.byhandle and not o.filmHold[a] then", hsrc)
+        self.assertIn("Ai_CommandDefault(a, 'Wait', 'loPri')", hsrc)
+        self.assertIn("' films (' .. o.name .. '): follow default dropped (Wait)'", hsrc)
+        self.assertIn("not set again (the game does not keep or report it)", hsrc)
         with self.assertRaises(ValueError):
             missions.objectives_script("sw_sk30", dict(doc, objectives=[dict(held, film_free="yes")]),
                                        lambda n: [], [], lambda z: None)

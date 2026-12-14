@@ -315,7 +315,7 @@ class ContractTestTests(unittest.TestCase):
         self.assertIn("film: tank1 playing handle ub_upright_aim_stand facing", " | ".join(rep2.steps))
         # 0.542: the 2 s check asks whether the pose still plays, and says so once
         self.assertRegex(" | ".join(rep2.steps),
-                         r"film: tank1 (still playing|stopped, played again;) ub_upright_aim_stand [0-9.]+ s after "
+                         r"film: tank1 still playing ub_upright_aim_stand, [0-9.]+ s after "
                          r"it was played \(Actor_IsAnimating\)")
         # its path missing from the build's layers: said
         world.actors.discard("foundry_post_sw_sk30_2")

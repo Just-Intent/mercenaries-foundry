@@ -1584,6 +1584,16 @@ def _post(asset_id, i, o, objectives, zone_centre):
                          f"(default {FILM_HANDLE} when held), or false (none)")
     if handle is not False:
         out += f", clip = {_lua_str(handle)}, byhandle = true"
+        # 0.554 "film_hold": the handle plays once (the game's
+        # Actor_PlayHumanAnimationByHandleInGame takes no loop flag: Gaza's
+        # reporter lowered the camera after 2 s, raised again on the replay);
+        # once it ends, this clip by name, looped, holds the camera up
+        hold = o.get("film_hold", FILM_CLIP)
+        if hold is not False and (not isinstance(hold, str) or not hold):
+            raise ValueError(f"objective {i}: \"film_hold\" is a clip's name, looped after the raise "
+                             f"(default {FILM_CLIP}), or false (the raise played again each time it ends)")
+        if hold is not False:
+            out += f", holdclip = {_lua_str(hold)}"
     elif clip is not False:
         out += f", clip = {_lua_str(clip)}"
     vehicle = o.get("vehicle")
@@ -4410,12 +4420,16 @@ local pv = inside and I(pvh)
 -- held by a filming post (out to film, until it sends them back)
 local busy = {{}}
 for n, w in pairs(tFoundryActive) do
-if w.post and not w.done and not w.back then for j, t in ipairs(w.targets) do busy[t] = true end end
+if w.post and not w.done and not w.back then for j, t in ipairs(w.targets) do busy[t] = w.name end end
 end
 local any, now = false, Mission_GetTime()
 for a, r in pairs(tFoundryRide) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 any = true
+if busy[a] and r.held ~= busy[a] then
+r.held = busy[a]
+foundry_Note('board: ' .. a .. ' not boarded while filming (' .. busy[a] .. ')')
+elseif not busy[a] then r.held = nil end
 if pv and not busy[a] then
 local av = Utility_GetActorsVehicle(a)
 local avi = av and I(av)
@@ -4483,12 +4497,30 @@ o.filmAt = o.filmAt or {{}}
 if not first and Actor_IsAnimating then
 local on = Actor_IsAnimating(a) and true or false
 local since = o.filmAt[a] and (Mission_GetTime() - o.filmAt[a]) or 0
+o.filmHold = o.filmHold or {{}}
+if on then
 if o.filmAnim[a] ~= on then
 o.filmAnim[a] = on
-foundry_Note('film: ' .. a .. (on and ' still playing ' or ' stopped, played again; ') .. o.clip
-             .. ' ' .. foundry_Tenths(since) .. ' s after it was played (Actor_IsAnimating)')
+foundry_Note('film: ' .. a .. (o.filmHold[a] and ' holding (no replay): ' .. o.holdclip .. ' looped' or (' still playing ' .. o.clip))
+             .. ', ' .. foundry_Tenths(since) .. ' s after it was played (Actor_IsAnimating)')
 end
-if on then return false end
+return false
+end
+o.filmAnim[a] = on
+-- 0.554: the raise ended (one-shot): the looped hold, once
+if o.holdclip and o.byhandle and not o.filmHold[a] then
+o.filmHold[a], o.filmAt[a] = true, Mission_GetTime()
+local ok = Actor_PlayHumanAnimation(a, o.holdclip, RS_AFLG_LOOP)
+foundry_Note('film: ' .. a .. ' raise ended after ' .. foundry_Tenths(since) .. ' s; holding with '
+             .. o.holdclip .. ' looped' .. ((ok == nil or ok) and '' or ' (REFUSED)'))
+return false
+end
+o.holds = (o.holds or 0) + 1
+if o.holds <= 10 then
+foundry_Note('film: ' .. a .. ' stopped, played again' .. (o.filmHold[a] and ' (the looped hold ended)' or '')
+             .. '; ' .. o.clip .. ' ' .. foundry_Tenths(since) .. ' s after it was played (Actor_IsAnimating)')
+end
+o.filmHold[a] = nil
 end
 o.filmAt[a] = Mission_GetTime()
 local ok, how
@@ -4553,7 +4585,8 @@ local d = Utility_GetDistanceBetweenActors(a, w)
 if d and (not bd or d < bd) then best, bd = w, d end
 end
 end
-return best
+-- 0.554: none there (not spawned yet): the "watch" spot, if any
+return best or o.wmark
 end
 function foundry_PostLook(a, o, j)
 local t = foundry_PostWatch(o, a)
@@ -4611,6 +4644,19 @@ local now = Mission_GetTime()
 local away = false
 for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+-- 0.554: the drive before left them a Follow default on the player (the
+-- escort's): the game's follow put the reporter back in the player's car
+-- at the stop (Gaza's sw_sk20 "got back in (the horn?)"). Dropped (a Wait
+-- default, as retail's) with their pace, the ride held, until done
+o.took = o.took or {{}}
+if not o.took[j] then
+o.took[j] = true
+Ai_CommandDefault(a, 'Wait', 'loPri')
+local paced = tFoundryPace and tFoundryPace[a] and tFoundryPace[a].kind ~= 'flee'
+foundry_PaceOff(a)
+foundry_Note('board: held off while ' .. a .. ' films (' .. o.name .. '): follow default dropped (Wait)'
+             .. (paced and ', pace off' or '') .. (tFoundryRide and tFoundryRide[a] and ', ride held' or ''))
+end
 if Ai_IsPassenger(a) then
 away = true
 if not o.at[j] then
@@ -4699,12 +4745,24 @@ local off = cur - yaw
 while off > 180 do off = off - 360 end
 while off < -180 do off = off + 360 end
 if off < 0 then off = -off end
-if off > 15 then
+-- 0.554: only when really turned (30 degrees), and not again when the
+-- set didn't take (the 0.551 log read yaw 0 each second after setting 225:
+-- each set turned the reporter and dropped his camera)
+o.yawSet = o.yawSet or {{}}
+local ys = o.yawSet[j]
+if off > 30 and not (ys and ys.dead) then
+if ys and now - ys.at < 3 and ys.cur == cur then
+ys.dead = true
+foundry_Note(o.name .. ': ' .. a .. ' yaw reads ' .. foundry_Deg(cur) .. ' again after being set to '
+             .. foundry_Deg(yaw) .. ': not set again (the game does not keep or report it)')
+else
 Actor_SetYaw(a, yaw)
+o.yawSet[j] = {{ at = now, cur = cur }}
 o.turns = (o.turns or 0) + 1
 if o.turns <= 20 then
 foundry_Note(o.name .. ': ' .. a .. ' turned back to film (yaw ' .. foundry_Deg(cur) .. ', wanted '
              .. foundry_Deg(yaw) .. ')')
+end
 end
 end
 end
