@@ -262,7 +262,7 @@ class ModBuildTests(unittest.TestCase):
             r2 = modbuild.build(self.project, self.data, self.out)
         self.assertTrue(any("map island: 1 paths at load; the game's path list holds 100" in w for w in r2.warnings))
         # and its traffic routes (t_/p_ paths) against the game's 1,024
-        self.assertIn("map island: 1 traffic routes of the game's 1024 (isle_camp 1)", result.changes)
+        self.assertIn("map island: 1 traffic routes of the game's 4096 (isle_camp 1)", result.changes)
         with unittest.mock.patch.object(modbuild.limits, "ROUTE_CAP", 0):
             result = modbuild.build(self.project, self.data, self.out)
         self.assertTrue(any("never join their zones" in w for w in result.warnings))

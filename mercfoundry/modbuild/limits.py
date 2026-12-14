@@ -58,7 +58,10 @@ def _count_paths(data, layer):
 # Traffic routes (paths named t_<zone>_<id> for vehicles, p_<zone>_<id> for
 # walkers) join their zones only up to the game's 1,024; the rest never do
 # (a big map's car lanes, after 1,020 walker routes, stayed empty: "0 of 1024 routes").
-ROUTE_CAP = 1024
+# 0.557: the Foundry port (Mercenaries-Recompiled 0.557) keeps 4,096
+# ("[ROUTES] routes: traffic table 4096"); an older or stock exe 1,024.
+ROUTE_CAP = 4096
+RETAIL_ROUTE_CAP = 1024
 
 _ROUTE = re.compile(r"(?i)^[tp]_[^_]+_")
 
@@ -200,6 +203,9 @@ def _check_map_paths(data, result):
         if rtotal:
             rparts = ", ".join(f"{l} {n}" for l, n in sorted(routes.items(), key=lambda kv: -kv[1]))
             result.changes.append(f"map {name}: {rtotal} traffic routes of the game's {ROUTE_CAP} ({rparts})")
+            if rtotal > RETAIL_ROUTE_CAP:
+                result.changes.append(f"map {name}: {rtotal} traffic routes needs the Foundry runtime 0.557 or later "
+                                      f"(it keeps {ROUTE_CAP}; older runtimes {RETAIL_ROUTE_CAP}, the rest left empty)")
             if rtotal > ROUTE_CAP:
                 result.warnings.append(f"map {name}: {rtotal} traffic routes (t_ and p_ paths: {rparts}); the game "
                                        f"keeps {ROUTE_CAP}, and the routes past that never join their zones (their "

@@ -333,8 +333,8 @@ export function createGenerators(ctx) {
         or laid above. Changes save at once and show in game after the next build.</p>
       ${st.zones.length ? st.zones.map(zoneRow).join('') : '<p class="hint">None on this map.</p>'}
       <h3>Budgets on ${esc(mapName())}</h3>
-      <p class="hint">Traffic routes: ${c.routes.toLocaleString()} of 1,024. Names (paths and zones in the mod's layers):
-        ${c.names.toLocaleString()} of 2,048 (the game's own use some too). Past either, the map hangs while loading.</p>`;
+      <p class="hint">Traffic routes: ${c.routes.toLocaleString()} of 4,096. Names (paths and zones in the mod's layers):
+        ${c.names.toLocaleString()} of 8,192 (the game's own use some too; the Foundry runtime 0.557 or later: older ones hold 1,024 routes and 2,048 names). Past either, routes stay empty and names are left out.</p>`;
     bind();
   }
 

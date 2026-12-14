@@ -2628,6 +2628,20 @@ static int MERC_PLUGIN_CALL cmd_set_handling(void *ud, uint32_t L)
  * enabled. */
 #define TRAFFIC_MANAGER 0x3DC970u
 #define TRAFFIC_ZONE_SIZE 0x294u
+/* 0.557: the port (Mercenaries-Recompiled 0.557) moves the manager's routes
+ * to an array of 4,096 and leaves 'FRTE', its address and its size at the
+ * old array (+0x18B58); an older runtime keeps 1,024 there. */
+static uint32_t traffic_routes(uint32_t *cap)
+{
+    uint32_t tag[3] = {0, 0, 0};
+    host->read_guest(host->context, TRAFFIC_MANAGER + 0x18B58, tag, sizeof(tag));
+    if (tag[0] == 0x45545246u && tag[1] >= 0x10000u && tag[1] < 0x04000000u && tag[2] && tag[2] <= 65536u) {
+        *cap = tag[2];
+        return tag[1];
+    }
+    *cap = 1024;
+    return TRAFFIC_MANAGER + 0x18B58;
+}
 
 /* 0.521: Foundry_PathFound(name): whether the game finds a path by that name
  * now (PathManager_FindPath on g_PathManager, as PathMove and Patrol look it
@@ -2700,8 +2714,9 @@ static int MERC_PLUGIN_CALL cmd_traffic_zone(void *ud, uint32_t L)
          * enabled. Added when a path named t_<zone>_... or p_<zone>_... loads. */
         uint32_t routes = 0, mine = 0, on = 0, people = 0;
         host->read_guest(host->context, TRAFFIC_MANAGER + 0x18B54, &routes, 4);
-        for (uint32_t r = 0; r < routes && r < 1024; r++) {
-            uint32_t entry = TRAFFIC_MANAGER + 0x18B58 + r * 40, owner = 0, cfg = 0;
+        uint32_t cap, base = traffic_routes(&cap);
+        for (uint32_t r = 0; r < routes && r < cap; r++) {
+            uint32_t entry = base + r * 40, owner = 0, cfg = 0;
             uint8_t en = 0;
             host->read_guest(host->context, entry + 4, &owner, 4);
             host->read_guest(host->context, entry + 8, &cfg, 4);
@@ -6704,8 +6719,9 @@ static void tw_lane(float x, float z, float fx, float fz, char *out, size_t size
     int best_i = -1;
     float best_d = 30.0f, best_turn = 0.0f;
     host->read_guest(host->context, TRAFFIC_MANAGER + 0x18B54, &routes, 4);
-    for (uint32_t r = 0; r < routes && r < 1024; r++) {
-        uint32_t entry = TRAFFIC_MANAGER + 0x18B58 + r * 40, path = 0, cfg = 0, count = 0, at = 0, hash = 0;
+    uint32_t cap, base = traffic_routes(&cap);
+    for (uint32_t r = 0; r < routes && r < cap; r++) {
+        uint32_t entry = base + r * 40, path = 0, cfg = 0, count = 0, at = 0, hash = 0;
         host->read_guest(host->context, entry, &path, 4);
         host->read_guest(host->context, entry + 8, &cfg, 4);
         if (path < 0x10000u || path >= 0x04000000u || cfg == TRAFFIC_MANAGER + 0x22D44) continue;   /* people's */
