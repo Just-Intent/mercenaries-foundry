@@ -1390,7 +1390,9 @@ class RetailMechanicsScriptTests(unittest.TestCase):
         # 0.554: the raise held by the looped clip, not replayed; the follow default dropped
         self.assertIn("if o.holdclip and o.byhandle and not o.filmHold[a] then", hsrc)
         self.assertIn("Ai_CommandDefault(a, 'Wait', 'loPri')", hsrc)
-        self.assertIn("' films (' .. o.name .. '): follow default dropped (Wait)'", hsrc)
+        self.assertIn("' films (' .. o.name .. '): follow default dropped (Wait), horn off'", hsrc)
+        self.assertIn("ok, why = Foundry_PlayHeld(a, o.clip, 45)", hsrc)
+        self.assertIn("Ai_EnableHornResponse(a, false)", hsrc)
         self.assertIn("not set again (the game does not keep or report it)", hsrc)
         with self.assertRaises(ValueError):
             missions.objectives_script("sw_sk30", dict(doc, objectives=[dict(held, film_free="yes")]),

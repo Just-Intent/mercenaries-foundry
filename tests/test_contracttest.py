@@ -312,7 +312,7 @@ class ContractTestTests(unittest.TestCase):
         world2.actors.add("foundry_post_sw_sk30_2")
         rep2 = self.run_one(scripts2, world2)
         self.assertEqual(rep2.problems, [])
-        self.assertIn("film: tank1 playing handle ub_upright_aim_stand facing", " | ".join(rep2.steps))
+        self.assertIn("film: tank1 playing handle ub_upright_aim_stand held at priority 45 facing", " | ".join(rep2.steps))
         # 0.542: the 2 s check asks whether the pose still plays, and says so once
         self.assertRegex(" | ".join(rep2.steps),
                          r"film: tank1 still playing ub_upright_aim_stand, [0-9.]+ s after "

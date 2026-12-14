@@ -5640,6 +5640,66 @@ static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
     return 5;
 }
 
+/* 0.555 Foundry_PlayHeld(actor, handle[, priority]): a handle of the actor's
+ * animation table played in game, as Actor_PlayHumanAnimationByHandleInGame
+ * (0x11DED0) does, but at a priority (default 45) above the AI's own. The
+ * press table's ub_upright_aim_stand loops (flags 0x2015) at priority 40,
+ * and bit 2 of its flags lets a play of equal priority replace it: the AI's
+ * own upper-body walk and idle entries are 40, so the held reporter's
+ * camera came down after ~2 s. The play's settings (0x50890's 0x1C bytes)
+ * take the priority at +0x10 (compared, 0x63050) and +0x11 (kept as the
+ * layer's, +0xB4D), +0x1B in game. Returns true when the game played it,
+ * or false and why. */
+#define ANIM_PLAY 0x00061E50u
+#define HUMAN_ANIMS 0x6B0u
+#define HUMAN_ANIM_INGAME 0x80Au
+static int MERC_PLUGIN_CALL cmd_play_held(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    char handle[64];
+    uint32_t args[2] = {L, 1};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    uint32_t b[2] = {L, 0u};
+    const char *why = NULL;
+    uint32_t actor = 0, anims = 0, scratch = 0, size = 0;
+    int prio = 45;
+    if (top < 2 || !lua_arg_text(L, 2, handle, sizeof(handle)) || !handle[0]) why = "Foundry_PlayHeld(actor, handle[, priority])";
+    else if (!guest(MF_FN_Lua_ArgHitPointActor, 0, 2, args, &c) || !(actor = c.eax)) why = "no such actor";
+    else if (!guest(MF_FN_Actor_IsHuman, actor, 0, NULL, &c) || !(c.eax & 0xFF)) why = "not a person";
+    else if (!host->read_guest(host->context, actor + HUMAN_ANIMS, &anims, 4) || !anims) why = "no animation table";
+    else if (!host->guest_scratch(host->context, &scratch, &size) || size < 64) why = "no scratch memory";
+    if (!why) {
+        if (top >= 3) {
+            args[1] = 3;
+            if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 >= 1 && c.st0 <= 255) prio = (int)c.st0;
+        }
+        uint8_t params[0x1C];
+        memset(params, 0, sizeof(params));
+        memset(params + 0xC, 0xFF, 4);
+        params[0x10] = (uint8_t)prio;
+        params[0x11] = (uint8_t)prio;
+        params[0x1B] = 1;
+        host->write_guest(host->context, scratch, params, sizeof(params));
+        uint32_t hash = 0x811C9DC5u;
+        for (const char *t = handle; *t; t++) hash = (hash ^ (uint32_t)(int32_t)(signed char)(*t | 0x20)) * 0x1000193u;
+        uint32_t call[3] = {hash, 0, scratch};
+        if (!guest(ANIM_PLAY, anims, 3, call, &c) || !(c.eax & 0xFF)) why = "refused (not in his table, or the same clip already playing)";
+        else {
+            uint8_t one = 1;
+            host->write_guest(host->context, actor + HUMAN_ANIM_INGAME, &one, 1);
+        }
+    }
+    char line[160];
+    if (why) snprintf(line, sizeof(line), "play held: %s: %s", handle[0] ? handle : "?", why);
+    else snprintf(line, sizeof(line), "play held: %s at priority %d (the AI's own are 40)", handle, prio);
+    host->log(host->context, line);
+    b[1] = why ? 0u : 1u;
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    push_text(L, why ? why : "played");
+    return 2;
+}
+
 static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)
 {
     (void)ud;
@@ -7848,6 +7908,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_PlayerHit", cmd_player_hit, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Sees", cmd_sees, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiLookAt", cmd_ai_look_at, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_PlayHeld", cmd_play_held, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveUnseen", cmd_remove_unseen, NULL) ||

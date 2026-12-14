@@ -4526,7 +4526,14 @@ o.filmAt[a] = Mission_GetTime()
 local ok, how
 if o.byhandle then
 how = 'handle ' .. o.clip
-if Actor_PlayHumanAnimationByHandleInGame then ok = Actor_PlayHumanAnimationByHandleInGame(a, o.clip)
+-- 0.555: above the AI's own priority (Foundry Console), so its walk and
+-- idle entries (40, as the aim's) can't replace the looping aim
+if Foundry_PlayHeld then
+local why
+ok, why = Foundry_PlayHeld(a, o.clip, 45)
+how = how .. ' held at priority 45' .. (ok and '' or (' (' .. tostring(why) .. ')'))
+if not ok and Actor_PlayHumanAnimationByHandleInGame then ok = Actor_PlayHumanAnimationByHandleInGame(a, o.clip) how = how .. ', played as usual' end
+elseif Actor_PlayHumanAnimationByHandleInGame then ok = Actor_PlayHumanAnimationByHandleInGame(a, o.clip)
 elseif Actor_PlayHumanAnimationByHandle then ok = Actor_PlayHumanAnimationByHandle(a, o.clip) how = how .. ' (not in game)' end
 else
 how = 'clip ' .. o.clip
@@ -4652,9 +4659,11 @@ o.took = o.took or {{}}
 if not o.took[j] then
 o.took[j] = true
 Ai_CommandDefault(a, 'Wait', 'loPri')
+-- 0.555: deaf to the horn while out to film, as retail's sw_allies5 journalist
+if Ai_EnableHornResponse then Ai_EnableHornResponse(a, false) end
 local paced = tFoundryPace and tFoundryPace[a] and tFoundryPace[a].kind ~= 'flee'
 foundry_PaceOff(a)
-foundry_Note('board: held off while ' .. a .. ' films (' .. o.name .. '): follow default dropped (Wait)'
+foundry_Note('board: held off while ' .. a .. ' films (' .. o.name .. '): follow default dropped (Wait), horn off'
              .. (paced and ', pace off' or '') .. (tFoundryRide and tFoundryRide[a] and ', ride held' or ''))
 end
 if Ai_IsPassenger(a) then
@@ -4806,6 +4815,7 @@ o.back, o.watching = true, false     -- (the foot clock's look stops: boarding i
 for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 if o.clip then Actor_StopAnimation(a) end
+if Ai_EnableHornResponse then Ai_EnableHornResponse(a, true) end
 foundry_PostUnanchor(o, j, a, 'filming done')
 Ai_CommandClearAll(a)
 if foundry_PostV(o) and (o.veh == 'player' or Utility_DoesActorExist(o.veh)) then Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri') end
