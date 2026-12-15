@@ -114,7 +114,7 @@ static void shop_poll(double dt);
 static void upright_update(double dt);
 static void hide_joints_update(void);
 static int hud_hold;
-static void hud_hold_update(void);
+static void hud_hold_update(double dt);
 static void hud_release(const char *why);
 static void hide_joints_publish(void);
 static void unseated_poll(double dt);
@@ -1541,10 +1541,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     if (sample_playing) unseated_poll(u->wall_delta_seconds);
     if (sample_playing) traffic_watch_poll(u->wall_delta_seconds);
     if (sample_playing && hidden_count) hide_joints_update();
-    if (hud_hold) {
-        if (sample_playing) hud_hold_update();
-        else hud_release("gameplay stopped");
-    }
+    if (hud_hold && sample_playing) hud_hold_update(u->wall_delta_seconds);   /* 0.574: a pause doesn't end it; a level load does */
     if (sample_playing) hide_joints_publish();
     live_update(u->wall_delta_seconds);
     maptex_poll(u->wall_delta_seconds);
@@ -4627,6 +4624,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     maptext_restore();
     mapsprite_restore();
     maptexalias_restore();
+    hud_release("a level loads");
     byname_wait_count = 0;
     maptexalias_again = 0;
     extraction_later = 0;
@@ -5815,55 +5813,58 @@ static int MERC_PLUGIN_CALL cmd_play_held(void *ud, uint32_t L)
     return 2;
 }
 
-/* Foundry_HudHide(on): the HUD's widgets kept hidden while on (HQ rooms).
- * The release game's Ui_EnableHud is a stub, and the cinematic-start event
- * (0.553) didn't keep the HUD away in Gaza's HQs. Every HUD widget is a
- * static object (0x363200-0x3643C0) of the game's UI widget class: its draw
- * (vtable +4, 0x20DAF0) draws nothing while its word +0x44 is set, which its
- * own hide and show methods (vtable +0x14 0x8FA00, +0x18 0x8FA10) set and
- * clear. While on, every frame sets +0x44 on each widget found there (found
- * by those three vtable entries); off puts back what each had. Released by
- * itself when gameplay stops (a level load). Logs "hud hide: N widgets
- * hidden (...)" and "hud hide: off (...)". Returns (bool, text). */
-#define HUD_WIDGETS_FROM 0x363200u
-#define HUD_WIDGETS_TO   0x3643C0u
-#define WIDGET_HIDDEN    0x44u
-/* 0.563: the widget the voiced-line subtitle box (0x360058) hangs in (added
- * as its only child at 0x1084FD); the cinematic-start event hides it too,
- * which is why HQ lines showed no subtitles. Left alone. */
-#define HUD_SUBTITLE_WIDGET 0x364268u
+/* Foundry_HudHide(on[, name]) (0.574): the HUD's draw skipped while on (HQ
+ * rooms). Three earlier ways failed in Gaza's HQs: Ui_EnableHud (a stub in the
+ * release game), the cinematic-start signal (0.553) and the widgets' own
+ * hidden word +0x44 (0.561). Now the port's UI draw itself: sub_0020B810,
+ * each canvas's brush loop, skips a brush whose own +8 says hidden
+ * (loc_0020B851), and the port's F10 HUD toggle skips the HUD canvases' brushes
+ * there (recomp_controls_hide_hud_brush). While the guest byte 0x87BF06 is
+ * set it skips them as for F10, except the subtitles (0x364268, the leaders'
+ * voiced lines), the messages (0x364218) and the action buttons (0x3640D0, the
+ * room's use prompts), and counts each brush skipped at 0x87BF30. Not while a
+ * menu or the pause screen is up (the port's own gate). Cleared by
+ * Foundry_HudHide(0) and a level load. Logs, once a second while on, "HUD:
+ * hidden for HQ <name> (draw skipped: N HUD brushes in the last second)", or
+ * "draw NOT skipped" when the port skipped none (an exe older than 0.574).
+ * Returns (bool, text). */
+#define MAP_HUD_HIDE  0x87BF06u
+#define MAP_HUD_SKIPS 0x87BF30u
 static int hud_hold;
-static unsigned hud_widget_count;
-static uint32_t hud_widgets[64], hud_widget_was[64];
-
-static int hud_is_widget(uint32_t at)
-{
-    uint32_t vt = 0, draw = 0, hide = 0, show = 0;
-    if (!host->read_guest(host->context, at, &vt, 4) || vt < 0x2D0000u || vt > 0x320000u) return 0;
-    return host->read_guest(host->context, vt + 4, &draw, 4) && draw == 0x20DAF0u &&
-           host->read_guest(host->context, vt + 0x14, &hide, 4) && hide == 0x8FA00u &&
-           host->read_guest(host->context, vt + 0x18, &show, 4) && show == 0x8FA10u;
-}
+static char hud_hq[48];
+static double hud_log_timer;
 
 static void hud_release(const char *why)
 {
-    char line[128];
-    unsigned i;
+    char line[160];
+    uint8_t z = 0;
+    uint32_t n = 0;
     if (!hud_hold) return;
     hud_hold = 0;
-    for (i = 0; i < hud_widget_count; i++)
-        host->write_guest(host->context, hud_widgets[i] + WIDGET_HIDDEN, &hud_widget_was[i], 4);
-    snprintf(line, sizeof(line), "hud hide: off (%s): %u widgets as they were", why, hud_widget_count);
+    host->write_guest(host->context, MAP_HUD_HIDE, &z, 1);
+    host->write_guest(host->context, MAP_HUD_SKIPS, &n, 4);
+    snprintf(line, sizeof(line), "HUD: back (%s; HQ %s)", why, hud_hq);
     host->log(host->context, line);
 }
 
-static void hud_hold_update(void)
+/* each frame while on: the byte kept set; once a second the log line */
+static void hud_hold_update(double dt)
 {
-    unsigned i;
-    uint32_t one = 1, v;
-    for (i = 0; i < hud_widget_count; i++)
-        if (host->read_guest(host->context, hud_widgets[i] + WIDGET_HIDDEN, &v, 4) && v == 0)
-            host->write_guest(host->context, hud_widgets[i] + WIDGET_HIDDEN, &one, 4);
+    uint8_t on = 1;
+    host->write_guest(host->context, MAP_HUD_HIDE, &on, 1);
+    if ((hud_log_timer += dt) < 1.0) return;
+    uint32_t n = 0, z = 0;
+    char line[200];
+    host->read_guest(host->context, MAP_HUD_SKIPS, &n, 4);
+    host->write_guest(host->context, MAP_HUD_SKIPS, &z, 4);
+    if (n)
+        snprintf(line, sizeof(line), "HUD: hidden for HQ %s (draw skipped: %u HUD brushes in the last %.1f s)",
+                 hud_hq, n, hud_log_timer);
+    else
+        snprintf(line, sizeof(line), "HUD: hidden for HQ %s, but draw NOT skipped: no HUD brush skipped in the last "
+                 "%.1f s (a menu up, or an exe older than 0.574)", hud_hq, hud_log_timer);
+    host->log(host->context, line);
+    hud_log_timer = 0;
 }
 
 static int MERC_PLUGIN_CALL cmd_hud_hide(void *ud, uint32_t L)
@@ -5871,44 +5872,30 @@ static int MERC_PLUGIN_CALL cmd_hud_hide(void *ud, uint32_t L)
     (void)ud;
     MercGuestCall c;
     uint32_t args[2] = {L, 1}, b[2] = {L, 0u};
-    char line[640];
+    char line[200];
     const char *why = NULL;
-    int on = 1;
-    if ((int)lua_call(MF_FN_lua_gettop, 1, args) >= 1 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c))
-        on = c.st0 != 0;
+    int on = 1, n = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    if (n >= 1 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) on = c.st0 != 0;
     if (!on) {
         if (!hud_hold) why = "not hidden";
         else hud_release("Foundry_HudHide(0)");
     } else if (hud_hold) {
         why = "already hidden";
     } else {
-        uint32_t at;
-        int n = 0;
-        hud_widget_count = 0;
-        snprintf(line, sizeof(line), "hud hide: widgets");
-        for (at = HUD_WIDGETS_FROM; at < HUD_WIDGETS_TO && hud_widget_count < 64; at += 4) {
-            if (!hud_is_widget(at)) continue;
-            if (at == HUD_SUBTITLE_WIDGET) { at += 0x4Cu; continue; }
-            hud_widgets[hud_widget_count] = at;
-            hud_widget_was[hud_widget_count] = 0;
-            host->read_guest(host->context, at + WIDGET_HIDDEN, &hud_widget_was[hud_widget_count], 4);
-            hud_widget_count++;
-            n = (int)strlen(line);
-            if (n < (int)sizeof(line) - 16) snprintf(line + n, sizeof(line) - (size_t)n, " %06X", at);
-            at += 0x4Cu;                    /* a widget is 0x50 bytes or more */
-        }
-        if (!hud_widget_count) why = "no HUD widgets found";
-        else {
-            host->log(host->context, line);
-            hud_hold = 1;
-            hud_hold_update();
-            snprintf(line, sizeof(line), "hud hide: %u widgets hidden (their draw skips while +0x44 is set); "
-                     "kept %06X, the subtitle box's", hud_widget_count, HUD_SUBTITLE_WIDGET);
-            host->log(host->context, line);
-        }
+        uint32_t z = 0;
+        snprintf(hud_hq, sizeof(hud_hq), "?");
+        if (n >= 2) lua_arg_text(L, 2, hud_hq, sizeof(hud_hq));
+        if (!hud_hq[0]) snprintf(hud_hq, sizeof(hud_hq), "?");
+        host->write_guest(host->context, MAP_HUD_SKIPS, &z, 4);
+        hud_hold = 1;
+        hud_log_timer = 0;
+        hud_hold_update(0);
+        snprintf(line, sizeof(line), "HUD: hidden for HQ %s (the port skips the HUD canvases' draw; subtitles, "
+                 "messages and use prompts stay)", hud_hq);
+        host->log(host->context, line);
     }
     if (why) {
-        snprintf(line, sizeof(line), "hud hide: %s", why);
+        snprintf(line, sizeof(line), "HUD: Foundry_HudHide: %s", why);
         host->log(host->context, line);
     }
     b[1] = (why && on) ? 0u : 1u;

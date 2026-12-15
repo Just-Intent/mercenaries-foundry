@@ -8930,6 +8930,9 @@ end
 -- Foundry_HudHide keeps every HUD widget's hidden flag set each frame (their
 -- draw skips while it is) and puts them back after; the cinematic signals
 -- are the fallback without it.
+-- 0.574: the widget flags didn't keep it away either. Foundry_HudHide(1, hq)
+-- now has the port skip the HUD canvases' draw itself (as its F10 toggle),
+-- the subtitles, messages and use prompts kept; the plugin logs it each second.
 function {P}HqHud(on, why)
 if on then
 if not {P}HqHudGone then return end
@@ -8944,10 +8947,10 @@ if Foundry_Log then Foundry_Log('hq mode: HUD back (' .. why .. '; ' .. (how == 
 else
 if {P}HqHudGone then return end
 local ok, said
-if Foundry_HudHide then ok, said = Foundry_HudHide(1) end
+if Foundry_HudHide then ok, said = Foundry_HudHide(1, tostring({P}HqIn)) end
 if ok then
 {P}HqHudGone = 'widgets'
-if Foundry_Log then Foundry_Log('hq mode: HUD hidden by widget flags ' .. why .. ' (Foundry_HudHide: ' .. tostring(said) .. ')') end
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden, its draw skipped ' .. why .. ' (Foundry_HudHide: ' .. tostring(said) .. ')') end
 else
 {P}HqHudGone = 'cinematic'
 Cinematic_SignalStart()

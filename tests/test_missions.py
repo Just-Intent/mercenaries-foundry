@@ -1601,11 +1601,13 @@ class HqVoicedLinesTest(unittest.TestCase):
             g["Cinematic_SignalStart"] = lambda *a: calls.append("start") or []
             g["Cinematic_SignalEnd"] = lambda *a: calls.append("end") or []
             if plugin:
-                g["Foundry_HudHide"] = lambda on=1, *_: calls.append(f"hide {on:g}") or [True, "hidden" if on else "back"]
+                g["Foundry_HudHide"] = lambda on=1, hq=None, *_: (calls.append(f"hide {on:g}" + (f" {hq}" if hq else ""))
+                                                                  or [True, "hidden" if on else "back"])
+            g["gaza_HqIn"] = "allies"      # 0.574: the HQ's name goes to the plugin's log
             it.run(body + "gaza_HqHud(false, 'on entry (allies)')\ngaza_HqHud(true, 'out of the HQ')\n", "hud")
             if plugin:
-                self.assertEqual(calls, ["hide 1", "hide 0"])
-                self.assertEqual(log, ["hq mode: HUD hidden by widget flags on entry (allies) (Foundry_HudHide: hidden)",
+                self.assertEqual(calls, ["hide 1 allies", "hide 0"])
+                self.assertEqual(log, ["hq mode: HUD hidden, its draw skipped on entry (allies) (Foundry_HudHide: hidden)",
                                        "hq mode: HUD back (out of the HQ; Foundry_HudHide(0))"])
             else:
                 self.assertEqual(calls, ["start", "end"])
