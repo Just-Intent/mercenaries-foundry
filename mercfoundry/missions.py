@@ -329,7 +329,7 @@ AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
                 "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear",
-                "pursue", "drive_test", "smoke", "remove")
+                "pursue", "drive_test", "smoke", "remove", "lock")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -422,6 +422,23 @@ def when_of(text, count, what, own=0):
                      f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, killed:<actor>, hostile:<actor>, boarded:<vehicle> "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
+
+
+def after_field(item, count, what):
+    """0.580: ', aw = ..., an = ...' for an order, action or radio line's
+    "after" (a starts:/done: or a moment): its moment counts only once that
+    has happened, before it it's skipped and logged (Gaza's Crossroads: a
+    destroyed: moment came long before the breach it was meant to follow)."""
+    gate = item.get("after") if isinstance(item, dict) else None
+    if gate is None:
+        return ""
+    if not isinstance(gate, str):
+        raise ValueError(f"{what}: \"after\" is a moment (\"done:4\", \"starts:2\", \"destroyed:<actor>\", ...)")
+    g = when_of(gate, count, f"{what}: \"after\"")
+    if g[0] not in ("starts", "done") + AFTER_MOMENTS:
+        raise ValueError(f"{what}: \"after\" names an objective starting or done, or a moment, not {gate!r}")
+    gn = f"foundry{g[1]}" if g[0] in ("starts", "done") else g[1]
+    return f", aw = '{g[0]}', an = {_lua_str(gn)}, atext = {_lua_str(when_text(g))}"
 
 
 def when_text(when):
@@ -628,6 +645,11 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             if not targets:
                 raise ValueError(f"{what}: give \"targets\" or \"squad\"")
             row += f", targets = {lua_list(targets)}, on = {'false' if a.get('on') is False else 'true'}"
+        elif act == "lock":
+            # 0.580 (Crossroads' getaway car, until the breach): the player can't
+            # get in (retail's ActorVehicle_Lock(v, 'prokat'), sw_mafia5's
+            # helicopter), "on": false lets him again ('none')
+            row += f", targets = {lua_list(names(a, 'targets', what))}, on = {'false' if a.get('on') is False else 'true'}"
         elif act == "zones":
             # 0.440: zones' events on or off (Boundary_Enable): a trigger armed later
             row += f", zones = {lua_list(names(a, 'zones', what))}, on = {'false' if a.get('on') is False else 'true'}"
@@ -908,6 +930,7 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 row += f", most = {int(most)}"
             if a.get("until"):
                 row += ", " + moment(a["until"], f"{what}: \"until\"", prefix="until")
+        row += after_field(a, len(objs), what)
         row += delay_of(a, what, "tFoundryActions", "foundry_Action", k, "A")
         rows.append(f"{{ {row} }}")
     return rows
@@ -2745,6 +2768,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         else:
             raise ValueError(f"radio line {k}: give a \"sound\", a \"text\" or both")
         if when[0] != "end":
+            row += after_field(line, len(objs), f"radio line {k}")
             row += delay_of(line, f"radio line {k}", "tFoundryRadio", "foundry_Say", k, "R")
         radio.append(f"{{ {row} }}")
     radio_table = ",\n".join("  " + r for r in radio)
@@ -3084,6 +3108,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 row += f", members = {_roster_expr([], [o['squad']], squad_members)}"
             else:
                 row += f", members = {{ {', '.join(_lua_str(m) for m in members)} }}"
+        row += after_field(o, len(objs), what)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
@@ -3506,8 +3531,9 @@ end
 -- the objective message they come with; the contract completes after the
 -- last one has played.
 function foundry_Radio(sWhen, sName)
+foundry_Happened(sWhen, sName)
 for i, r in ipairs(tFoundryRadio) do
-if not r.said and r.when == sWhen and r.after == sName then foundry_Say(r) end
+if not r.said and r.when == sWhen and r.after == sName and foundry_AfterOk(r, 'radio line ' .. i) then foundry_Say(r) end
 end
 end
 -- Music: Audio_PlayMusic as retail missions switch to a card or action
@@ -3573,19 +3599,20 @@ sFoundryWeather = nil
 end
 function foundry_RadioZone(playerActor, boundaryName)
 for i, r in ipairs(tFoundryRadio) do
-if not r.said and r.when == 'zone' and r.zone == boundaryName then foundry_Say(r) end
+if not r.said and r.when == 'zone' and r.zone == boundaryName and foundry_AfterOk(r, 'radio line ' .. i) then foundry_Say(r) end
 end
 end
 -- Squad orders: retail's Squad_Command verbs (Attack, Wait, TacticalMove to
 -- a point set, MoveToActor) and, for a path, PathMove for each member.
 function foundry_Orders(sWhen, sName)
+foundry_Happened(sWhen, sName)
 for i, o in ipairs(tFoundryOrders) do
-if not o.given and o.when == sWhen and o.after == sName then foundry_Order(o) end
+if not o.given and o.when == sWhen and o.after == sName and foundry_AfterOk(o, 'order ' .. o.act .. ' to ' .. tostring(o.squad)) then foundry_Order(o) end
 end
 end
 function foundry_OrderZone(playerActor, boundaryName)
 for i, o in ipairs(tFoundryOrders) do
-if not o.given and o.when == 'zone' and o.zone == boundaryName then foundry_Order(o) end
+if not o.given and o.when == 'zone' and o.zone == boundaryName and foundry_AfterOk(o, 'order ' .. o.act .. ' to ' .. tostring(o.squad)) then foundry_Order(o) end
 end
 end
 -- Squads that appear later: load their layer; the squad is there a moment
@@ -6512,6 +6539,17 @@ end
 # 0.438: world moments, actions, and the objectives' new parts (identify, sell,
 # too far from the escortees, a health bar). A plain string: no f-string braces.
 MECHANICS_LUA = """
+-- 0.580: what has happened (objectives starting and done, moments), for an
+-- order's, action's or radio line's "after": its moment before that is skipped
+tFoundryHappened = {}
+function foundry_Happened(sWhen, sName)
+if sWhen and sName then tFoundryHappened[sWhen .. ':' .. sName] = true end
+end
+function foundry_AfterOk(r, what)
+if not r.aw or tFoundryHappened[r.aw .. ':' .. r.an] then return true end
+foundry_Note(what .. ' skipped: ' .. r.when .. ':' .. tostring(r.zone or r.after) .. ' came before ' .. r.atext)
+return false
+end
 -- 0.504: "<moment> after <moment>": its watch starts when the other happens
 -- (every moment ends in foundry_Actions, which calls this)
 function foundry_Gates(sWhen, sName)
@@ -6668,6 +6706,19 @@ return
 end
 foundry_Note('killed: ' .. who .. ' by the player (hit by the player or the vehicle they drive)')
 end
+if m.kind == 'destroyed' then
+-- 0.580: what fired it (Crossroads: a bike made invincible was "destroyed"
+-- long before anyone fought there): in the world or not, its health, where
+local n = m.name
+local ex = Utility_DoesActorExist(n)
+local hp = ex and Actor_GetHitPoints and Actor_GetHitPoints(n)
+local x, y, z = nil, nil, nil
+if ex then x, y, z = Actor_GetPosition(n) end
+foundry_Note('destroyed: ' .. n .. (ex and (' health ' .. foundry_Tenths(hp) .. (Actor_IsAlive(n) and ', alive' or ', dead')
+             .. (x and (' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. ')') or '')) or ' NOT in the world (removed or never there)')
+             .. ((tFoundryInvincible and tFoundryInvincible[n]) and '; made invincible by the contract' or '')
+             .. ', the player ' .. foundry_Tenths(ex and Utility_GetDistanceBetweenActors(n, 'player0')) .. ' m off')
+end
 foundry_Note('moment: ' .. m.kind .. ' ' .. (m.key or m.name))
 foundry_Moment(m.kind, m.key or m.name)
 end
@@ -6687,15 +6738,16 @@ end
 -- Actions (0.438): done to the world when their moment comes ("delay" later),
 -- as retail's contracts do it.
 function foundry_Actions(sWhen, sName)
+foundry_Happened(sWhen, sName)
 foundry_Gates(sWhen, sName)
 for i, a in ipairs(tFoundryActions) do
-if not a.given and a.when == sWhen and a.after == sName then foundry_Action(a) end
+if not a.given and a.when == sWhen and a.after == sName and foundry_AfterOk(a, 'action ' .. a.act) then foundry_Action(a) end
 if a.untilWhen == sWhen and a.untilAfter == sName then a.stopped = true end
 end
 end
 function foundry_ActionZone(playerActor, boundaryName)
 for i, a in ipairs(tFoundryActions) do
-if not a.given and a.when == 'zone' and a.zone == boundaryName then foundry_Action(a) end
+if not a.given and a.when == 'zone' and a.zone == boundaryName and foundry_AfterOk(a, 'action ' .. a.act) then foundry_Action(a) end
 if a.untilWhen == 'zone' and a.untilZone == boundaryName then a.stopped = true end
 end
 end
@@ -6850,8 +6902,19 @@ bFoundryRelations = bFoundryRelations or not a.keep
 elseif a.act == 'mood' then
 Faction_ModifyRelation(a.faction, HERO_FACTION, a.amount)
 elseif a.act == 'invincible' then
+tFoundryInvincible = tFoundryInvincible or {}
 for j, t in ipairs(a.targets) do
-if Utility_DoesActorExist(t) then Actor_SetInvincible(t, a.on) end
+tFoundryInvincible[t] = a.on and true or nil
+if Utility_DoesActorExist(t) then Actor_SetInvincible(t, a.on)
+else foundry_Note('invincible: ' .. t .. ' not in the world yet: NOT made ' .. (a.on and 'invincible' or 'mortal')) end
+end
+elseif a.act == 'lock' then
+-- 0.580: the player kept out of a vehicle (retail's 'prokat': the player's model), or let in
+for j, t in ipairs(a.targets) do
+if Utility_DoesActorExist(t) then
+ActorVehicle_Lock(t, a.on and 'prokat' or 'none')
+foundry_Note('lock: ' .. t .. (a.on and ' locked: the player cannot get in' or ' unlocked'))
+else foundry_Note('lock: ' .. t .. ' not in the world') end
 end
 elseif a.act == 'zones' then
 for j, z in ipairs(a.zones) do

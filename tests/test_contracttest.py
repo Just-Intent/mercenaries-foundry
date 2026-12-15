@@ -1975,6 +1975,49 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertRegex(notes, r"drive: heli arrived \([\d.]+ m from the end of its path; command status")
         self.assertIn("order hold to heli", notes)
 
+    def test_after_skips_a_moment_that_comes_too_soon(self):
+        """0.580 (The Crossroads): an order, action or radio line with "after"
+        counts its moment only once that has happened; before, it's skipped and
+        logged. A "lock" action keeps the player out of a vehicle."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "goto", "text": "Then", "zone": "lz2"}],
+               "orders": [{"when": "destroyed:tank1", "after": "done:1", "targets": ["doc"], "do": "hold"}],
+               "actions": [{"when": "destroyed:tank1", "after": "done:1", "do": "popup", "title": "T", "text": "Boom"},
+                           {"when": "start", "do": "lock", "targets": ["tank2"]},
+                           {"when": "done:1", "do": "lock", "targets": ["tank2"], "on": False}],
+               "radio": [{"when": "destroyed:tank1", "after": "done:1", "text": "It's down!"}]}
+        scripts, world = build(doc)
+        world.zones |= {"lz2"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("aw = 'done', an = 'foundry1', atext = 'done:1'", src)
+        g = ct._new_game(scripts, world, retail(scripts))
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        g.dead.add("tank1")                          # before objective 1 is done
+        g.advance(3.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("order hold to doc skipped: destroyed:tank1 came before done:1", notes)
+        self.assertIn("action popup skipped: destroyed:tank1 came before done:1", notes)
+        self.assertIn("radio line 1 skipped: destroyed:tank1 came before done:1", notes)
+        self.assertNotIn("order hold to doc |", notes + " |")
+        self.assertIn("lock: tank2 locked: the player cannot get in", notes)
+        # once done:1 has happened, the moment counts
+        g = ct._new_game(scripts, world, retail(scripts))
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        g.enter("player0", "lz")
+        g.advance(2.0)
+        g.dead.add("tank1")
+        g.advance(3.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry1 done", notes)
+        self.assertIn("lock: tank2 unlocked", notes)
+        self.assertNotIn("skipped", notes)
+        self.assertIn("order hold to doc", notes)
+        with self.assertRaises(ValueError):
+            build(dict(doc, orders=[dict(doc["orders"][0], after="soon")]))
+
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
                "actions": [{"when": "start", "do": "mail", "subject": "Change of plan", "body": "Go north."},
