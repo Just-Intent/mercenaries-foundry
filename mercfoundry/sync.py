@@ -27,10 +27,11 @@ COMPAT_TEXT = ("; Written by mercfoundry mod sync for the built Foundry mods.\n"
                "expanded_world_properties=1\n"
                "; more main heap: big maps stream without running out of memory\n"
                "expanded_game_heap=1\n"
-               "; 0.558: MiB the expanded heap adds (retail 18.6 MiB; 16 before); the\n"
-               "; runtime gives what the lower 64 MiB has free less 6 MiB, and logs it\n"
-               "; ([GAME-HEAP] heap: N MB). Older runtimes ignore it (16)\n"
-               "game_heap_extra_mb=32\n")
+               "; MiB the expanded heap adds (4 to 40; retail heap 18.6 MiB). 32 crashed on\n"
+               "; the opening screen (0.559 playtest); 16 boots. The runtime gives at most\n"
+               "; what the lower 64 MiB has free less 12 MiB, and logs the lower bank\n"
+               "; ([GAME-HEAP], [LOWER-BANK] in the preview log)\n"
+               "game_heap_extra_mb=16\n")
 SOURCE_DIRS = ("text", "scripts", "objects", "encounters", "missions", "textures", "models", "layout",
                "animations", "animtables", "terrain", "sounds")
 
