@@ -519,6 +519,8 @@ def _apply_encounters(data, folder, result):
             posts = _ms.post_markers(layer.lower(), mission_docs[layer.lower()])
             # 0.522: and each drop's marker at its path's last node (its fallback when the path stalls)
             posts += _ms.drop_markers(layer.lower(), mission_docs[layer.lower()], doc.get("paths"))
+            # 0.578: and each parking follow's marker, moved behind its target as its vehicles come in
+            posts += _ms.follow_markers(layer.lower(), mission_docs[layer.lower()], doc)
             if posts:
                 doc = dict(doc, objects=list(doc.get("objects") or []) + posts)
         if layer.lower() in mission_docs and mission_docs[layer.lower()].get("waves"):

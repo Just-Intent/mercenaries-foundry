@@ -1561,6 +1561,41 @@ def drop_markers(asset_id, doc, paths):
     return out
 
 
+def follow_marker_name(asset_id, k):
+    """0.578: the marker a parking follow (order k) keeps behind its target:
+    its vehicles drive to it with MoveToActor, slowing, as they come in."""
+    return f"foundry_follow_{asset_id.lower()}_{k}"
+
+
+def _first_position(doc):
+    """Any [x, y, z] "position" in a layer doc (where a follow's marker waits
+    until it's first moved)."""
+    stack = [doc]
+    while stack:
+        d = stack.pop(0)
+        if isinstance(d, dict):
+            p = d.get("position")
+            if isinstance(p, list) and len(p) == 3 and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) for v in p):
+                return [float(v) for v in p]
+            stack.extend(d.values())
+        elif isinstance(d, list):
+            stack.extend(d)
+    return [0.0, 0.0, 0.0]
+
+
+def follow_markers(asset_id, doc, layer_doc):
+    """[object spec] for the mission's own layer (0.578): each follow order
+    whose vehicles park gets an invisible location marker (as a defend
+    post's), moved behind the target as they come in."""
+    out = []
+    for k, o in enumerate(doc.get("orders") or [], 1):
+        if isinstance(o, dict) and o.get("do") == "follow" and o.get("park", True) is True:
+            out.append({"from": POST_MARKER_FROM, "name": follow_marker_name(asset_id, k),
+                        "position": _first_position(layer_doc), "yaw": 0.0})
+    return out
+
+
 def post_markers(asset_id, doc):
     """[object spec] for the mission's own layer (0.479): each defend "post"
     without its own "post_path", a copy of retail's journalist's filming spot
@@ -2491,6 +2526,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                                      f"(more than \"resume\" + 20), or false")
                 row += (f", park = true, ring1 = {float(ring[0]):g}, ring2 = {float(ring[1]):g}, resume = {float(resume):g}, "
                         f"catch = {float(catch) if catch is not False else 0:g}, nmembers = {len(members)}")
+                if act == "follow":
+                    row += f", mark = {_lua_str(follow_marker_name(asset_id, k))}"     # 0.578: the approach's
         if act == "follow":
             # 0.534: how they keep up (foundry_Pace: people re-ordered to run or
             # sprint when behind; vehicles flat out when far behind)
@@ -6482,11 +6519,12 @@ Ai_Unanchor(v)
 Ai_CommandDefault(v, 'Follow', o.target, dist, 'medPri')
 local x, y, z = Actor_GetPosition(v)
 tFoundryFollows[v] = { o = o, t = o.target, dist = dist, state = 'following', lx = x, lz = z, still = 0,
-                       pveh = foundry_FollowVehicle(o.target) }
+                       pveh = foundry_FollowVehicle(o.target), mark = o.mark }
 foundry_Note('follow: ' .. v .. ' following ' .. o.target .. ' at ' .. foundry_Tenths(dist) .. ' m (' .. tostring(ty)
              .. '; parks there when ' .. o.target .. ' is under 2 m/s, resumes past ' .. o.resume .. ' m'
              .. (o.catch > 0 and (', brought up from ' .. o.catch .. ' m behind') or '') .. ')')
 if not bFoundryFollowTick then bFoundryFollowTick = true Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) end
+if not bFoundryApproachTick then bFoundryApproachTick = true Event_RelativeTimer('foundry_ApproachTick', 'b', 0.25) end
 return true
 end
 -- 'foot', or the player's vehicle as a number (Utility_GetActorsVehicle gives
@@ -6502,6 +6540,7 @@ if not (x and x2) then return 0 end
 return foundry_Root((x - x2) * (x - x2) + (z - z2) * (z - z2))
 end
 function foundry_FollowGo(v, f, why)
+f.ux, f.uz, f.tier, f.bx, f.bz = nil, nil, nil, nil, nil
 Ai_Unanchor(v)
 Ai_CommandClearAll(v)
 Ai_CommandDefault(v, 'Follow', f.t, f.dist, 'medPri')
@@ -6544,6 +6583,135 @@ c.age = 1
 end
 end
 end
+end
+-- 0.578: the approach (Lifeline's aid truck: the engine's Follow drives at
+-- the target flat out, so a following vehicle didn't slow, ran into the
+-- player or drove round him before it was parked, a second on). Inside 3x
+-- the ring's outer radius, with the target under 4 m/s, the Follow gives way
+-- to MoveToActor (retail's speed factor and arrival radius, as its scripts
+-- give it: 0.75, 10) to the order's marker, kept behind the target: back
+-- along its route (its newest point 8 to 60 m back), or on the side the
+-- vehicle comes from if it hasn't moved. The speed factor is what it can
+-- still stop from by its ring braking at 3 m/s2 (1, 0.8, 0.6, 0.45, 0.3 of
+-- 15 m/s); every 0.25 s it's looked at, and parked (orders cleared, anchored
+-- 3 m) at its ring less what it still needs to brake, or at once if it's ever
+-- too close. The target moving off again (4 m/s over a second) hands it back
+-- to Follow.
+function foundry_ApproachStart(v, f, d, tspeed)
+f.state, f.slowat, f.mind, f.tier = 'approach', d, d, nil
+Ai_CommandDefault(v, 'Wait', 'loPri')       -- no Follow to fall back on when the move ends
+local m = f.mark and Utility_DoesActorExist(f.mark)
+foundry_Note('follow: ' .. v .. ' slowing at ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (' .. f.t .. ' at '
+             .. foundry_Tenths(tspeed) .. ' m/s): MoveToActor ' .. (m and ('its marker, kept behind ' .. f.t) or (f.t .. ' (no marker)'))
+             .. ', stopping at ' .. foundry_Tenths(f.dist) .. ' m')
+foundry_ApproachDrive(v, f, d)
+end
+-- where behind the target its marker goes: (ux, uz) a unit step back from it
+function foundry_ApproachBehind(v, f)
+local tx, ty, tz = Actor_GetPosition(f.t)
+local q = foundry_CrumbBack(f.t, 8, 60)
+local x, y, z = Actor_GetPosition(v)
+local bx, bz = x, z
+if q then bx, bz = q[1], q[3] end
+local l = foundry_FollowDist(bx, bz, tx, tz)
+if l < 0.5 then return tx, ty, tz, 0, 0 end
+return tx, ty, tz, (bx - tx) / l, (bz - tz) / l
+end
+function foundry_ApproachDrive(v, f, d)
+local tx, ty, tz, ux, uz = foundry_ApproachBehind(v, f)
+f.ux, f.uz = ux, uz
+local r1 = f.o.ring1
+local bx, bz = tx + ux * r1, tz + uz * r1
+-- the speed it can still stop from by its ring, braking gently (3 m/s2):
+-- sqrt(2 a L), as a share of 15 m/s, in steps
+local L = d - f.dist
+if L < 0 then L = 0 end
+local want = foundry_Root(6 * L) / 15
+local tier = 0.3
+if want >= 1 then tier = 1.0 elseif want >= 0.8 then tier = 0.8 elseif want >= 0.6 then tier = 0.6
+elseif want >= 0.45 then tier = 0.45 end
+local moved = not f.bx or foundry_FollowDist(bx, bz, f.bx, f.bz) > 4
+if tier == f.tier and not moved then return end
+local m = f.mark and Utility_DoesActorExist(f.mark)
+local to, r = f.t, f.dist
+if m then
+Actor_SetPosition(f.mark, bx, ty, bz)
+to, r = f.mark, f.dist - r1 + 3
+end
+Ai_CommandClearAll(v)
+Ai_Command(v, 'MoveToActor', to, tier, r, 'hiPri')
+if f.tier and tier ~= f.tier then
+foundry_Note('follow: ' .. v .. ' slower, ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ': speed ' .. tier)
+end
+f.tier, f.bx, f.bz = tier, bx, bz
+end
+function foundry_ApproachPark(v, f, d, why)
+Ai_CommandClearAll(v)
+Ai_Anchor(v, 3, 1)
+local x, y, z = Actor_GetPosition(v)
+local tx, ty, tz = Actor_GetPosition(f.t)
+local behind = d
+if f.ux and (f.ux ~= 0 or f.uz ~= 0) then behind = (x - tx) * f.ux + (z - tz) * f.uz end
+f.state, f.parkd, f.chase = 'parked', d, nil
+foundry_Note('follow: ' .. v .. ' slowing at ' .. foundry_Tenths(f.slowat) .. ' m, stopped at ' .. foundry_Tenths(d)
+             .. ' m from ' .. f.t .. ', ' .. foundry_Tenths(behind) .. ' m behind (' .. why .. '; nearest '
+             .. foundry_Tenths(f.mind) .. ' m)')
+end
+-- every 0.25 s while anything follows: the target's speed from its own
+-- samples (the route's is a second or two behind), the approach begun inside
+-- 3x the ring's outer radius or the vehicle's braking distance at its speed
+-- plus 10 m, whichever is further (a catch-up flat out comes in at 30 m/s),
+-- and one that's ever too close stopped at once
+function foundry_ApproachTick()
+bFoundryApproachTick = false
+if bFoundryOver then return end
+local any = false
+for v, f in pairs(tFoundryFollows) do
+any = true
+if Utility_DoesActorExist(v) and Actor_IsAlive(v) and Utility_DoesActorExist(f.t) and not f.put then
+local tx, ty, tz = Actor_GetPosition(f.t)
+local x, y, z = Actor_GetPosition(v)
+local d = foundry_FollowDist(x, z, tx, tz)
+-- the target's speed over the last second (five samples 0.25 s apart)
+if not f.tsh then f.tsh = {} end
+table.insert(f.tsh, { tx, tz })
+if table.getn(f.tsh) > 5 then table.remove(f.tsh, 1) end
+local ts, n = 0, table.getn(f.tsh)
+if n > 1 then ts = foundry_FollowDist(tx, tz, f.tsh[1][1], f.tsh[1][2]) / ((n - 1) * 0.25) end
+local vs = Actor_GetVelocity and Actor_GetVelocity(v) or 0
+if type(vs) ~= 'number' then vs = 0 end
+local close = f.o.ring1 * 0.6
+if close < 3 then close = 3 end
+if f.state == 'approach' then
+if d < f.mind then f.mind = d end
+if ts >= 4 then f.moving = (f.moving or 0) + 1 else f.moving = 0 end
+if d < close then
+foundry_ApproachPark(v, f, d, 'TOO CLOSE: stopped at once')
+elseif d <= f.dist + 2 + vs * vs / 12 then
+foundry_ApproachPark(v, f, d, 'at its ring' .. (d > f.dist + 2 and (', braking from ' .. foundry_Tenths(vs) .. ' m/s') or ''))
+elseif f.moving >= 2 then
+foundry_FollowGo(v, f, 'following again: ' .. f.t .. ' moving off at ' .. foundry_Tenths(ts) .. ' m/s ('
+                 .. foundry_Tenths(d) .. ' m off)')
+elseif f.bx and f.mark and Utility_DoesActorExist(f.mark) and foundry_FollowDist(x, z, f.bx, f.bz) <= f.dist - f.o.ring1 + 3 then
+foundry_ApproachPark(v, f, d, 'at its place behind ' .. f.t)
+else
+foundry_ApproachDrive(v, f, d)
+end
+elseif f.state == 'following' then
+local brake = f.dist + vs * vs / 6 + 10
+local zone = f.o.ring2 * 3
+if brake > zone then zone = brake end
+if d < close and vs > 1 then
+f.slowat, f.mind = d, d
+foundry_ApproachPark(v, f, d, 'TOO CLOSE: stopped at once, at ' .. foundry_Tenths(vs) .. ' m/s')
+elseif ts < 4 and d > f.dist + 2 and d <= zone then
+f.chase = nil
+foundry_ApproachStart(v, f, d, ts)
+end
+end
+end
+end
+if any then bFoundryApproachTick = true Event_RelativeTimer('foundry_ApproachTick', 'b', 0.25) end
 end
 function foundry_FollowTick()
 local any = false
@@ -6603,6 +6771,8 @@ elseif f.state == 'parked' then
 if d > f.o.resume and d > (f.parkd or 0) + 10 then
 foundry_FollowGo(v, f, 'resuming (' .. f.t .. ' ' .. foundry_Tenths(d) .. ' m off)')
 end
+elseif f.state == 'approach' then
+-- 0.578: foundry_ApproachTick has it (every 0.25 s)
 elseif tspeed < 2 and d <= f.dist + 8 + early then
 Ai_CommandClearAll(v)
 Ai_Anchor(v, 3, 1)

@@ -235,6 +235,8 @@ class _Interp(Interpreter):
             self.game.ai_command(self, args)       # 0.475: the moves the world models
         if name == "Ai_CommandDefault" and len(args) >= 2:    # 0.576: each one's default order, last given
             self.game.ai_default[_s(args[0])] = _s(args[1])
+        if self.game.FOLLOW_DRIVE:
+            self.game.drive_order(name, args)
         if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
             self.game.seq += 1
             return (self.game.seq,)
@@ -249,6 +251,9 @@ class ContractGame(Game):
         super().__init__(scripts)
         self.world = world
         self.ai_default = {}
+        # 0.578: the drive model (FOLLOW_DRIVE)
+        self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, set(), {}, {}
+        self.drive_nearest, self.drive_turned, self.drive_ring = {}, {}, {}
         self.retail_called, self.retail_defined = retail_called, retail_defined
         self.master = self.mission = None
         self.mission_name = None
@@ -627,6 +632,8 @@ class ContractGame(Game):
             "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
             # 0.507: put somewhere (a reporter on his post)
             "Actor_SetPosition": lambda a=None, x=0.0, y=0.0, z=0.0, *_: (G.positions.__setitem__(_s(a), (float(x), float(y), float(z))), ())[1],
+            # 0.578: the drive model's speed (0 without it, as before)
+            "Actor_GetVelocity": lambda a=None, *_: (G.speeds.get(_s(a), 0.0),),
             "Utility_GetDistanceBetweenActors": lambda a=None, b=None, *_: (
                 (G.distance(_s(a), _s(b)),) if G.ESCORT_WALK else
                 # 0.522: a vehicle the sim drove (MoveToActor), measured from where it is
@@ -801,6 +808,11 @@ class ContractGame(Game):
         while True:
             self.fire_ready()
             due = [(e["due"], e["seq"], h) for h, e in self.events.items() if e["kind"] == "timer" and e["due"] <= end]
+            if self.FOLLOW_DRIVE:       # 0.578: the vehicles drive between the timers
+                upto = min(due)[0] if due else end
+                while self.time + self.DRIVE_STEP <= upto + 1e-9:
+                    self.time += self.DRIVE_STEP
+                    self.drive_step(self.DRIVE_STEP)
             if not due:
                 break
             t, _, h = min(due)
@@ -809,6 +821,96 @@ class ContractGame(Game):
             self.invoke(e["lua"], e["cb"], *e["args"])
         self.time = end
         self.fire_ready()
+
+    # 0.578, for tests: following vehicles drive (FOLLOW_DRIVE). Every 0.1 s a
+    # vehicle with the engine's Follow default (flat out at its target until
+    # within its distance, as the engine's does) or a MoveToActor (its speed
+    # factor of 15 m/s, stopping at its radius) speeds up at 4 m/s2, brakes at
+    # 6, and turns at most 1.5 rad/s toward where it's going; anchored or with
+    # nothing to do it brakes. What each does near the player is kept: its
+    # nearest pass, how far inside its stop it went, how much it turned there.
+    FOLLOW_DRIVE = False
+    DRIVE_STEP, DRIVE_TOP, DRIVE_ACCEL, DRIVE_BRAKE, DRIVE_TURN = 0.1, 15.0, 4.0, 6.0, 1.5
+
+    def drive_order(self, name, args):
+        args = list(args)
+        if not args:
+            return
+        v = _s(args[0])
+        if name == "Ai_CommandDefault" and len(args) >= 2:
+            cmd = (_s(args[1]) or "").lower()
+            kind = getattr(self.world, "vehicles", {}).get(v.lower(), "")
+            if cmd == "follow" and self.is_vehicle(v) and "HELICOPTER" not in kind and "AIRPLANE" not in kind:   # (ground vehicles)
+                dist = args[3] if len(args) > 3 and isinstance(args[3], (int, float)) else 5.0
+                self.drive_default[v] = ("follow", _s(args[2]), 1.0, float(dist))
+                self.drive_ring[v] = float(dist)
+            elif v in self.drive_default:
+                self.drive_default[v] = None
+        elif name in ("Ai_Command", "Ai_CommandQueue") and len(args) > 2 and (_s(args[1]) or "").lower() == "movetoactor" \
+                and v in self.drive_default:
+            f = float(args[3]) if len(args) > 3 and isinstance(args[3], (int, float)) else 1.0
+            f = min(f, 1.0)             # (the vehicle's top speed: a factor over 1 is flat out, no faster)
+            r = float(args[4]) if len(args) > 4 and isinstance(args[4], (int, float)) else 1.0
+            self.drive_cmd[v] = ("moveto", _s(args[2]), f, r)
+        elif name == "Ai_CommandClearAll":
+            self.drive_cmd.pop(v, None)
+        elif name == "Ai_Anchor":
+            self.anchored.add(v)
+        elif name == "Ai_Unanchor":
+            self.anchored.discard(v)
+
+    def drive_step(self, dt):
+        import math
+        px, _, pz = self.positions.get("player0", (0.0, 0.0, 0.0))
+        for v in list(self.drive_default):
+            if v in self.dead or v in self.removed:
+                continue
+            mode = self.drive_cmd.get(v) or self.drive_default.get(v)
+            x, y, z = self.positions.get(v, (0.0, 0.0, 0.0))
+            s = self.speeds.get(v, 0.0)
+            h = self.heading.get(v)
+            want = 0.0
+            if mode and v not in self.anchored:
+                tx, _, tz = self.positions.get(mode[1], (0.0, 0.0, 0.0))
+                d = math.hypot(tx - x, tz - z)
+                if d > mode[3]:
+                    want = self.DRIVE_TOP * mode[2]
+                    aim = math.atan2(tx - x, tz - z)
+                    if h is None:
+                        h = aim
+                    turn = (aim - h + math.pi) % (2 * math.pi) - math.pi
+                    step = max(-self.DRIVE_TURN * dt, min(self.DRIVE_TURN * dt, turn))
+                    if s > 0.5 and math.hypot(px - x, pz - z) < 40:
+                        self.drive_turned[v] = self.drive_turned.get(v, 0.0) + abs(step)
+                    h += step
+            s = min(want, s + self.DRIVE_ACCEL * dt) if want > s else max(want, s - self.DRIVE_BRAKE * dt)
+            if h is not None and s > 0:
+                x, z = x + math.sin(h) * s * dt, z + math.cos(h) * s * dt
+                self.positions[v] = (x, y, z)
+            self.speeds[v], self.heading[v] = s, h
+            dp = math.hypot(px - x, pz - z)
+            if dp < self.drive_nearest.get(v, 1e9):
+                self.drive_nearest[v] = dp
+
+    def drive_problems(self, ring_near=None):
+        """A following vehicle that rammed the player (within 3 m), went well
+        inside its ring (under 60% of ring_near, default its own follow
+        distance) or drove round (turned over 270 degrees within 40 m of him)."""
+        out = []
+        import math
+        for v in sorted(self.drive_default):
+            near = self.drive_nearest.get(v)
+            if near is None:
+                continue
+            ring = ring_near if ring_near is not None else self.drive_ring.get(v, 10.0)
+            if near < 3:
+                out.append(f"follow: {v} RAMMED the player: within {near:.1f} m")
+            elif near < 0.6 * ring:
+                out.append(f"follow: {v} overshot: {near:.1f} m from the player, inside its ring ({ring:g} m)")
+            turned = math.degrees(self.drive_turned.get(v, 0.0))
+            if turned > 270:
+                out.append(f"follow: {v} drove round the player: turned {turned:.0f} degrees within 40 m of him")
+        return out
 
     # 0.475: what an AI command does in the world, a few seconds on: Exit gets
     # them out, PathMove to a defend "post"'s path takes them to the post,
@@ -923,6 +1025,8 @@ class ContractGame(Game):
             self.next_handle += 1
         if cmd == "exit":
             at(1.0, lambda: self.get_out(who))
+        elif cmd == "movetoactor" and self.FOLLOW_DRIVE and who in self.drive_default:
+            pass                        # 0.578: the drive model takes it (drive_order)
         elif cmd == "movetoactor" and len(args) > 2 and self.is_vehicle(who):
             # 0.522: a vehicle driven to an actor (a drop's fallback, a close): there
             # after a while, 10 m short of it (where it stands then)
@@ -1529,6 +1633,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     rep = Report(cid)
     g = _new_game(scripts, world, retail)
     g.STALL_DROPS = stall_drops
+    g.FOLLOW_DRIVE = True               # 0.578: following ground vehicles drive (drive_problems)
     err = start(g, cid, rows)
     if err:
         rep.problems.append(f"start: {err}")
@@ -1551,6 +1656,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
             rep.problems.append("done, but foundry_contracts didn't note it (foundry_done_" + cid + ")")
     if stall_drops:
         rep.problems += _stalled_drops(g)
+    rep.problems += g.drive_problems()
     rep.problems += _mail_problems(g)
     rep.problems += _names(mg, world, g.spawned)
     rep.problems += _code_problems(g, retail["engine"])

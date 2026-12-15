@@ -928,9 +928,10 @@ class MissionTests(unittest.TestCase):
         members = {"camp:Captives": ["C1", "C2"], "camp:Meet": ["M1"]}
         lua = missions.objectives_script("sw_china30", doc, lambda squad: members[squad])
         self.assertEqual(luacheck.check(lua), [])
-        self.assertIn("act = 'follow', enc = false, squad = 'idf_apache1, idf_apache2', target = 'player0', "
-                      "park = true, ring1 = 10, ring2 = 20, resume = 30, catch = 150, nmembers = 2, pace = 'match', "
-                      "members = { 'idf_apache1', 'idf_apache2' }", lua)
+        self.assertRegex(lua, r"act = 'follow', enc = false, squad = 'idf_apache1, idf_apache2', target = 'player0', "
+                              r"park = true, ring1 = 10, ring2 = 20, resume = 30, catch = 150, nmembers = 2, "
+                              r"mark = 'foundry_follow_sw_china30_\d+', pace = 'match', "
+                              r"members = \{ 'idf_apache1', 'idf_apache2' \}")     # 0.578: the approach's marker
         self.assertIn("target = 'pij_transport'", lua)
         self.assertIn("act = 'board', enc = 'camp', squad = 'Captives', vehicle = 'pij_transport', seat = 'passenger', "
                       "members = foundry_Sub({  }, { { 'camp', 'Captives', { 'C1', 'C2' } } })", lua)

@@ -1507,6 +1507,47 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, fail=[dict(doc["fail"][0], flee_speed="slow")]))
 
+    def test_a_following_vehicle_slows_and_stops_behind(self):
+        """0.578 (Gaza's Lifeline: the aid truck didn't slow, ran into the player or drove round him):
+        the drive model fails the engine's own Follow, and the approach stops behind him at its ring."""
+        def run(park, start=(0.0, 0.0, -100.0), player_route=None, marker=False):
+            doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+                   "orders": [{"when": "start", "targets": ["truck"], "do": "follow", "park": park}]}
+            scripts, world = build(doc)
+            world.actors |= {"truck"} | ({missions.follow_marker_name("sw_sk30", 1)} if marker else set())
+            world.vehicles.update({"truck": "TYPE_VEHICLE_CAR_GENERAL"})
+            g = ct.ContractGame(scripts, world, set(), set())
+            g.FOLLOW_DRIVE = True
+            g.positions.update({"player0": (0.0, 0.0, 0.0), "truck": start})
+            ct.start(g, "sw_sk30", {})
+            for p in player_route or ():
+                g.positions["player0"] = p
+                g.advance(1)
+            g.advance(40)
+            return g
+        old = run(False)
+        self.assertTrue(old.drive_problems(10), "the engine's Follow alone should ram or overshoot in the model")
+        new = run(True)
+        self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
+        steps = " | ".join(new.notes)
+        self.assertIn("follow: truck slowing at ", steps)
+        self.assertRegex(steps, r"follow: truck slowing at [\d.]+ m, stopped at [\d.]+ m from player0, [\d.]+ m behind "
+                                r"\(at its (ring|place behind player0)[^;]*; nearest [\d.]+ m\)")
+        self.assertIn("slower, ", steps)                  # the speed stepped down as it came in
+        self.assertLess(new.speeds["truck"], 0.5)          # and it stands
+        # the player drove north and stopped: it stops behind him (south), not past him
+        for marker in (False, True):
+            new = run(True, start=(0.0, 0.0, -150.0), marker=marker,
+                      player_route=[(0.0, 0.0, float(z)) for z in range(-60, 61, 12)])
+            self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
+            self.assertLess(new.positions["truck"][2], new.positions["player0"][2])
+        self.assertIn("MoveToActor its marker, kept behind player0", " | ".join(new.notes))
+        # coming in from the side of a player who drove north: it goes round to behind him, not at him
+        new = run(True, start=(-120.0, 0.0, 60.0), marker=True,
+                  player_route=[(0.0, 0.0, float(z)) for z in range(-60, 61, 12)])
+        self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
+        self.assertLess(new.positions["truck"][2], new.positions["player0"][2] - 3, " | ".join(new.notes))
+
     def test_vehicle_follow_parks_resumes_catches_up(self):
         """0.511: vehicles following park round the target, resume when it's
         off, are brought up on its route when far behind, and losses are logged."""
@@ -1531,10 +1572,12 @@ class RetailMechanicsTests(unittest.TestCase):
         for s in ("follow: jeep1 following transport at 10 m (TYPE_VEHICLE_CAR_GENERAL; parks there when transport "
                   "is under 2 m/s, resumes past 30 m, brought up from 150 m behind)",
                   "follow: moto1 following transport at 20 m",
-                  "follow: jeep1 parked at 8 m from transport (transport at 0 m/s)",
-                  "follow: moto1 parked at 15 m from transport",
-                  "follow: jeep1 resuming (transport 42 m off)",
-                  "follow: jeep1 follow given again: standing 142 m from transport for 5 s",
+                  # 0.578: inside 3x the ring with the transport standing: the approach parks them
+                  "follow: jeep1 slowing at 40 m from transport (transport at 0 m/s): MoveToActor ",
+                  "follow: jeep1 slowing at 40 m, stopped at 8 m from transport, ",
+                  "follow: moto1 slowing at 50 m, stopped at 15 m from transport, ",
+                  "follow: jeep1 resuming (transport ",          # (0.578: a tick later than 0.511's 42 m)
+                  "follow: jeep1 follow given again: standing ",
                   "follow: jeep1 caught up: "):
             self.assertIn(s, steps)
         self.assertIn("m back (checked in 1 s)", steps.split("follow: jeep1 caught up: ")[1].split(" | ")[0])

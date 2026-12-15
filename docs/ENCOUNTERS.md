@@ -311,6 +311,21 @@ The generated script also handles:
     there are no more (a car's Actor_SetPosition moves the actor, not its physics body, so a driven one can spring back).
     A follower coming in fast parks up to 15 m sooner ("parked early") and resumes only once the target is 10 m further
     than where it parked.
+    0.578 (Lifeline's second aid truck didn't slow, ran into the player or drove round him before stopping): the engine's
+    Follow drives at its target flat out, and the 1 s look parked it too late. Now every 0.25 s, once the target is under
+    4 m/s (over the last second) and the vehicle is within 3x the ring's outer radius, or its braking distance plus 10 m
+    if further, the Follow gives way to an approach: `MoveToActor` (retail's speed factor and arrival radius) to an
+    invisible marker the build puts in the mission's layer (`foundry_follow_<id>_<order>`, a copy of the post marker),
+    kept the ring's inner distance behind the target, back along its route, or on the side the vehicle comes from if it
+    hasn't moved. The speed factor is what it can still stop from by its ring at 3 m/s2 (1, 0.8, 0.6, 0.45, 0.3, ordered
+    again only when that changes or the marker moves 4 m); it's parked at its ring less the braking it still needs, at
+    its place behind, or at once if ever within 60% of the inner ring (3 m at least). The target moving off again hands
+    it back to Follow. Log: "follow: <v> slowing at N m from <t> (...): MoveToActor its marker, kept behind <t>",
+    "slower, N m from <t>: speed s", "follow: <v> slowing at N m, stopped at M m from <t>, B m behind (at its ring |
+    at its place behind <t> | TOO CLOSE: stopped at once; nearest N m)". test-contracts has a drive model for this
+    (`FOLLOW_DRIVE`, tests only): vehicles accelerate, brake and turn every 0.1 s, under the engine's Follow or a
+    MoveToActor, and a follower that comes within 3 m of the player, inside 60% of its ring, or turns over 270 degrees
+    within 40 m of him is reported (the engine's Follow alone rams in it).
     Editor: the follow order's Vehicles park round it, ring, resume and bring-up distances.
   - `board`: `Ai_CommandQueue(..., 'Operate', "vehicle", "seat")`, `"seat"` `passenger` (default), `driver` or `gunner` (retail's way into a vehicle); `exit`: `Ai_Command(..., 'Exit')`.
   - `board` with `"vehicle": "player"` (0.550): whatever the player drives. While the player is in a vehicle they board it (`Operate`, asked again every 10 s); when the player changes vehicle they get out of the old one and into the new; on foot they wait. It holds until another order for them, and a filming post (`"post"`) has them while it runs. `"expect": "<name>"` (optional) is the vehicle the contract had in mind, for the log: "board: <who> boards|aboard vehicle N (the player's, not <expect>)", or "<expect> (the player's)". A defend post's `"vehicle": "player"` sends them back to the vehicle the player last sat in. Gaza's Eyewitness: drives as escort objectives (one riding counts in the zone), so the trip goes on in any vehicle.
