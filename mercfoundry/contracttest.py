@@ -103,6 +103,7 @@ class BuildWorld:
         self.known = False          # the layers were read (else every name exists)
         self.vehicles = {}          # 0.501: name (lower) -> the game's Actor_GetType, from objectType
         self.crews = {}             # 0.518: name (lower) -> [(seat, template)]: its RiderOccupant_X, by RiderType_X
+        self.types = {}             # 0.565: name (lower) -> objectType (lower), templates included
         self.placed = {}            # 0.522: name (lower) -> (x, y, z) where it's placed
 
     @classmethod
@@ -119,6 +120,8 @@ class BuildWorld:
                 if obj.get("position"):
                     w.placed[obj["name"].lower()] = tuple(float(v) for v in obj["position"][:3])
                 props = {str(k).lower(): str(v) for k, v in obj.get("properties") or []}
+                if props.get("objecttype"):
+                    w.types[obj["name"].lower()] = props["objecttype"].strip().lower()
                 kind = VEHICLE_TYPES.get(props.get("objecttype", "").lower())
                 if kind:
                     w.vehicles[obj["name"].lower()] = kind
@@ -206,6 +209,11 @@ def _read_emails(text):
     return {k: (v.get("subject"), v.get("body")) for k, v in out.items()}
 
 
+# 0.565: retail's own callbacks named wrong (in the game too; not ours to fix):
+# jeff.lua registers jeff_CostumeTentDestroyed for SW's costume tent, but
+# defines jeff_costumeTentDestroyed. Seen once the sim had Utility_GetActor.
+RETAIL_MISSING_CBS = {"jeff_CostumeTentDestroyed"}
+
 # 0.562: calls that only read (allowed on a held filmer)
 _READ_CALL = re.compile(r"_(Get|Is|Does|Has|Can)[A-Z]|^Utility_GetActorAsInt$|^Foundry_Log$|^Foundry_(Sees|PathFound|AiAlert|IsEngaging)$")
 
@@ -253,6 +261,8 @@ class ContractGame(Game):
         self.film_held = set()      # 0.562: held filming ("film: X held" to "film: X released")
         self.film_touches = set()   # calls other than reads that reached one held
         self.driven = set()         # 0.522: vehicles the sim drove to a MoveToActor target
+        self.stood_by = {}          # 0.565: a civilian driver who got out, by his vehicle (name -> vehicle)
+        self.crewed = set()         # 0.565: vehicles whose crew the sim knows (their template's or placement's)
         self.exists_fn = None
         for n in getattr(world, "crews", {}):    # 0.518: placed crewed vehicles have their crews aboard
             if not n.startswith("template_") and n in world.actors:
@@ -390,7 +400,7 @@ class ContractGame(Game):
                 h = float(G.next_handle)
                 G.next_handle += 1
                 G.events[h] = {"kind": kind, "cb": cb, "args": args, "lua": lua}
-                if isinstance(cb, str) and lua.globals.get(cb) is None:
+                if isinstance(cb, str) and lua.globals.get(cb) is None and cb not in RETAIL_MISSING_CBS:
                     G.missing_cbs.add(f"{cb} ({kind})")
                 return (h,)
             return f
@@ -559,6 +569,8 @@ class ContractGame(Game):
         engine = {
             "Utility_DoesActorExist": exists, "Utility_GetActorAsInt": as_int,
             "Utility_GetActorGuidString": lambda a=None, *_: (_s(a),),
+            # 0.565: an actor by name (foundry_PlayerVeh tells the player on foot by it)
+            "Utility_GetActor": lambda a=None, *_: (_s(a),) if _s(a) == "player0" or exists(a)[0] else (),
             "Actor_IsAlive": lambda a=None, *_: (exists(a)[0] and _s(a) not in G.dead,),
             "Actor_IsSubdued": lambda a=None, *_: (_s(a) in G.subdued,),
             "Ai_IsPassenger": lambda a=None, *_: (_s(a) in G.passengers,),
@@ -594,8 +606,13 @@ class ContractGame(Game):
             "Actor_Remove": remove, "Mission_Spawn": spawn,
             # 0.508: a drive-in's point on its path (no point when DRIVE_IN_NO_POINT)
             # 0.509: people near the player (a guarded zone's); their faction
-            "Utility_GetActorsInRange": lambda ty=None, *_: (LuaTable({i: w for i, w in enumerate(sorted(G.near_people), 1)}),)
-                if _s(ty) == "TYPE_VEHICLE_HUMAN_GENERAL" and G.near_people else (),
+            "Utility_GetActorsInRange": lambda ty=None, *_: (LuaTable({i: w for i, w in enumerate(sorted(
+                (G.near_people if _s(ty) == "TYPE_VEHICLE_HUMAN_GENERAL" else ()) +
+                tuple(sorted(G.stood_by)) * (_s(ty) in ("TYPE_VEHICLE_HUMAN_GENERAL", "TYPE_VEHICLE_HUMAN_CIVILIAN"))), 1)}),)
+                if (_s(ty) == "TYPE_VEHICLE_HUMAN_GENERAL" and G.near_people) or (G.stood_by and _s(ty) in (
+                    "TYPE_VEHICLE_HUMAN_GENERAL", "TYPE_VEHICLE_HUMAN_CIVILIAN")) else (),
+            # 0.565: seated at once, in the seat asked for
+            "ActorVehicle_ReceiveRider": lambda v=None, a=None, seat=None, *_: (G.seat_as(_s(a), _s(v), _s(seat)), ())[1],
             "Ai_GetFaction": lambda a=None, *_: (G.factions.get(_s(a), "civ"),),
             "Utility_GetDistantSpawnPointOnPath": lambda path=None, x=0.0, y=0.0, z=0.0, d=0.0, *_: (
                 () if G.DRIVE_IN_NO_POINT else (True, float(x) + float(d), float(y), float(z), 90.0)),
@@ -932,6 +949,10 @@ class ContractGame(Game):
                     at(self.AI_MOVE_SECONDS, lambda p=post: self.positions.__setitem__(who, p))
                     self.calls.append(("post", (who, path)))
                     break
+        elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "driver":
+            # 0.565: told to drive a vehicle: at the wheel a few seconds on
+            v = _s(args[2])
+            at(self.AI_MOVE_SECONDS, lambda: self.seat_as(who, v, "driver"))
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
             def board():
                 if who not in self.dead:
@@ -949,12 +970,30 @@ class ContractGame(Game):
     def seat_crew(self, vehicle, template):
         """0.518: a vehicle made or placed with its crew (RiderOccupant_X):
         each rider <vehicle>_crew<k>, in its seat."""
+        if self.world.crews.get((template or "").lower()):
+            self.crewed.add(vehicle)
         for k, (seat, occ) in enumerate(self.world.crews.get((template or "").lower(), ()), 1):
             r = f"{vehicle}_crew{k}"
             self.spawned.add(r)
+            if seat == "driver" and getattr(self.world, "types", {}).get(occ.lower()) == "type_vehicle_human_civilian":
+                # 0.565: as Gaza's sw_sk21 truck 2 in game: its civilian driver
+                # stood behind it, no one at the wheel
+                self.stood_by[r] = vehicle
+                continue
             self.riding[r] = vehicle
             self.seats[r] = seat
             self.passengers.add(r)
+
+    def seat_as(self, who, vehicle, seat):
+        """0.565: one put in a vehicle's seat (Operate 'driver', ActorVehicle_ReceiveRider)."""
+        if not who or who in self.dead:
+            return
+        seat = (seat or "passenger").lower()
+        self.stood_by.pop(who, None)
+        self.riding[who] = vehicle
+        self.seats[who] = seat if seat in ("driver", "gunner") else "passenger"
+        self.passengers.add(who)
+        self.positions.pop(who, None)
 
     def is_vehicle(self, who):
         """0.522: a vehicle (placed with an objectType of one, or made with a crew)."""
@@ -1429,6 +1468,10 @@ def _code_problems(g, known_engine):
     out += [f"Lua error: {e}" for e in g.errors]
     out += [f"asks the game about a man who's gone: {c}" for c in sorted(g.gone_calls)]
     out += [f"touches a held filmer between 'held' and 'released': {c}" for c in sorted(g.film_touches)]
+    # 0.565: a vehicle under a follow or drive order that never got a driver
+    out += sorted({f"a driven or following vehicle has no driver: {m.group(1)}"
+                   for n in g.notes for m in [re.search(r"board: no driver for (\S+) after", n)]
+                   if m and m.group(1) in g.crewed})
     return out
 
 

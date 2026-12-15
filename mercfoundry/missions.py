@@ -3224,10 +3224,84 @@ foundry_Note('drive: ' .. v .. (going and ' driving' or (' NOT moving: ' .. why)
 end
 d.going = going
 if d.drop then foundry_DropWatch(v, d, going) end
+foundry_CrewCheck(v, d, drv, x, y, z)
 end
 end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_DriveTick', 'b', 3.0) else bFoundryDriveTick = false end
+end
+-- 0.565: a driven or following vehicle with no driver aboard (Gaza's
+-- sw_sk21 truck 2: its civilian crewman stood behind it, the truck never
+-- moved) gets one: the nearest person on foot within 15 m (its own crew,
+-- got out), not the player and not anyone a ride, post or another truck
+-- holds. First told to drive it (Operate 'driver'), then, still out after
+-- two looks, seated (ActorVehicle_ReceiveRider, retail's way); another
+-- picked after that. Looked at each 3 s, up to 10 times.
+tFoundryCrewing = tFoundryCrewing or {{}}
+-- 0.565: metres between two actors on the ground (from their positions)
+function foundry_Apart(a, b)
+local x1, y1, z1 = Actor_GetPosition(a)
+local x2, y2, z2 = Actor_GetPosition(b)
+if not (x1 and x2) then return nil end
+return foundry_Root((x1 - x2) * (x1 - x2) + (z1 - z2) * (z1 - z2))
+end
+function foundry_CrewCheck(v, d, drv, x, y, z)
+if drv then
+if d.crew then
+foundry_Note('board: ' .. tostring(d.crew) .. ' aboard ' .. v .. ' (driver)')
+tFoundryCrewing[Utility_GetActorAsInt(d.crew)] = nil
+d.crew = nil
+end
+d.crewed = true
+return
+end
+if d.crewGaveUp or not x then return end
+d.crewTries = (d.crewTries or 0) + 1
+if d.crewTries > 10 then
+d.crewGaveUp = true
+foundry_Note('board: no driver for ' .. v .. ' after 30 s' .. (d.crew and (' (' .. tostring(d.crew) .. ' never got in)') or ''))
+if d.crew then tFoundryCrewing[Utility_GetActorAsInt(d.crew)] = nil end
+return
+end
+if d.crew and Utility_DoesActorExist(d.crew) and Actor_IsAlive(d.crew) and not Ai_IsPassenger(d.crew) then
+d.crewWait = (d.crewWait or 0) + 1
+if d.crewWait == 2 then
+ActorVehicle_ReceiveRider(v, d.crew, 'DRIVER')
+foundry_Note('board: ' .. tostring(d.crew) .. ' put in ' .. v .. ' as driver (ActorVehicle_ReceiveRider; Operate did not take him in)')
+return
+elseif d.crewWait < 2 then
+return
+end
+tFoundryCrewing[Utility_GetActorAsInt(d.crew)] = nil
+d.crew = nil
+end
+local busy = {{}}
+if tFoundryRide then for a in pairs(tFoundryRide) do busy[a] = true end end
+if tFoundryFilmHeld then for a in pairs(tFoundryFilmHeld) do busy[a] = true end end
+local best, bd = nil, nil
+local P = Utility_GetActorAsInt('player0')
+for k, ty in ipairs({{ 'TYPE_VEHICLE_HUMAN_GENERAL', 'TYPE_VEHICLE_HUMAN_CIVILIAN' }}) do
+for i, c in pairs(Utility_GetActorsInRange(ty, x, y, z, 15) or {{}}) do
+local ci = Utility_GetActorAsInt(c)
+if ci ~= P and not busy[c] and not tFoundryCrewing[ci] and Actor_IsAlive(c) and not Ai_IsPassenger(c) then
+local dd = foundry_Apart(c, v)
+if dd and (not bd or dd < bd) then best, bd = c, dd end
+end
+end
+end
+if not best then
+if not d.crewSaid then
+d.crewSaid = true
+foundry_Note('board: no driver for ' .. v .. ' (nobody on foot within 15 m); looking again each 3 s')
+end
+return
+end
+d.crew, d.crewWait = best, 0
+tFoundryCrewing[Utility_GetActorAsInt(best)] = true
+Ai_CommandClearAll(best)
+local h = Ai_Command(best, 'Operate', v, 'driver', 'hiPri')
+foundry_Note('board: ' .. tostring(best) .. ', ' .. foundry_Tenths(bd) .. ' m off, told to drive ' .. v
+             .. ' (it has no driver)' .. (h == false and ' (Operate REFUSED)' or ''))
 end
 -- 0.522: metres to the distance log's point ("distance_log" "to"), for drive lines
 function foundry_DistTo(x, z)
@@ -4453,6 +4527,31 @@ Ai_CommandClearAll(a)
 local h = Ai_CommandQueue(a, 'Operate', pvh, r.seat, 'hiPri')
 foundry_Note('board: ' .. a .. ' boards ' .. foundry_RideName(r, pv) .. (h and '' or ': Operate REFUSED'))
 end
+end
+-- 0.565: the player on foot and the rider out: kept by the player (a
+-- Follow default), not left to his own AI (Gaza's sw_sk22 reporter ran off
+-- to film instead of staying in the reading's zone); past 6 m called back
+-- (MoveToActor, 3 m), at most every 5 s. Boarding is as before once the
+-- player drives again.
+if not pv and not busy[a] and not Ai_IsPassenger(a) then
+if not r.foot then
+r.foot, r.said = true, nil
+Ai_CommandClearAll(a)
+Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
+foundry_Note('board: ' .. a .. ' stays with the player on foot (Follow default)')
+end
+local d = foundry_Apart(a, 'player0')
+if d and d > 6 and now - (r.called or 0) >= 5 then
+r.called = now
+Ai_CommandClearAll(a)
+local h = Ai_Command(a, 'MoveToActor', 'player0', 1.0, 3, 'hiPri')
+r.strays = (r.strays or 0) + 1
+if r.strays <= 10 then
+foundry_Note('board: ' .. a .. ' strayed ' .. foundry_Tenths(d) .. ' m, called back' .. (h == false and ' (REFUSED)' or ''))
+end
+end
+elseif pv then
+r.foot = nil
 end
 end
 end

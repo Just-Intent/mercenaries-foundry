@@ -532,6 +532,54 @@ class ContractTestTests(unittest.TestCase):
             build({"objectives": doc["objectives"],
                    "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "van", "expect": "van"}]})
 
+    def test_rider_stays_with_the_player_on_foot(self):
+        # 0.565 (Gaza's sw_sk22): the player out of the vehicle, the rider out too:
+        # kept by the player (Follow), called back past 6 m, not left to film
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "player"}]}
+        scripts, world = build(doc)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(20)
+        self.assertRegex(" | ".join(g.notes), r"board: doc aboard vehicle \d+")
+        g.PLAYER_CAR = None                             # the player gets out, and so does he
+        g.get_out("doc")
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "doc": (20.0, 0.0, 0.0)})
+        g.advance(3)
+        notes = " | ".join(g.notes)
+        self.assertIn("board: doc stays with the player on foot (Follow default)", notes)
+        self.assertIn("board: doc strayed 20 m, called back", notes)
+        self.assertNotIn("board: doc boards", notes.split("stays with the player on foot")[1])
+
+    def test_a_driverless_follower_gets_its_crew_back_in(self):
+        # 0.565 (Gaza's sw_sk21 truck 2): its civilian driver stood behind it; the
+        # follow seats him (Operate 'driver'); with nobody by it, a problem
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["truck"], "do": "follow"}]}
+        scripts, world = build(doc)
+        world.actors |= {"truck"}
+        world.vehicles["truck"] = "TYPE_VEHICLE_CAR_GENERAL"
+        world.crews["truck"] = [("driver", "template_civ_driver")]
+        world.types = {"template_civ_driver": "type_vehicle_human_civilian"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        self.assertEqual(g.stood_by, {"truck_crew1": "truck"})
+        ct.start(g, "sw_sk30", {})
+        g.advance(15)
+        notes = " | ".join(g.notes)
+        self.assertIn("board: truck_crew1, ", notes)
+        self.assertIn("told to drive truck (it has no driver)", notes)
+        self.assertIn("board: truck_crew1 aboard truck (driver)", notes)
+        self.assertNotIn("a driven or following vehicle has no driver: truck", ct._code_problems(g, set()))
+        # nobody by it: given up after 30 s, and the contract test says so
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.stood_by.clear()
+        ct.start(g, "sw_sk30", {})
+        g.advance(40)
+        notes = " | ".join(g.notes)
+        self.assertIn("board: no driver for truck (nobody on foot within 15 m)", notes)
+        self.assertIn("board: no driver for truck after 30 s", notes)
+        self.assertIn("a driven or following vehicle has no driver: truck", ct._code_problems(g, set()))
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
