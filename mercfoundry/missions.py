@@ -329,7 +329,7 @@ AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
                 "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear",
-                "pursue", "drive_test")
+                "pursue", "drive_test", "smoke")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -754,6 +754,25 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                     + ", ".join(f"{{ {_lua_str(s.split(':')[0])}, {_lua_str(s.split(':')[1])} }}" for s in squads)
                     + f" }}, beyond = {float(beyond):g}, view = {float(view) if a.get('unseen', True) is not False else 0.0:g}, "
                     f"retry = {float(retry):g}, ccb = 'foundry_Clear{k}'")
+        elif act == "smoke":
+            # 0.579 (The Crossroads: bodyguards pop smoke to cover a run): a
+            # smoke grenade at each point, "spacing" seconds apart, spawned
+            # with Foundry Console's Foundry_SpawnTemplate (retail's own
+            # template_amm_smokegrenade: AmmoProjectile, SpecialEffectSet
+            # SmokeFlare, detonateUponStop; spawned standing, it goes off)
+            pts = a.get("at")
+            if (not isinstance(pts, list) or not pts or not all(
+                    isinstance(p, list) and len(p) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p)
+                    for p in pts)):
+                raise ValueError(f"{what}: \"at\" lists the points to smoke, [[x, y, z], ...]")
+            t = a.get("template", "template_amm_smokegrenade")
+            if not isinstance(t, str) or not name_re.fullmatch(t) or not t.lower().startswith("template_"):
+                raise ValueError(f"{what}: \"template\" is the grenade's template (template_amm_smokegrenade)")
+            spacing = num(a, "spacing", what, 0, 1.0, 30)
+            later_cbs.append(f"function foundry_Smoke{k}() foundry_SmokeStep(tFoundryActions[{k}]) end")
+            row += (f", pts = {{ " + ", ".join(f"{{ {float(p[0]):.2f}, {float(p[1]):.2f}, {float(p[2]):.2f} }}" for p in pts)
+                    + f" }}, template = {_lua_str(t)}, spacing = {float(spacing):g}, scb = 'foundry_Smoke{k}', "
+                    f"sname = {_lua_str(f'foundry_smoke_{asset_id.lower()}_{k}')}")
         elif act == "drive_test":
             # 0.513: why a scripted vehicle won't drive a path (Gaza: placed and
             # dropped vehicles at command status 2, crawling): one vehicle given
@@ -2297,6 +2316,55 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             row += f", lose = 'foundry{n}'"
         fails.append(f"{{ {row} }}")
     fail_table = ",\n".join("  " + r for r in fails)
+    # 0.579 (The Crossroads): who's watched to be "stopped" (an escapes target,
+    # a verify target): killed or subdued, logged where, how far from the
+    # zone they ran for, on foot or aboard what; the contract's vehicles named
+    stop_rows, stop_seen = [], {}
+    def _stop_add(who, zone):
+        if who in stop_seen:
+            if zone and not stop_seen[who]:
+                stop_seen[who] = zone
+            return
+        stop_seen[who] = zone
+    for c in doc.get("fail") or []:
+        if isinstance(c, dict) and c.get("type") == "escapes" and c.get("zone"):
+            for t in list(c.get("targets") or []) + (squad_members(c["squad"]) if c.get("squad") else []):
+                _stop_add(str(t), str(c["zone"]))
+    for o in objs:
+        if isinstance(o, dict) and o.get("type") == "verify":
+            for t in list(o.get("targets") or []) + (squad_members(o["squad"]) if o.get("squad") else []):
+                _stop_add(str(t), None)
+    for who, zone in stop_seen.items():
+        r = f"{{ a = {_lua_str(who)}"
+        at = zone_centre(zone) if zone and zone_centre else None
+        if zone:
+            r += f", zone = {_lua_str(zone)}"
+        if at:
+            r += f", zx = {at[0]:.2f}, zz = {at[2]:.2f}"
+        stop_rows.append(r + " }")
+    veh_names = []
+    def _veh_walk(d):
+        if isinstance(d, dict):
+            for key, v in d.items():
+                if key in ("vehicle", "vehicles", "aboard", "veh") :
+                    for n in (v if isinstance(v, list) else [v]):
+                        if isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9_\-]+", n) and n.lower() != "player" \
+                                and n not in veh_names:
+                            veh_names.append(n)
+                else:
+                    _veh_walk(v)
+        elif isinstance(d, list):
+            for v in d:
+                _veh_walk(v)
+    if True:                            # (also what an "entered:" actor rides)
+        _veh_walk(doc)
+        for o in doc.get("orders") or []:
+            if isinstance(o, dict) and o.get("do") in ("path", "follow"):
+                for n in o.get("targets") or []:
+                    if isinstance(n, str) and n not in veh_names:
+                        veh_names.append(n)
+    stop_table = ", ".join(stop_rows)
+    veh_table = ", ".join(_lua_str(n) for n in veh_names[:40])
     # each condition's own callback (the events don't say which one they're for)
     fail_cbs = "".join(f"function foundry_Failed{k}() foundry_FailIf({k}) end\n" for k in range(1, len(fails) + 1))
     fail_cbs += "".join(f"function foundry_EscapeIn{k}(a, z) foundry_EscapeHit({k}, a, z) end\n"
@@ -2661,7 +2729,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if zone_centre:
                 zone_centre(zone)
         moment_rows.append(f"{{ kind = '{mk}', name = {_lua_str(mn)}, cb = 'foundry_Moment{n}'{extra} }}")
-        later_cbs.append(f"function foundry_Moment{n}() foundry_MomentHit({n}) end")
+        later_cbs.append(f"function foundry_Moment{n}(a, z) foundry_MomentHit({n}, a) end")
         if mk == "arrived" and mkey == mn:
             arrive_cbs.append(f"[{_lua_str(mn)}] = 'foundry_Moment{n}'")
     moment_table = ",\n".join("  " + r for r in moment_rows)
@@ -2734,6 +2802,8 @@ tSupport = {{              -- support items for the mission (retail's: mission.l
 tFoundryBonus = {{         -- bonus objectives, shown at the start or on their "reveal"
 {bonus_table}
 }}
+tFoundryStops = {{ {stop_table} }}     -- 0.579: watched for "stopped:" (escapes, verify targets)
+tFoundryStopVeh = {{ {veh_table} }}    -- (the contract's vehicles: what one's aboard)
 tFoundryFail = {{          -- the mission fails if one happens (until its objective is done)
 {fail_table}
 }}
@@ -2952,6 +3022,7 @@ foundry_DamageLog()       -- 0.570: "damage_log"
 foundry_RosterStart()     -- 0.517: squads read as the mission runs
 foundry_PathCheck('start') -- 0.521: the contract's paths, as the game finds them
 Event_RelativeTimer('foundry_PathCheckLater', 'b', 10.0)
+if table.getn(tFoundryStops) > 0 and not bFoundryStopTick then bFoundryStopTick = true Event_RelativeTimer('foundry_StopTick', 'b', 1.0) end
 for i, r in ipairs(tFoundryRadio) do
 if r.when == 'zone' then Event_ActorInBoundary('foundry_RadioZone', 'b', 'player0', r.zone, true) end
 end
@@ -3335,8 +3406,10 @@ if Utility_DoesActorExist(v) and Actor_IsAlive(v) then
 Utility_SetSporeAllowHibernation(v, true)
 if d.anchor then Ai_Anchor(v, d.anchor) end
 local x, y, z = Actor_GetPosition(v)
+local last = (x and d.lx) and foundry_Root((x - d.lx) * (x - d.lx) + (z - d.lz) * (z - d.lz)) or 0
 foundry_Note('drive: ' .. v .. ' ' .. why .. ' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. '), '
-             .. foundry_DriveM(x, z, d.x0, d.z0) .. ' m from where it started'
+             .. foundry_DriveM(x, z, d.x0, d.z0) .. ' m from where it started, ' .. foundry_Tenths((d.total or 0) + last)
+             .. ' m driven (as looked at every 3 s)'
              .. (d.anchor and (', anchored ' .. d.anchor .. ' m') or ''))
 else
 foundry_Note('drive: ' .. v .. ' ' .. why)
@@ -3370,6 +3443,7 @@ d.ticks = d.ticks + 1
 local x, y, z = Actor_GetPosition(v)
 local moved = foundry_DriveM(x, z, d.lx, d.lz)
 local m = (x and d.lx) and foundry_Root((x - d.lx) * (x - d.lx) + (z - d.lz) * (z - d.lz)) or 0
+d.total = (d.total or 0) + m      -- 0.579: driven in all (the end line says)
 d.lx, d.lz = x, z
 local tDrv = ActorVehicle_GetRiderList(v, true, false, false)
 local drv = nil
@@ -3844,6 +3918,53 @@ foundry_Note('escape: ' .. sWho .. ' entered ' .. f.zone .. ', ignored (' .. why
 f.inside = f.inside or {{}}
 f.inside[sWho] = true
 if not bFoundryEscapeTick then bFoundryEscapeTick = true Event_RelativeTimer('foundry_EscapeTick', 'b', 1.0) end
+end
+-- 0.579: an escapes or verify target killed or subdued, logged once:
+-- "stopped: <a> at (x, z), N m from <zone>, on foot | aboard <vehicle>"
+function foundry_StopAboard(a)
+local I = Utility_GetActorAsInt
+local me = I(a)
+for i, v in ipairs(tFoundryStopVeh) do
+if Utility_DoesActorExist(v) then
+for j, r in pairs(ActorVehicle_GetRiderList(v, true, true, true) or {{}}) do
+if I(r) == me then return v end
+end
+end
+end
+if Ai_IsPassenger(a) then return 'a vehicle (not one the contract names)' end
+return nil
+end
+function foundry_StopTick()
+bFoundryStopTick = false
+local any = false
+for i, w in ipairs(tFoundryStops) do
+if not w.done then
+local how
+if not Utility_DoesActorExist(w.a) then
+if w.seen then how = 'gone' end
+else
+w.seen = true
+local x, y, z = Actor_GetPosition(w.a)
+if x then w.x, w.z = x, z end
+if not Actor_IsAlive(w.a) then how = 'killed'
+elseif Actor_IsSubdued(w.a) then how = 'subdued' end
+if how then w.on = foundry_StopAboard(w.a) end
+end
+if how then
+w.done = true
+local s = 'stopped: ' .. w.a .. ' (' .. how .. ')'
+if w.x then
+s = s .. ' at (' .. foundry_Tenths(w.x) .. ', ' .. foundry_Tenths(w.z) .. ')'
+if w.zx then s = s .. ', ' .. foundry_Tenths(foundry_Root((w.x - w.zx) * (w.x - w.zx) + (w.z - w.zz) * (w.z - w.zz))) .. ' m from ' .. w.zone end
+end
+if how ~= 'gone' then s = s .. ', ' .. (w.on and ('aboard ' .. w.on) or 'on foot') end
+foundry_Note(s)
+else
+any = true
+end
+end
+end
+if any and not bFoundryOver then bFoundryStopTick = true Event_RelativeTimer('foundry_StopTick', 'b', 1.0) end
 end
 function foundry_EscapeTick()
 bFoundryEscapeTick = false
@@ -6116,10 +6237,18 @@ end
 end
 end
 end
-function foundry_MomentHit(i)
+function foundry_MomentHit(i, a)
 local m = tFoundryMoments[i]
 if not m or m.hit or bFoundryOver then return end
 m.hit = true
+if m.kind == 'entered' and a then
+-- 0.579: who came in, where, on foot or aboard (The Crossroads' escape)
+local who = tostring(foundry_Name(a))
+local x, y, z = Actor_GetPosition(a)
+local on = (foundry_StopAboard and foundry_StopAboard(a)) or nil
+foundry_Note('entered: ' .. who .. ' entered ' .. tostring(m.zone) .. (x and (' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. ')') or '')
+             .. ', ' .. (on and ('aboard ' .. on) or 'on foot'))
+end
 if m.kind == 'killed' then
 -- 0.526: whoever killed them fires the event; only the player's hits count
 local who = m.name .. ' (' .. tostring(m.faction or 'faction unknown') .. ')'
@@ -6172,6 +6301,31 @@ return x, y, z
 end
 return a.x, a.y, a.z
 end
+-- 0.579: a smoke action's next grenade (foundry_Action starts it; spaced by
+-- its own timer), each pop logged: spawned or not, and why
+function foundry_SmokeStep(a)
+if bFoundryOver then return end
+a.si = (a.si or 0) + 1
+local p = a.pts[a.si]
+if not p then return end
+local name = a.sname .. '_' .. a.sn .. '_' .. a.si
+local where = '(' .. foundry_Tenths(p[1]) .. ', ' .. foundry_Tenths(p[3]) .. ')'
+local px, py, pz = Actor_GetPosition('player0')
+local off = ''
+if px then off = ', ' .. foundry_Tenths(foundry_Root((p[1] - px) * (p[1] - px) + (p[3] - pz) * (p[3] - pz))) .. ' m from the player' end
+if not Foundry_SpawnTemplate then
+foundry_Note('smoke: NOT popped ' .. a.si .. ' of ' .. table.getn(a.pts) .. ' at ' .. where .. ': no Foundry Console (Foundry_SpawnTemplate)')
+elseif Foundry_SpawnTemplate(a.template, name, p[1], p[2] + 0.3, p[3]) then
+foundry_Note('smoke: popped ' .. a.si .. ' of ' .. table.getn(a.pts) .. ' at ' .. where .. off .. ' (' .. a.template .. ' as ' .. name
+             .. (Utility_DoesActorExist(name) and '' or ', not found by name after') .. ')')
+else
+foundry_Note('smoke: NOT popped ' .. a.si .. ' of ' .. table.getn(a.pts) .. ' at ' .. where .. ': ' .. a.template
+             .. ' not loaded (Foundry_SpawnTemplate refused it)')
+end
+if a.pts[a.si + 1] then
+if a.spacing > 0 then Event_RelativeTimer(a.scb, 'b', a.spacing) else foundry_SmokeStep(a) end
+end
+end
 function foundry_Action(a)
 if a.delay and not a.due then
 if not a.waiting then a.waiting = true Event_RelativeTimer(a.cb, 'b', a.delay) end
@@ -6191,6 +6345,9 @@ if a.template then Building_SpawnerSetSpawnType(b, 'a', a.template) end
 end
 elseif a.act == 'alarm' then
 for j, b in ipairs(a.targets) do Building_AlarmSetAlarmActive(b) end
+elseif a.act == 'smoke' then
+a.si, a.sn = 0, (a.sn or 0) + 1
+foundry_SmokeStep(a)
 elseif a.act == 'airstrike' or a.act == 'flyby' then
 local x, y, z = foundry_At(a)
 if not x then return end

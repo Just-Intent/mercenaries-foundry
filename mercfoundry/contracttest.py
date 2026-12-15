@@ -265,6 +265,7 @@ class ContractGame(Game):
         self.ids = {}
         self.dead, self.subdued, self.captured, self.verified = set(), set(), set(), set()
         self.passengers, self.removed, self.spawned = set(), set(), set()
+        self.not_loaded, self.spawned_from = set(), {}     # 0.579: Foundry_SpawnTemplate
         self.riding = {}            # 0.504: who rides in which named vehicle (ActorVehicle_GetRiderList)
         self.seats = {}             # 0.518: a rider's seat (driver, gunner; else passenger)
         self.gone_calls = set()     # 0.521: calls given a gone man's handle
@@ -653,6 +654,11 @@ class ContractGame(Game):
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
             # 0.508: as the plugin: actors only (a placed marker is refused, as in game)
             "Foundry_PlayHeld": lambda a=None, h=None, *_: (True, "played"),
+            # 0.579: a template spawned (a smoke grenade): there, by name, unless it's in not_loaded
+            "Foundry_SpawnTemplate": lambda t=None, n=None, x=0.0, y=0.0, z=0.0, *_: (
+                (False,) if _s(t) in G.not_loaded else
+                (G.spawned.add(_s(n)), G.positions.__setitem__(_s(n), (float(x), float(y), float(z))),
+                 G.spawned_from.__setitem__(_s(n), _s(t)), (True,))[3]),
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
             # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z

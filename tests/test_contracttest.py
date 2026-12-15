@@ -9,7 +9,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from mercfoundry import contracttest as ct, missions
+from mercfoundry import contracttest as ct, luacheck, missions
 from mercfoundry.hashing import name_hash
 
 FRAMEWORK = {
@@ -1195,6 +1195,7 @@ class RetailMechanicsTests(unittest.TestCase):
                   # 0.521: the contract's paths looked up at the start (no Foundry Console here)
                   "paths (start): 1 of 1 of the contract's paths found; by spawn points (no Foundry Console)"):
             self.assertIn(s, steps)
+        self.assertRegex(steps, r"drive: heli1 landed at \(0, 0\), 0 m from where it started, [\d.]+ m driven")  # 0.579
         self.assertNotIn("drive: doc", steps)        # people aren't watched
 
     def test_drop_squad_node_out_and_drive_in_squad(self):
@@ -1255,6 +1256,7 @@ class RetailMechanicsTests(unittest.TestCase):
                   "dropped", "foundry5 will be done as it starts", "foundry5 skipped", "action relation",
                   "action jammer", "COMPLETE"):
             self.assertIn(s, steps)
+        self.assertRegex(steps, r"entered: vip entered lz( at \([\d.-]+, [\d.-]+\))?, on foot")   # 0.579: who, where
 
     def test_bonus_objective_lost_is_not_a_fail(self):
         """0.527: a bonus escort or deliver whose target dies loses the bonus only
@@ -1738,6 +1740,61 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn("escape: officer left away; watched again", notes)
         self.assertIn("escape: officer entered away, free and aboard humvee: fail", notes)
         self.assertIn("lose", g.flags)
+
+    def test_smoke_pops_at_each_point(self):
+        """0.579 (The Crossroads): a smoke action pops a grenade at each point,
+        spaced, each logged; a template that isn't loaded is logged as not popped."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "smoke", "at": [[10, 0, 0], [20, 0, 5], [30, 1, 10]], "spacing": 2}]}
+        scripts, world = build(doc)
+        self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
+        g = ct._new_game(scripts, world, retail(scripts))
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("smoke: popped 1 of 3 at (10, 0), 10 m from the player (template_amm_smokegrenade as "
+                      "foundry_smoke_sw_sk30_1_1_1)", notes)
+        self.assertNotIn("popped 2 of 3", notes)              # spaced 2 s
+        g.advance(5.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("smoke: popped 2 of 3 at (20, 5)", notes)
+        self.assertIn("smoke: popped 3 of 3 at (30, 10)", notes)
+        self.assertEqual(g.positions["foundry_smoke_sw_sk30_1_1_3"], (30.0, 1.3, 10.0))
+        self.assertEqual(g.spawned_from["foundry_smoke_sw_sk30_1_1_2"], "template_amm_smokegrenade")
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.not_loaded.add("template_amm_smokegrenade")
+        ct.start(g, "sw_sk30", {})
+        g.advance(6.0)
+        self.assertIn("smoke: NOT popped 1 of 3 at (10, 0): template_amm_smokegrenade not loaded", " | ".join(g.notes))
+        for bad in ({"at": [1, 2, 3]}, {"at": []}, {"spacing": -1}, {"template": "smoke"}):
+            with self.assertRaises(ValueError):
+                build(dict(doc, actions=[dict(doc["actions"][0], **bad)]))
+
+    def test_a_fleeing_target_stopped_is_logged(self):
+        """0.579 (The Crossroads): an escapes or verify target killed or subdued:
+        "stopped: <a> (how) at (x, z), N m from <zone>, on foot | aboard <vehicle>"."""
+        doc = {"objectives": [{"type": "verify", "text": "Kill or take him", "targets": ["hamid"]},
+                              {"type": "verify", "text": "And his driver", "targets": ["driver"]}],
+               "fail": [{"type": "escapes", "targets": ["hamid", "driver"], "zone": "away", "aboard": "car"}]}
+        scripts, world = build(doc)
+        world.actors |= {"hamid", "driver", "car"}
+        world.zones |= {"away"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("tFoundryStopVeh = { 'car' }", src)
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.positions.update({"hamid": (30.0, 0.0, 40.0), "driver": (0.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(3.0)
+        g.subdued.add("hamid")
+        g.passengers.add("driver")
+        g.riding["driver"] = "car"
+        g.dead.add("driver")
+        g.advance(2.0)
+        notes = " | ".join(g.notes)
+        self.assertRegex(notes, r"stopped: hamid \(subdued\) at \(30, 40\), [\d.]+ m from away, on foot")
+        self.assertIn("stopped: driver (killed) at (0, 0)", notes)
+        self.assertIn(", aboard car", notes.split("stopped: driver")[1].split(" | ")[0])
+        self.assertEqual(notes.count("stopped: hamid"), 1)        # once
 
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
