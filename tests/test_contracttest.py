@@ -2017,6 +2017,17 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn("order hold to doc", notes)
         with self.assertRaises(ValueError):
             build(dict(doc, orders=[dict(doc["orders"][0], after="soon")]))
+        # 0.582: test-contracts holds a gated moment until its "after" has
+        # happened (Crossroads: boarded/destroyed after the breach), so the
+        # gated entries are given and not reported "never given"
+        gated = dict(doc, actions=doc["actions"][1:],
+                     orders=[{"when": "boarded:car", "after": "done:1", "targets": ["doc"], "do": "hold"}],
+                     radio=[{"when": "boarded:car", "after": "done:1", "text": "In the car!"}])
+        scripts, world = build(gated)
+        world.zones |= {"lz2"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        self.assertNotIn("skipped", " | ".join(rep.notes))
 
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],

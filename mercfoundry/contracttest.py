@@ -1403,10 +1403,13 @@ def _visit_moments(g):
     # 0.438: the world moments a contract waits on happen (an alarm sounds, the
     # player is detected, filmed, looks at someone, sells one of a kind)
     moments = _tbl(g.mission_globals().get("tFoundryMoments")) if g.mission is not None else None
+    held = _held_moments(g)
     for m in _items(moments) if moments else []:
         if not isinstance(m, LuaTable) or truthy(m.get("hit")):
             continue
         kind, name = _s(m.get("kind")), _s(m.get("name"))
+        if (kind, _s(m.get("key")) or name) in held:
+            continue
         if kind == "alarm":
             g.pulses.append(("alarm", name))
         elif kind == "seen":
@@ -1439,6 +1442,25 @@ def _visit_moments(g):
             who = [_s(t) for t in _items(m.get("targets"))]
             if who and who[0] not in g.dead:
                 g.enter(who[0], _s(m.get("zone")))
+
+
+def _held_moments(g):
+    """0.582: moments an order, action or radio line waits on with an "after"
+    not yet happened: the player holds them until it has (in game he boards,
+    or the car is wrecked, after the breach; fired at once they'd be skipped
+    and never come again). {(kind, name)}."""
+    glob = g.mission_globals()
+    happened = _tbl(glob.get("tFoundryHappened"))
+    done = set(_s(k) for k in happened.d.keys()) if happened else set()
+    held = set()
+    for t in ("tFoundryOrders", "tFoundryActions", "tFoundryRadio"):
+        rows = _tbl(glob.get(t))
+        for r in _items(rows) if rows else []:
+            if not isinstance(r, LuaTable) or r.get("aw") is None:
+                continue
+            if f"{_s(r.get('aw'))}:{_s(r.get('an'))}" not in done:
+                held.add((_s(r.get("when")), _s(r.get("after"))))
+    return held
 
 
 def _active(g):
