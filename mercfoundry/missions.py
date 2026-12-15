@@ -3058,6 +3058,7 @@ foundry_StrikeStep(o)
 else
 for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) then
+foundry_OrderEnds(a, o.act)
 if o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
 -- a vehicle takes it itself, its crew driving or flying (retail's convoys and helicopters)
 elseif o.act == 'path' and o.oneway then
@@ -3093,6 +3094,7 @@ elseif o.act == 'exit' then
 local r = o.enc and tFoundryRoster[o.enc .. ':' .. o.squad]
 local id = r and foundry_Id(a)
 if id and r.aboard[id] then foundry_SetSquad(a, o.enc, o.squad, 'getting out') end
+tFoundryOrderedOut[Utility_GetActorAsInt(a)] = true      -- 0.567: never picked to drive after
 Ai_Command(a, 'Exit', 'hiPri')
 end
 end
@@ -3150,6 +3152,27 @@ local cur, most = '?', '?'
 if type(seats) == 'table' then cur, most = tostring(seats.iCurrentRiderCount), tostring(seats.iMaxRiders) end
 return 'driver ' .. (nd > 0 and sd or 'none') .. ', gunners ' .. ng .. (ng > 0 and (' (' .. sg .. ')') or '')
        .. ', passengers ' .. np .. (np > 0 and (' (' .. sp .. ')') or '') .. ', seats ' .. cur .. ' of ' .. most
+end
+-- 0.567: a later order to a vehicle under follow or drive ends that watch
+-- (Gaza's sw_china22: car2 told to hold once its crew got out stayed
+-- watched, and 0.565's driver pick would have taken someone near it); a
+-- follow's Follow default is replaced by a Wait one
+tFoundryOrderedOut = tFoundryOrderedOut or {{}}
+function foundry_OrderEnds(v, act)
+local f = tFoundryFollows and tFoundryFollows[v]
+local d = tFoundryDrives[v]
+if not f and not d then return end
+if f then
+tFoundryFollows[v] = nil
+Ai_Unanchor(v)
+Ai_CommandClearAll(v)
+Ai_CommandDefault(v, 'Wait', 'loPri')
+foundry_Note('follow: ' .. v .. ' ended (order ' .. tostring(act) .. ')')
+end
+if d then
+if d.crew then tFoundryCrewing[Utility_GetActorAsInt(d.crew)] = nil end
+foundry_DriveEnd(v, 'watch ended (order ' .. tostring(act) .. ')')
+end
 end
 function foundry_DriveEnd(v, why)
 local d = tFoundryDrives[v]
@@ -3283,7 +3306,7 @@ local P = Utility_GetActorAsInt('player0')
 for k, ty in ipairs({{ 'TYPE_VEHICLE_HUMAN_GENERAL', 'TYPE_VEHICLE_HUMAN_CIVILIAN' }}) do
 for i, c in pairs(Utility_GetActorsInRange(ty, x, y, z, 15) or {{}}) do
 local ci = Utility_GetActorAsInt(c)
-if ci ~= P and not busy[c] and not tFoundryCrewing[ci] and Actor_IsAlive(c) and not Ai_IsPassenger(c) then
+if ci ~= P and not busy[c] and not tFoundryCrewing[ci] and not tFoundryOrderedOut[ci] and Actor_IsAlive(c) and not Ai_IsPassenger(c) then
 local dd = foundry_Apart(c, v)
 if dd and (not bd or dd < bd) then best, bd = c, dd end
 end

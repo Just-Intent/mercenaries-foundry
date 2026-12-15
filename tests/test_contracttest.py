@@ -580,6 +580,32 @@ class ContractTestTests(unittest.TestCase):
         self.assertIn("board: no driver for truck after 30 s", notes)
         self.assertIn("a driven or following vehicle has no driver: truck", ct._code_problems(g, set()))
 
+    def test_a_later_order_ends_a_follow_and_who_got_out_never_drives(self):
+        # 0.567 (Gaza's sw_china22): car2 followed the player, then its crew got
+        # out (an "exit" order) and it was told to hold: the hold ends the watch,
+        # and the men ordered out are never picked to drive
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["truck"], "do": "follow"},
+                          {"when": "start", "targets": ["pij3"], "do": "exit"}]}
+        scripts, world = build(doc)
+        world.actors |= {"truck", "pij3"}
+        world.vehicles["truck"] = "TYPE_VEHICLE_CAR_GENERAL"
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.near_people = ("pij3",)
+        ct.start(g, "sw_sk30", {})
+        g.advance(10)
+        notes = " | ".join(g.notes)
+        self.assertIn("board: no driver for truck (nobody on foot within 15 m)", notes)
+        self.assertNotIn("told to drive truck", notes)
+        g.invoke(g.mission, "foundry_OrderEnds", "truck", "hold")
+        g.advance(10)
+        notes = " | ".join(g.notes)
+        self.assertIn("follow: truck ended (order hold)", notes)
+        self.assertIn("drive: truck watch ended (order hold)", notes)
+        after = notes.split("watch ended (order hold)")[1]
+        self.assertNotIn("drive: truck", after)
+        self.assertNotIn("follow: truck", after)
+
     def test_attack_works_through_a_squad(self):
         # 0.430: "target_squad": one member at a time, the next once it's down
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
