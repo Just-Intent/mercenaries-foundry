@@ -4512,6 +4512,50 @@ local I = Utility_GetActorAsInt
 if r.expect and Utility_DoesActorExist(r.expect) and I(Utility_GetActor(r.expect)) == pv then return r.expect .. " (the player's)" end
 return 'vehicle ' .. pv .. " (the player's" .. (r.expect and (', not ' .. r.expect) or '') .. ')'
 end
+-- 0.568: proof per reading (Gaza's sw_sk22): while a hold objective is
+-- current, the player on foot and in its zone (its clock running), where
+-- each rider with the player is, once per objective after 5 s of that
+-- (time to catch up), and again,
+-- FLAGGED, when he's over 6 m off or out of the zone (and when he's back);
+-- in the zone by Event_ActorInBoundary on him, re-armed each way
+function foundry_RideAtHold(a, r, now)
+local ho
+for n, w in pairs(tFoundryActive) do if w.kind == 'hold' and not w.done then ho = w end end
+if not ho then return end
+if r.zw ~= ho.zone then
+r.zw, r.zin = ho.zone, false
+Event_ActorInBoundary('foundry_RideZoneIn', 'b', a, ho.zone, true)
+end
+if not ho.holding then r.hat = nil return end
+r.hat = r.hat or now
+if now - r.hat < 5 or now - (r.footat or now) < 5 then return end
+local d = foundry_Apart(a, 'player0')
+local bad = (d and d > 6) or not r.zin
+r.hl = r.hl or {{}}
+local prev = r.hl[ho.name]
+if prev == (bad and 'bad' or 'ok') then return end
+r.hn = (r.hn or 0) + 1
+if r.hn > 20 then return end
+r.hl[ho.name] = bad and 'bad' or 'ok'
+foundry_Note('board: ' .. a .. ' with the player at ' .. ho.name .. ' (' .. tostring(ho.zone) .. '): '
+             .. (d and (foundry_Tenths(d) .. ' m') or 'distance unknown') .. ', '
+             .. (r.zin and 'in the zone' or 'out of the zone')
+             .. (bad and (' -- FLAGGED (' .. ((d and d > 6) and 'over 6 m' or '')
+                          .. ((d and d > 6 and not r.zin) and ', ' or '')
+                          .. ((not r.zin) and 'out of the zone' or '') .. ')')
+                 or (prev == 'bad' and ' (back)' or '')))
+end
+function foundry_RideZoneIn(actor, zone) foundry_RideZoneSet(actor, zone, true) end
+function foundry_RideZoneOut(actor, zone) foundry_RideZoneSet(actor, zone, false) end
+function foundry_RideZoneSet(actor, zone, inside)
+local I = Utility_GetActorAsInt
+for a, r in pairs(tFoundryRide) do
+if r.zw == zone and I(a) == I(actor) then
+r.zin = inside
+Event_ActorInBoundary(inside and 'foundry_RideZoneOut' or 'foundry_RideZoneIn', 'b', a, zone, not inside)
+end
+end
+end
 function foundry_RideTick()
 bFoundryRideTick = false
 if bFoundryOver then return end
@@ -4558,11 +4602,12 @@ end
 -- player drives again.
 if not pv and not busy[a] and not Ai_IsPassenger(a) then
 if not r.foot then
-r.foot, r.said = true, nil
+r.foot, r.said, r.footat = true, nil, now
 Ai_CommandClearAll(a)
 Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
 foundry_Note('board: ' .. a .. ' stays with the player on foot (Follow default)')
 end
+foundry_RideAtHold(a, r, now)
 local d = foundry_Apart(a, 'player0')
 if d and d > 6 and now - (r.called or 0) >= 5 then
 r.called = now
@@ -4574,7 +4619,7 @@ foundry_Note('board: ' .. a .. ' strayed ' .. foundry_Tenths(d) .. ' m, called b
 end
 end
 elseif pv then
-r.foot = nil
+r.foot, r.footat, r.hat = nil, nil, nil
 end
 end
 end

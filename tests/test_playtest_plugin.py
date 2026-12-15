@@ -55,3 +55,28 @@ class PluginProblemsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapshotTest(unittest.TestCase):
+    """0.568: a package is built and zipped from a copy of each mod's shipped
+    files, so an edit made in the mod folder after the copy doesn't reach it."""
+
+    def test_the_snapshot_is_the_shipped_files_copied_not_linked(self):
+        with tempfile.TemporaryDirectory() as t:
+            release = Path(t) / "Release"
+            mod = release / "mods" / "M"
+            (mod / "missions").mkdir(parents=True)
+            (mod / "sounds_src").mkdir()
+            (mod / ".git").mkdir()
+            (mod / ".gitignore").write_text("sounds_src/\n")
+            (mod / "mod.json").write_text("{}")
+            (mod / "missions" / "a.json").write_text("one")
+            (mod / "sounds_src" / "raw.wav").write_text("dev only")
+            (mod / ".git" / "HEAD").write_text("ref")
+            snap = playtest._snapshot(release, ["M"], Path(t) / "snap")
+            got = sorted(p.relative_to(snap / "M").as_posix() for p in (snap / "M").rglob("*") if p.is_file())
+            self.assertEqual(got, playtest._shipped(mod))
+            self.assertIn("missions/a.json", got)
+            self.assertFalse(any(g.startswith(("sounds_src", ".git/")) for g in got))
+            (mod / "missions" / "a.json").write_text("edited after the copy")
+            self.assertEqual((snap / "M" / "missions" / "a.json").read_text(), "one")

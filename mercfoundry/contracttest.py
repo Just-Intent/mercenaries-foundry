@@ -104,6 +104,7 @@ class BuildWorld:
         self.vehicles = {}          # 0.501: name (lower) -> the game's Actor_GetType, from objectType
         self.crews = {}             # 0.518: name (lower) -> [(seat, template)]: its RiderOccupant_X, by RiderType_X
         self.types = {}             # 0.565: name (lower) -> objectType (lower), templates included
+        self.obj_layer = {}         # 0.568: name (lower) -> its layer (lower)
         self.placed = {}            # 0.522: name (lower) -> (x, y, z) where it's placed
 
     @classmethod
@@ -116,6 +117,7 @@ class BuildWorld:
         for obj in find.objects(arcs):
             w.layers.add(obj["layer"].lower())
             if obj["name"]:
+                w.obj_layer[obj["name"].lower()] = obj["layer"].lower()      # 0.568: for the results cache
                 w.actors.add(obj["name"].lower())
                 if obj.get("position"):
                     w.placed[obj["name"].lower()] = tuple(float(v) for v in obj["position"][:3])
@@ -558,7 +560,7 @@ class ContractGame(Game):
             a = _s(a)
             rides = _tbl(G.mission_globals().get("tFoundryRide")) if G.mission else None
             car = G.PLAYER_CAR if rides and rides.d else None
-            if a == "player0" and car:
+            if a == "player0" and car and not G.on_foot:
                 return (car,)
             if a in G.riding:
                 return (G.riding[a],)
@@ -829,6 +831,7 @@ class ContractGame(Game):
     ESCORT_WALK = False
     WENT_BACK = False
     PLAYER_CAR = "sim_player_car"   # 0.550: the stand-in player's own car (someone rides with them)
+    on_foot = False                 # 0.568: the player out of it (at a hold's zone)
 
     def where(self, a):
         """0.522: where an actor is: moved by the sim, else where it's placed."""
@@ -1094,8 +1097,26 @@ def _act(g, o):
                         g.advance(1.5)
                 g.enter(t, _s(o.get("dzone")))
     elif kind == "hold":
+        # 0.568: with someone riding along, the player steps out at the zone and
+        # stands there; the riders get out and stay by him (2.4 m, in the zone),
+        # as the Follow default has them in game; back in after
+        rides = _tbl(g.mission_globals().get("tFoundryRide")) if g.mission else None
+        riders = sorted(_s(k) for k in rides.d) if rides and rides.d else []
+        riders = [r for r in riders if r not in g.dead]
+        if riders:
+            g.on_foot = True
+            g.positions["player0"] = (0.0, 0.0, 0.0)
+            for r in riders:
+                g.get_out(r)
+                g.positions[r] = (2.4, 0.0, 0.0)
+                g.enter(r, zone)
         g.enter("player0", zone)
         g.advance(float(o.get("seconds") or 0) + 2)
+        if riders:
+            g.on_foot = False
+            for r in riders:
+                if zone:
+                    g.leave(r, zone)
     elif kind == "use":
         for t in live:
             g.pulses.append(("used", t))
@@ -1634,7 +1655,159 @@ def retail_names(scripts_retail):
     return {"defined": defined, "called": called, "engine": engine}
 
 
-def run(build, retail=None, only=None, side=True, map_=None, verbose=False, stall_drops=False):
+def _report_lines(cid, rep, verbose):
+    out = [f"{'ok ' if rep.ok else 'BAD'} {cid}" + ("" if rep.ok else f": {len(rep.problems)} problem(s)")]
+    out += [f"    {p}" for p in rep.problems]
+    out += [f"    note: {n}" for n in rep.notes]
+    if verbose:
+        out += [f"      {s}" for s in rep.steps]
+    return out
+
+
+def _one(cid, scripts, world, names, rows, stall_drops, verbose):
+    try:
+        rep = test_contract(cid, scripts, world, names, rows, stall_drops=stall_drops)
+    except Exception as e:          # the harness's own trouble: reported, not hidden
+        rep = Report(cid)
+        rep.problems.append(f"the test itself broke: {type(e).__name__}: {e}")
+    return rep.ok, _report_lines(cid, rep, verbose)
+
+
+_W = {}
+
+
+def _worker_init(build, retail):
+    scripts = built_scripts(build)
+    base = built_scripts(retail) if retail else scripts
+    _W.update(scripts=scripts, world=BuildWorld.read(build), rows=_contract_rows(scripts),
+              names=retail_names({k: v for k, v in base.items() if GENERATED not in (v or "")}))
+
+
+def _worker_one(args):
+    cid, stall_drops, verbose = args
+    return cid, _one(cid, _W["scripts"], _W["world"], _W["names"], _W["rows"], stall_drops, verbose)
+
+
+def _play_all(build, retail, cids, stall_drops, verbose, jobs, scripts, world, names, rows):
+    """0.568: {cid: (ok, lines)}, across `jobs` worker processes when more
+    than one contract is to play (each worker reads the build once); in
+    this process otherwise, or if the workers can't start."""
+    out = {}
+    if jobs > 1 and len(cids) > 1:
+        try:
+            from concurrent.futures import ProcessPoolExecutor
+            with ProcessPoolExecutor(max_workers=min(jobs, len(cids)), initializer=_worker_init,
+                                     initargs=(str(build), str(retail) if retail else None)) as ex:
+                for cid, res in ex.map(_worker_one, [(c, stall_drops, verbose) for c in cids]):
+                    out[cid] = res
+            return out
+        except Exception as e:          # (a worker that can't start: played here instead)
+            print(f"(test-contracts: worker processes failed, {type(e).__name__}: {e}; playing them here)")
+            out = {}
+    for cid in cids:
+        out[cid] = _one(cid, scripts, world, names, rows, stall_drops, verbose)
+    return out
+
+
+def _toolkit_digest():
+    """The whole toolkit's code (from the .pyz too) and its version: any
+    change to it plays every contract again."""
+    import hashlib
+    import pkgutil
+    import sys
+    from . import __version__
+    h = hashlib.sha256(__version__.encode())
+    pkg = sys.modules[__package__]
+    for info in sorted(pkgutil.walk_packages(pkg.__path__, ""), key=lambda i: i.name):
+        rel = info.name.replace(".", "/") + ("/__init__.py" if info.ispkg else ".py")
+        try:
+            h.update(rel.encode() + (pkgutil.get_data(__package__, rel) or b""))
+        except OSError:
+            h.update(b"?" + rel.encode())
+    return h.hexdigest()
+
+
+def contract_key(cid, scripts, world, rows, names, ids, opts):
+    """0.568: a hash of everything one contract's run reads, erring wide: every
+    script but the other contracts' own mission scripts; everything the
+    stand-in reads of the world (BuildWorld: every object's name, type,
+    vehicle and crew, the zones, paths, squads, layers, text, mission.ini and
+    mails), and the placed positions too (unread today), but for objects on
+    the other contracts' own layers; the game's script names, foundry_contracts'
+    rows, the options and the whole toolkit's code."""
+    import hashlib
+    h = hashlib.sha256()
+
+    def add(*parts):
+        for p in parts:
+            h.update(repr(p).encode("utf-8", "replace"))
+            h.update(b"\0")
+    others = {i for i in ids if i != cid}
+    other_hashes = {name_hash(i) for i in others}
+
+    def theirs(layer):
+        return any(layer == o or layer.startswith(o + "_") for o in others) and not (
+            layer == cid or layer.startswith(cid + "_"))
+    add(_toolkit_digest(), cid, opts)
+    for k in sorted(scripts):
+        if k not in other_hashes:
+            add(k, scripts[k])
+    for n in sorted(world.actors):
+        lay = world.obj_layer.get(n, "")
+        if theirs(lay):
+            add("name", n)
+        else:
+            add("obj", n, lay, world.placed.get(n), world.vehicles.get(n), world.crews.get(n), world.types.get(n))
+    add(sorted(world.crews.items()), sorted(world.types.items()), sorted(world.vehicles.items()))
+    add(sorted(world.zones), sorted(world.paths), sorted(world.squads), sorted(world.layers))
+    add(sorted(world.strings.items()), world.mission_ini, repr(world.emails))
+    add(sorted((k, sorted(v)) for k, v in names.items()))
+    add(sorted((k, sorted(v.items())) for k, v in rows.items()))
+    return h.hexdigest()
+
+
+class _ResultCache:
+    """0.568: passes only, by key; a failure is never kept, so it is always
+    played again. One json file in the build cache's folder."""
+
+    def __init__(self, folder=None):
+        import json
+        import os
+        from . import buildcache
+        folder = folder or buildcache.default_folder()
+        self.path = Path(folder) / "contract-results.json" if folder else None
+        self.data, self.new = {}, {}
+        if self.path and self.path.is_file():
+            try:
+                self.data = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self.data = {}
+
+    def get(self, key):
+        v = self.data.get(key)
+        return list(v) if isinstance(v, list) and v and v[0].startswith("ok ") else None
+
+    def put(self, key, lines):
+        self.new[key] = lines
+
+    def save(self):
+        import json
+        if not self.path or not self.new:
+            return
+        self.data.update(self.new)
+        if len(self.data) > 4000:           # oldest out (insertion order)
+            self.data = dict(list(self.data.items())[-4000:])
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            pass
+
+
+def run(build, retail=None, only=None, side=True, map_=None, verbose=False, stall_drops=False,
+        use_cache=False, cache_dir=None, jobs=1):
     """Test every contract in a build. build: its output folder; retail: the
     game's DATAxbox (for its scripts' names; default: the build's own
     archives). Returns (problem count, report lines)."""
@@ -1663,21 +1836,36 @@ def run(build, retail=None, only=None, side=True, map_=None, verbose=False, stal
         lines.append(f"BAD {cid}: 1 problem(s)")
         lines.append(f"    foundry_contracts lists it but the build wrote no script for it: it starts in game "
                      f"with nothing (see the build's warnings: an objective it took for unfinished?)")
-    for cid, _src in found:
-        if only and not any(re.fullmatch(p.replace("*", ".*"), cid) for p in only):
+    todo = [cid for cid, _src in found
+            if not (only and not any(re.fullmatch(p.replace("*", ".*"), cid) for p in only))]
+    picked += len(todo)
+    # 0.568: a contract whose inputs are as at its last pass isn't played
+    # again (cache); the rest across worker processes (jobs), reported in order
+    cache = None if (verbose or not use_cache) else _ResultCache(cache_dir)
+    keys, reused = {}, {}
+    if cache is not None:
+        ids = {cid for cid, _ in found}
+        for cid in todo:
+            keys[cid] = contract_key(cid, scripts, world, rows, names, ids, (stall_drops, bool(retail)))
+            hit = cache.get(keys[cid])
+            if hit is not None:
+                reused[cid] = hit
+    run_now = [cid for cid in todo if cid not in reused]
+    results = _play_all(build, retail, run_now, stall_drops, verbose, jobs, scripts, world, names, rows)
+    for cid in todo:
+        if cid in reused:
+            lines += reused[cid]
             continue
-        picked += 1
-        try:
-            rep = test_contract(cid, scripts, world, names, rows, stall_drops=stall_drops)
-        except Exception as e:          # the harness's own trouble: reported, not hidden
-            rep = Report(cid)
-            rep.problems.append(f"the test itself broke: {type(e).__name__}: {e}")
-        bad += not rep.ok
-        lines.append(f"{'ok ' if rep.ok else 'BAD'} {cid}" + ("" if rep.ok else f": {len(rep.problems)} problem(s)"))
-        lines += [f"    {p}" for p in rep.problems]
-        lines += [f"    note: {n}" for n in rep.notes]
-        if verbose:
-            lines += [f"      {s}" for s in rep.steps]
+        ok, out = results[cid]
+        bad += not ok
+        lines += out
+        if ok and cache is not None:
+            cache.put(keys[cid], [l for l in out if not l.startswith("      ")])
+    if cache is not None:
+        cache.save()
+        if todo:
+            lines.append(f"(cache: {len(reused)} of {len(todo)} contract(s) unchanged since their last pass, not "
+                         f"played again; --all plays every one)")
     if side and map_:
         from .gamesim import side_contracts
         p2, r2 = side_contracts(scripts, map_)

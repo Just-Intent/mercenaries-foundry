@@ -284,7 +284,9 @@ def cmd_mod_new(args):
 
 def cmd_mod_sim(args):
     """mod sim: gamesim.round_trip on a build's scripts."""
+    import time
     from .gamesim import built_scripts, round_trip, side_contracts
+    t0 = time.time()
     scripts = built_scripts(args.out)
     problems, report = round_trip(scripts, args.map.lower())
     p2, r2 = side_contracts(scripts, args.map.lower())
@@ -293,23 +295,84 @@ def cmd_mod_sim(args):
         print(line)
     for p in problems:
         print("problem:", p)
+    print(f"(sim took {time.time() - t0:.1f} s)")
     print("no problems" if not problems else f"{len(problems)} problem(s)")
     return 1 if problems else 0
+
+
+def cmd_mod_check(args):
+    """0.568: mod check: the build, then the checks side by side (test-contracts,
+    the sim, the mod's own --tool scripts), each one's output in a fixed order
+    with its wall time; exits 1 if any stage fails."""
+    import os
+    import shlex
+    import subprocess
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    root = str(Path(__file__).resolve().parent.parent)      # the checkout, or the .pyz
+    me = [sys.executable, root] if root.endswith(".pyz") else [sys.executable, "-m", "mercfoundry"]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    folder, out = Path(args.folder).resolve(), str(Path(args.out).resolve())
+
+    def stage(name, cmd, cwd=None):
+        t0 = time.time()
+        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace")
+        return name, r.returncode, time.time() - t0, (r.stdout + r.stderr).rstrip()
+    t_all = time.time()
+    results = []
+    if not args.no_build:
+        results.append(stage("build", me + ["mod", "build", "--data", args.data, "--out", out, str(folder)]))
+        print(f"== build ({results[0][2]:.1f} s, exit {results[0][1]})")
+        print(results[0][3])
+        if results[0][1] != 0 or not results[0][3].rstrip().endswith("verified"):
+            print(f"FAILED: the build (stopped there; {time.time() - t_all:.1f} s)")
+            return 1
+    checks = [("test-contracts", me + ["mod", "test-contracts", out]
+               + (["--all"] if args.all else []) + (["--jobs", str(args.jobs)] if args.jobs else []), None)]
+    if args.map:
+        checks.append(("sim", me + ["mod", "sim", "--map", args.map, out], None))
+    for t in args.tool or []:
+        parts = shlex.split(t.replace("{out}", out).replace("{data}", args.data or ""), posix=False)
+        parts = [p.strip('"') for p in parts]
+        if parts and parts[0].endswith(".py"):
+            parts = [sys.executable] + parts
+        checks.append((t.split()[0].split("/")[-1].split("\\")[-1], parts, str(folder)))
+    with ThreadPoolExecutor(max_workers=len(checks)) as ex:
+        futs = [ex.submit(stage, *c) for c in checks]
+        for f in futs:                          # in the order given, whatever finishes first
+            name, rc, secs, text = f.result()
+            results.append((name, rc, secs, text))
+            print(f"== {name} ({secs:.1f} s, exit {rc})")
+            print(text)
+    print("== stage times: " + ", ".join(f"{n} {s:.1f} s" for n, _, s, _ in results)
+          + f"; all {time.time() - t_all:.1f} s")
+    failed = [n for n, rc, _, _ in results if rc != 0]
+    print("all checks passed" if not failed else "FAILED: " + ", ".join(failed))
+    return 1 if failed else 0
 
 
 def cmd_mod_test_contracts(args):
     """mod test-contracts: contracttest.run on a build."""
     from .contracttest import run
+    import os
+    import time
+    t0 = time.time()
+    jobs = args.jobs if args.jobs is not None else min(8, os.cpu_count() or 1)
     bad, lines = run(args.out, retail=args.retail, only=args.only, map_=(args.map or "").lower() or None,
-                     verbose=args.verbose, stall_drops=args.stall_drops)
+                     verbose=args.verbose, stall_drops=args.stall_drops, use_cache=not args.all, jobs=jobs)
     for line in lines:
         print(line)
+    print(f"(test-contracts took {time.time() - t0:.1f} s, {jobs} worker(s))")
     print("all contracts ok" if not bad else f"{bad} contract(s) with problems")
     return 1 if bad else 0
 
 
 def cmd_mod_build(args):
+    import time
     from . import buildcache, modbuild, verify as verifier
+    t0 = time.time()
     buildcache.configure(buildcache.default_folder())
     try:
         result = modbuild.build(args.folder, args.data, args.out,
@@ -335,6 +398,7 @@ def cmd_mod_build(args):
         bad += not rep.ok
         for index, label, error in rep.failures:
             print(f"  verify {name} record {index} ({label}): {error}")
+    print(f"(build took {time.time() - t0:.1f} s)")
     print("verified" if not bad else "verification FAILED")
     if bad:
         sys.exit(1)
@@ -1049,6 +1113,19 @@ def main(argv=None):
     m.set_defaults(fn=cmd_mod_sim)
     m.add_argument("out", help="a mod build's output folder (its assets.dsk)")
     m.add_argument("--map", required=True, help="the new map to travel to (it needs a pilot on SW)")
+    m = modsub.add_parser("check", help="build a mod, then run test-contracts, the sim and the mod's own check "
+                                        "scripts side by side, each timed (exits 1 if any fails)")
+    m.set_defaults(fn=cmd_mod_check)
+    m.add_argument("folder", help="the mod project folder")
+    m.add_argument("--data", required=True, help="the game's DATAxbox folder")
+    m.add_argument("--out", required=True, help="the build's output folder")
+    m.add_argument("--map", help="also mod sim with this map")
+    m.add_argument("--tool", action="append", metavar="CMD",
+                   help="a check of the mod's own, run in its folder; {out} is the build ({data} the DATAxbox), "
+                        "e.g. \"tools/check_collision.py {out}\"; repeatable")
+    m.add_argument("--all", action="store_true", help="test-contracts plays every contract (no results cache)")
+    m.add_argument("--jobs", type=int, metavar="N", help="test-contracts' worker processes")
+    m.add_argument("--no-build", action="store_true", help="check --out as it is")
     m = modsub.add_parser("test-contracts", help="play every contract in a built mod through against a stand-in "
                                                  "for the game: its start, objectives, payout, mails and fail "
                                                  "conditions (exits 1 on a problem)")
@@ -1062,7 +1139,12 @@ def main(argv=None):
     m.add_argument("--only", action="append", metavar="ID",
                    help="only this contract (wildcards ok, e.g. sw_sk2*); repeatable")
     m.add_argument("--map", help="also start, win and lose this map's side contracts (as mod sim does)")
-    m.add_argument("-v", "--verbose", action="store_true", help="each contract's steps too")
+    m.add_argument("-v", "--verbose", action="store_true", help="each contract's steps too (plays every contract)")
+    m.add_argument("--all", action="store_true",
+                   help="play every contract, even those whose inputs are as at their last pass (0.568: those "
+                        "are otherwise reported from the results cache; a failure is never cached)")
+    m.add_argument("--jobs", type=int, metavar="N",
+                   help="worker processes for the contracts (default: the CPU count, at most 8; 1: in this one)")
     m = modsub.add_parser("pack", help="copy a mod with game-derived files rewritten as changes, for sharing")
     m.set_defaults(fn=cmd_mod_pack)
     m.add_argument("folder", help="mod project folder")

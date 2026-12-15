@@ -551,6 +551,34 @@ class ContractTestTests(unittest.TestCase):
         self.assertIn("board: doc strayed 20 m, called back", notes)
         self.assertNotIn("board: doc boards", notes.split("stays with the player on foot")[1])
 
+    def test_rider_logged_with_the_player_at_each_hold(self):
+        # 0.568 (Gaza's sw_sk22, each reading): the player steps out at a hold's
+        # zone with the reporter along; where he stands is logged once, and
+        # again, flagged, when he's off
+        doc = {"objectives": [{"type": "hold", "text": "Read", "zone": "lz", "seconds": 20},
+                              {"type": "hold", "text": "Read again", "zone": "lz2", "seconds": 20}],
+               "orders": [{"when": "start", "targets": ["doc"], "do": "board", "vehicle": "player"}]}
+        scripts, world = build(doc)
+        world.zones |= {"lz2"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        self.assertFalse(ct.play(g), g.notes[-4:])
+        notes = " | ".join(g.notes)
+        for n in ("1", "2"):
+            self.assertRegex(notes, r"board: doc with the player at \S*" + n + r"\S* \((lz|lz2)\): 2\.4 m, in the zone")
+        self.assertNotIn("FLAGGED", notes)
+        # off: out of the zone and 9 m away, at a third reading
+        g2 = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g2, "sw_sk30", {})
+        g2.advance(20)
+        g2.on_foot = True
+        g2.get_out("doc")
+        g2.positions.update({"player0": (0.0, 0.0, 0.0), "doc": (9.0, 0.0, 0.0)})
+        g2.enter("player0", "lz")
+        g2.advance(8)
+        notes = " | ".join(g2.notes)
+        self.assertIn("m, out of the zone -- FLAGGED (over 6 m, out of the zone)", notes)
+
     def test_a_driverless_follower_gets_its_crew_back_in(self):
         # 0.565 (Gaza's sw_sk21 truck 2): its civilian driver stood behind it; the
         # follow seats him (Operate 'driver'); with nobody by it, a problem
@@ -1623,3 +1651,68 @@ class DraftTests(unittest.TestCase):
         doc = {"objectives": [{"type": "deliver", "vehicles": ["a", "b"], "need": 1, "zone": "z"}]}
         self.assertEqual(mission_drafts(doc), [])
         self.assertEqual(mission_drafts({"objectives": [{"type": "deliver", "zone": "z"}]}), ["objective 1"])
+
+
+class ResultsCacheTests(unittest.TestCase):
+    """0.568: test-contracts keeps each contract's last pass, keyed on what its
+    run reads, and plays again only what changed; a failure is never kept."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.scripts, self.world = build()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_on(self, **kw):
+        names = retail(self.scripts)
+        with unittest.mock.patch.object(ct, "built_scripts", return_value=self.scripts), \
+                unittest.mock.patch.object(ct, "retail_names", return_value=names), \
+                unittest.mock.patch.object(ct.BuildWorld, "read", return_value=self.world):
+            return ct.run("out", use_cache=True, cache_dir=self.tmp.name, jobs=1, **kw)
+
+    def test_a_pass_is_reused_and_a_failure_never_is(self):
+        bad, lines = self.run_on()
+        self.assertEqual(bad, 0, lines)
+        self.assertIn("(cache: 0 of 1 contract(s)", lines[-1])
+        bad, lines2 = self.run_on()                       # nothing changed: reported from the cache
+        self.assertEqual(bad, 0)
+        self.assertIn("(cache: 1 of 1 contract(s)", lines2[-1])
+        self.assertEqual(lines[:-1], lines2[:-1])
+        self.world.actors.discard("doc")                  # broken: a name the contract needs is gone
+        for _ in range(2):                                # played each time, never cached
+            bad, lines3 = self.run_on()
+            self.assertEqual(bad, 1, lines3)
+            self.assertTrue(lines3[0].startswith("BAD sw_sk30"), lines3)
+            self.assertIn("(cache: 0 of 1 contract(s)", lines3[-1])
+        self.world.actors.add("doc")                      # back as it was: its pass is still known
+        bad, lines4 = self.run_on()
+        self.assertEqual(bad, 0)
+        self.assertIn("(cache: 1 of 1 contract(s)", lines4[-1])
+
+    def test_a_script_change_plays_it_again(self):
+        self.run_on()
+        k = name_hash("sw_sk30")
+        self.scripts[k] = self.scripts[k] + "\n-- edited\n"
+        bad, lines = self.run_on()
+        self.assertEqual(bad, 0)
+        self.assertIn("(cache: 0 of 1 contract(s)", lines[-1])
+
+    def test_another_contracts_mission_script_doesnt_count_but_shared_ones_do(self):
+        names = {"sw_sk30", "sw_sk31"}
+        key = lambda: ct.contract_key("sw_sk30", self.scripts, self.world, {}, retail(self.scripts), names, ())
+        k0 = key()
+        self.scripts[name_hash("sw_sk31")] = "-- another contract's own\n"
+        self.assertEqual(key(), k0)
+        self.scripts[name_hash("util_banter")] += "\n-- shared\n"
+        self.assertNotEqual(key(), k0)
+
+    def test_verbose_and_no_cache_play_everything(self):
+        self.run_on()
+        names = retail(self.scripts)
+        with unittest.mock.patch.object(ct, "built_scripts", return_value=self.scripts), \
+                unittest.mock.patch.object(ct, "retail_names", return_value=names), \
+                unittest.mock.patch.object(ct.BuildWorld, "read", return_value=self.world):
+            bad, lines = ct.run("out", use_cache=False, cache_dir=self.tmp.name)
+        self.assertFalse(any(l.startswith("(cache:") for l in lines))

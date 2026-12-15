@@ -272,6 +272,35 @@ def _add_tree(z, src: Path, arc: str, skip=()):
     return written
 
 
+def _snapshot(release: Path, mods, dest: Path):
+    """0.568: each mod's shipped files copied (not linked: an edit made in
+    place would show through a hard link) to dest/<mod> before anything is
+    built or zipped, so other sessions need pause only for the copy, and
+    nothing changes mid-package. The same files _add_tree would zip (the
+    .gitignore's dev-only paths, .git and backups left out)."""
+    import shutil
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.time()
+    pairs = []
+    for m in mods:
+        src = release / "mods" / m
+        for rel in _shipped(src):
+            d = dest / m / rel
+            d.parent.mkdir(parents=True, exist_ok=True)
+            pairs.append((src / rel, d))
+
+    def copy(pair):
+        shutil.copy2(*pair)
+        return pair[1].stat().st_size
+    with ThreadPoolExecutor(max_workers=8) as ex:       # (the disk, not the CPU: a few at once)
+        sizes = list(ex.map(copy, pairs))
+    n, size = len(pairs), sum(sizes)
+    print(f"snapshot: {n} files ({size / 1048576:.0f} MB) of {len(mods)} mod(s) copied in {time.time() - t0:.1f} s; "
+          f"the mod folders can change from here")
+    return dest
+
+
 def _stage(src: Path, dest: Path):
     """0.525: the files a package carries of a mod, hard-linked (else copied)
     into dest, so the packaged build is made from exactly those."""
@@ -415,7 +444,11 @@ def main():
     # and every source file match by content (sync.package_build), else
     # rebuilds. Never in a public one (it holds what was made from the game's data).
     from mercfoundry import sync as _sync
-    sources = [release / "mods" / m for m in loader if m != BUILT_MOD and _sync.is_source(release / "mods" / m)]
+    import tempfile as _tf2
+    snap = _snapshot(release, mods, Path(_tf2.mkdtemp(prefix="foundry-snapshot-")))
+    snap_of = {m: snap / m for m in mods}
+    sources = [snap_of.get(m, release / "mods" / m) for m in loader
+               if m != BUILT_MOD and _sync.is_source(release / "mods" / m)]
     packaged = None
     if sources and not public:      # the cache holds what was made from the game's data
         import os
@@ -518,7 +551,7 @@ def main():
             # the mod's files, listed: unzipped over an older package, the
             # launcher's sync moves the files a mod no longer has (deleted
             # since) to foundry-trash before building it
-            files = _add_tree(z, release / "mods" / m, f"{top}/mods/{m}",
+            files = _add_tree(z, snap_of[m], f"{top}/mods/{m}",
                               skip=PUBLIC_SKIP_MOD if public else ())
             import json
             z.writestr(f"{top}/mods/{m}/{PACKAGE_LIST}",
@@ -540,9 +573,10 @@ def main():
                    "Collect-Logs.cmd and Freeze-Snapshot.cmd put zips here. Send the newest one.\r\n")
     print(f"wrote {path} ({path.stat().st_size / 1048576:.0f} MB)")
     print(f"mods: {', '.join(mods)}" + (f"; and {BUILT_MOD}, built (used when its sources match)" if packaged else ""))
+    import shutil
     if packaged is not None:
-        import shutil
         shutil.rmtree(packaged.parent, ignore_errors=True)
+    shutil.rmtree(snap, ignore_errors=True)
     if args.exe:
         print(f"game exe pinned from {args.exe} (sha256 {exe_hash[:8]})")
     if not hang.is_file():
