@@ -206,6 +206,10 @@ def _read_emails(text):
     return {k: (v.get("subject"), v.get("body")) for k, v in out.items()}
 
 
+# 0.562: calls that only read (allowed on a held filmer)
+_READ_CALL = re.compile(r"_(Get|Is|Does|Has|Can)[A-Z]|^Utility_GetActorAsInt$|^Foundry_Log$|^Foundry_(Sees|PathFound|AiAlert|IsEngaging)$")
+
+
 class _Interp(Interpreter):
     """The interpreter, with calls to globals nothing defines recorded."""
 
@@ -246,6 +250,8 @@ class ContractGame(Game):
         self.riding = {}            # 0.504: who rides in which named vehicle (ActorVehicle_GetRiderList)
         self.seats = {}             # 0.518: a rider's seat (driver, gunner; else passenger)
         self.gone_calls = set()     # 0.521: calls given a gone man's handle
+        self.film_held = set()      # 0.562: held filming ("film: X held" to "film: X released")
+        self.film_touches = set()   # calls other than reads that reached one held
         self.driven = set()         # 0.522: vehicles the sim drove to a MoveToActor target
         self.exists_fn = None
         for n in getattr(world, "crews", {}):    # 0.518: placed crewed vehicles have their crews aboard
@@ -530,6 +536,9 @@ class ContractGame(Game):
             G.log.append(tostr(s))
             if lua.role == "mission" or str(s).startswith("mission "):
                 G.notes.append(tostr(s))
+                m = re.search(r"(?:^|: )film: (\S+) (held|released)\b", tostr(s))
+                if m:
+                    (G.film_held.add if m.group(2) == "held" else G.film_held.discard)(m.group(1))
                 m = re.search(r": (\S+) (?:at the post, filming|filming where he stands)", tostr(s))
                 if m:
                     G.film_started(lua, m.group(1))
@@ -663,6 +672,10 @@ class ContractGame(Game):
         for v in args:
             if isinstance(v, Handle) and not self.exists_fn(v)[0]:
                 self.gone_calls.add(f"{name} on {v.name}, no longer in the world")
+        if self.film_held and args and not _READ_CALL.search(name):
+            who = args[0].name if isinstance(args[0], Handle) else args[0]
+            if isinstance(who, str) and who in self.film_held:
+                self.film_touches.add(f"{name} on {who}")
 
     def _hook_mission(self, lua):
         """The mission's post_MissionComplete and post_InitialNotifications,
@@ -1415,6 +1428,7 @@ def _code_problems(g, known_engine):
     out += [f"an event calls back {c}, which isn't defined" for c in sorted(g.missing_cbs)]
     out += [f"Lua error: {e}" for e in g.errors]
     out += [f"asks the game about a man who's gone: {c}" for c in sorted(g.gone_calls)]
+    out += [f"touches a held filmer between 'held' and 'released': {c}" for c in sorted(g.film_touches)]
     return out
 
 

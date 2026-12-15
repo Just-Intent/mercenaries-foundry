@@ -312,11 +312,26 @@ class ContractTestTests(unittest.TestCase):
         world2.actors.add("foundry_post_sw_sk30_2")
         rep2 = self.run_one(scripts2, world2)
         self.assertEqual(rep2.problems, [])
-        self.assertIn("film: tank1 playing handle ub_upright_aim_stand held at priority 45 facing", " | ".join(rep2.steps))
-        # 0.542: the 2 s check asks whether the pose still plays, and says so once
-        self.assertRegex(" | ".join(rep2.steps),
-                         r"film: tank1 still playing ub_upright_aim_stand, [0-9.]+ s after "
-                         r"it was played \(Actor_IsAnimating\)")
+        # 0.562: held under cinematic control, faced and posed once, then only
+        # read until released; the check says if anything else reaches him
+        steps2 = " | ".join(rep2.steps)
+        self.assertIn("foundry2: tank1 at the post, filming, held under cinematic control", steps2)
+        self.assertIn("film: tank1 held: cinematic control on, yaw set to ", steps2)
+        self.assertIn("playing all_american_ub_law_upright_aim_idle looped (by name)", steps2)
+        self.assertIn("film: tank1 held 2 s, pose still playing (read only)", steps2)
+        self.assertIn("film: tank1 released (filming done) after ", steps2)
+        self.assertNotIn("camera raised again", steps2)
+        self.assertNotIn("turned back to film", steps2)
+        self.assertNotIn("aiming at", steps2)
+        self.assertLess(steps2.index("film: tank1 held:"), steps2.index("film: tank1 released"))
+        # anything else reaching him while held is a problem
+        key = next(k for k, v in scripts2.items() if isinstance(v, str) and "function foundry_PostHeldCheck(o, a)" in v)
+        scripts3 = dict(scripts2)
+        scripts3[key] = scripts2[key].replace("function foundry_PostHeldCheck(o, a)\n",
+                                              "function foundry_PostHeldCheck(o, a)\nActor_SetYaw(a, 0)\n")
+        world3 = world2
+        rep3 = self.run_one(scripts3, world3)
+        self.assertIn("touches a held filmer between 'held' and 'released': Actor_SetYaw on tank1", rep3.problems)
         # its path missing from the build's layers: said
         world.actors.discard("foundry_post_sw_sk30_2")
         rep = self.run_one(scripts, world)

@@ -3525,6 +3525,7 @@ function foundry_Fail(sReason)
 if bFoundryOver then return end
 bFoundryOver = true
 foundry_Note('FAILED: ' .. tostring(sReason))
+if foundry_PostReleaseAll then foundry_PostReleaseAll('the contract failed') end
 foundry_StopTimer()
 if bFoundryMusic then foundry_NormalMusic() end
 foundry_NormalWeather()
@@ -4556,6 +4557,70 @@ end
 end
 return true
 end
+-- 0.562: held filming. Three fixes (0.554 replay, 0.555 held play, yaw
+-- corrections) left Gaza's reporter cycling his camera about each second:
+-- our own per-tick calls (the attention refresh, the replay check, the yaw
+-- correction, the Wait order) and his AI restarting his idle. Now, once at
+-- the post: cinematic control on (Actor_EnableCinematicControl, as retail's
+-- briefing does to the boss and starter: the AI stops driving him), the yaw
+-- set, the pose played once (the "film_hold" clip looped by name, as retail
+-- plays clips on cinematic actors; else the handle, held at 45). Then
+-- nothing reaches him but reads until foundry_PostRelease.
+tFoundryFilmHeld = {{}}
+function foundry_PostHold(o, a, yaw)
+tFoundryFilmHeld[a] = {{ at = Mission_GetTime() }}
+if Actor_EnableCinematicControl then Actor_EnableCinematicControl(a, TRUE) end
+if yaw then Actor_SetYaw(a, yaw) end
+local ok, how, why
+local clip = o.holdclip or (not o.byhandle and o.clip)
+if clip then
+ok = Actor_PlayHumanAnimation(a, clip, RS_AFLG_LOOP)
+how = clip .. ' looped (by name)'
+elseif o.clip and Foundry_PlayHeld then
+ok, why = Foundry_PlayHeld(a, o.clip, 45)
+how = 'handle ' .. o.clip .. ' held at priority 45' .. (ok and '' or (' (' .. tostring(why) .. ')'))
+elseif o.clip and Actor_PlayHumanAnimationByHandleInGame then
+ok = Actor_PlayHumanAnimationByHandleInGame(a, o.clip)
+how = 'handle ' .. o.clip
+else
+how = 'no pose'
+end
+foundry_Note('film: ' .. a .. ' held: cinematic control on' .. (yaw and (', yaw set to ' .. foundry_Deg(yaw)) or ', no yaw')
+             .. ', playing ' .. how .. ((ok == nil or ok) and '' or ' (REFUSED)')
+             .. ', facing ' .. tostring(foundry_PostWatch(o, a) or 'the "face" spot') .. '; nothing else until filming ends')
+end
+function foundry_PostHeldCheck(o, a)
+local h = tFoundryFilmHeld[a]
+if not h or not Actor_IsAnimating then return end
+local since = Mission_GetTime() - h.at
+local mark = (since >= 10 and 10) or (since >= 2 and 2)
+if mark and h.said ~= mark then
+h.said = mark
+foundry_Note('film: ' .. a .. ' held ' .. foundry_Tenths(since) .. ' s, pose '
+             .. (Actor_IsAnimating(a) and 'still playing' or 'NOT playing') .. ' (read only)')
+end
+end
+function foundry_PostRelease(o, a, why)
+if tFoundryFilmHeld[a] then
+local since = Mission_GetTime() - tFoundryFilmHeld[a].at
+tFoundryFilmHeld[a] = nil
+foundry_Note('film: ' .. a .. ' released (' .. why .. ') after ' .. foundry_Tenths(since) .. ' s: cinematic control off')
+Actor_StopAnimation(a)
+if Actor_EnableCinematicControl then Actor_EnableCinematicControl(a, FALSE) end
+elseif o.clip then
+Actor_StopAnimation(a)
+end
+end
+function foundry_PostReleaseAll(why)
+for a, h in pairs(tFoundryFilmHeld) do
+tFoundryFilmHeld[a] = nil
+foundry_Note('film: ' .. a .. ' released (' .. why .. '): cinematic control off')
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+Actor_StopAnimation(a)
+if Actor_EnableCinematicControl then Actor_EnableCinematicControl(a, FALSE) end
+end
+end
+end
 -- 0.486: the yaw that faces "watch" from where they film (an actor: where it is now)
 function foundry_PostYaw(o, j)
 local yaw = o.wyaw
@@ -4676,7 +4741,7 @@ o.at[j] = 'exit' Ai_CommandClearAll(a) Ai_CommandQueue(a, 'Exit', 'hiPri')
 elseif o.at[j] == 'run' or o.at[j] == 'film' or o.at[j] == 'board' then
 -- 0.480: back in on their own (the player's horn): the clock stops and they
 -- ride along; out again once the vehicle stands near the post for 10 s
-if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+if o.at[j] == 'film' then foundry_PostRelease(o, a, 'got back in') end
 foundry_PostUnanchor(o, j, a, 'got back in')
 local how = o.at[j] == 'board' and ' back in to go along' or ' got back in (the horn?)'
 o.at[j], o.still[j] = 'ride', nil
@@ -4704,7 +4769,7 @@ elseif o.at[j] == 'board' or ((o.at[j] == 'run' or o.at[j] == 'film') and o.vpar
 away = true
 local near = foundry_PostVeh(o)
 if o.at[j] ~= 'board' then
-if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+if o.at[j] == 'film' then foundry_PostRelease(o, a, 'the vehicle left the post') end
 foundry_PostUnanchor(o, j, a, 'the vehicle left the post')
 o.at[j], o.orderAt[j] = 'board', now
 Ai_CommandClearAll(a)
@@ -4718,7 +4783,17 @@ Ai_CommandClearAll(a)
 Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri')
 end
 elseif foundry_PostAt(a, o, j) then
-if o.at[j] ~= 'film' then
+if o.at[j] ~= 'film' and o.hold then
+-- 0.562: held ("film_free": false): under cinematic control, as retail's
+-- briefing actors, faced once and the pose played once; nothing else
+-- touches him until filming ends (foundry_PostRelease)
+o.at[j] = 'film'
+Ai_CommandClearAll(a)
+local yaw = foundry_PostYaw(o, j)
+foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or ' at the post, filming')
+             .. ', held under cinematic control')
+foundry_PostHold(o, a, yaw)
+elseif o.at[j] ~= 'film' then
 o.at[j] = 'film'
 Ai_CommandClearAll(a)
 -- 0.497: held (Wait) only with "film_free": false; else left to the AI
@@ -4733,6 +4808,9 @@ foundry_Note(o.name .. ': ' .. a .. (o.spot[j] and ' filming where he stands' or
              .. foundry_PostYawNote(a, yaw) .. (o.clip and (', clip ' .. o.clip) or ', no clip')
              .. (o.hold and ', held (Wait)' or ', left to his own AI (no orders)') .. put)
 foundry_PostLook(a, o, j)
+elseif o.hold then
+-- 0.562: held: only read (is the pose still on), logged at 2 s and 10 s
+foundry_PostHeldCheck(o, a)
 else
 foundry_PostLook(a, o, j)
 -- 0.490: the camera's raise played again every 2 s (an upper-body clip the
@@ -4784,7 +4862,7 @@ away = true
 local d2 = foundry_PostD2(a, o.post)
 if o.at[j] ~= 'run' then
 -- out of the vehicle (or knocked off): run to the post
-if o.at[j] == 'film' and o.clip then Actor_StopAnimation(a) end
+if o.at[j] == 'film' then foundry_PostRelease(o, a, 'off the post') end
 foundry_PostUnanchor(o, j, a, 'off the post, ' .. foundry_PostM(d2) .. ' m')
 if o.at[j] ~= 'film' then
 local _, _, vx, vy, vz = foundry_PostVeh(o)
@@ -4817,7 +4895,7 @@ function foundry_PostBack(o)
 o.back, o.watching = true, false     -- (the foot clock's look stops: boarding isn't "one of them in a vehicle")
 for j, a in ipairs(o.targets) do
 if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
-if o.clip then Actor_StopAnimation(a) end
+foundry_PostRelease(o, a, 'filming done')
 if Ai_EnableHornResponse then Ai_EnableHornResponse(a, true) end
 foundry_PostUnanchor(o, j, a, 'filming done')
 Ai_CommandClearAll(a)
@@ -5424,6 +5502,7 @@ end
 end
 bFoundryOver = true
 bFoundryCompleted = true
+if foundry_PostReleaseAll then foundry_PostReleaseAll('the contract is done') end
 foundry_Note('COMPLETE, earned ' .. iFoundryEarned .. ' in bonuses; last objective done at '
              .. foundry_Tenths(fFoundryLastDone) .. ' s, completed at ' .. foundry_Tenths(Mission_GetTime()) .. ' s')
 foundry_StopTimer()
