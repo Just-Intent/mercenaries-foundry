@@ -276,6 +276,12 @@ The generated script also handles:
   `ActorVehicle_KickoutPassenger` too, as retail's sw_mafia5). Log: "remove: <n> waits: still aboard (try 2: Exit
   and kicked out, vehicle speed 0 m/s)", "remove: <n> out of the vehicle at (x, z), 6 m from the player, after 2
   tries", "remove: removed <n>, 40 m from the player, 15 s after COMPLETE (max_wait 15 s: ...)".
+  0.576: at COMPLETE each target is let go of first: its orders cleared and a Wait default in place of any
+  Follow (an escort's, a follow order's, a pace's), its pace or catch-up, follow and drive watches, crouched hold,
+  ride watch and film hold ended ("end: <n> released (orders cleared, default Wait; ended: pace)"). A vehicle's
+  riders (its template crew and anyone boarded) go with it, never the player. When it goes: "end: <n> removed (32 m
+  from the player, unseen; waited 41 s; its crew of 2 with it)". test-contracts fails a contract whose remove
+  target still has a Follow default after COMPLETE.
   A delivered captive (`"deliver"`) gets the same during the contract: "<obj>: <n> still aboard (try 2: Exit and
   kicked out, vehicle speed 3.2 m/s)", "<obj>: <n> out of the vehicle at (x, z) after 2 tries", or a WARNING after 15.
   0.512 (Gaza's The Exchange: the truck and captives were to go after the contract, not in front of the player): each waits until the player can't see it go, by default. The contract's script is closed by then, so the Foundry Console plugin keeps the list (`Foundry_RemoveUnseen`) and checks each once a second: kept while the player is in it or rides in the vehicle it's in, within `"near"` m (25), or within `"far"` m (80) and in his sight (140 degrees, a clear line); then `Objective_Remove` and `Actor_Remove`. Entries are names or `{"targets": [names], "when": "unseen" | "now", "near": 25, "far": 80}` (`"now"`: at once, as before; without the plugin, at once). Forgotten as a level loads. Log: "remove: <a> to go once the player cannot see it ..." (the contract's), "remove: <a> queued", "remove: <a> waits: the player is in it | it rides with the player | the player within 25 m (<m> m) | in the player's sight, <m> m" (when the reason changes and every 15 s), "remove: <a> removed, the player <m> m off and not looking (waited <s> s)", "remove: <n> left in the world as the level unloads".

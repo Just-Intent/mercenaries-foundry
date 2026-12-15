@@ -632,6 +632,26 @@ class ContractTestTests(unittest.TestCase):
         self.assertRegex(notes, r"COMPLETE, earned 150000 in bonuses; last objective done at [\d.]+ s, "
                                 r"completed at [\d.]+ s \|")
 
+    def test_a_remove_target_is_let_go_of_at_complete(self):
+        # 0.576 (Gaza's Eyewitness): the escorted reporter kept the escort's
+        # Follow default after COMPLETE and trailed the player, never unseen
+        doc = {"objectives": [{"type": "escort", "text": "Out", "targets": ["doc"], "zone": "lz"}],
+               "remove": [{"targets": ["doc"], "near": 10, "far": 40}]}
+        scripts, world = build(doc)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(5.0)
+        src = dict(g.mission_globals())
+        self.assertFalse(ct.play(g), g.notes[-6:])
+        g.advance(10.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("end: doc released (orders cleared, default Wait)", notes)
+        self.assertEqual(g.ai_default.get("doc"), "Wait")
+        self.assertEqual([p for p in ct._results(g, "sw_sk30", src) if "doc" in p], [])
+        g.ai_default["doc"] = "Follow"           # as before 0.576
+        self.assertIn("doc is to be removed but still has a Follow default after COMPLETE (it trails the player)",
+                      ct._results(g, "sw_sk30", src))
+
     def test_hold_completion_waits_for_a_started_bonus(self):
         # 0.572 (Gaza's sw_allies21): the last primary done while the hostages'
         # escort (a bonus) is still under way: with "hold_completion" the end

@@ -714,8 +714,18 @@ static int lua_line(int serial, const char *line, char *result, size_t rsize, in
     static const char prefix[] =
         "local function __out(...) local s = '' for i = 1, arg.n do if i > 1 then s = s .. '   ' end "
         "s = s .. tostring(arg[i]) end return s end return __out(";
-    char chunk[1400];
+    /* 0.576: was 1,400, and snprintf's would-be length was then written from
+     * it: a longer line (Foundry_RemoveUnseen's check, ~1,600 bytes since its
+     * forced-remove steps) went to the game cut and with stack bytes after it,
+     * so it never loaded ("can't check") and nothing queued was ever removed.
+     * The scratch holds 4,096 (text from +32); a longer line is refused. */
+    char chunk[4000];
     const uint32_t name = scratch, text = scratch + 32;
+    if (strlen(line) + sizeof(prefix) + 4 > sizeof(chunk)) {
+        snprintf(result, rsize, "line too long for the console (%u bytes, at most %u)", (unsigned)strlen(line),
+                 (unsigned)(sizeof(chunk) - sizeof(prefix) - 4));
+        return -1;
+    }
     host->write_guest(host->context, name, "=console", 9);
     uint32_t top = lua_call(MF_FN_lua_gettop, 1, args);
     /* Try it as an expression (show its values), then as a statement. */
@@ -6381,7 +6391,7 @@ static void unseen_poll(double dt)
     since = 0;
     for (unsigned i = 0; i < unseen_count;) {
         Unseen *u = &unseen[i];
-        char lua[2000], res[256], line[300];
+        char lua[3200], res[256], line[300];
         int late = u->max_wait > 0 && u->waited >= u->max_wait;
         /* 0.546: a forced remove due (max_wait, or 8 tries with none): a
          * captive the player carries (on foot or into a vehicle) let go of
@@ -6398,6 +6408,12 @@ static void unseen_poll(double dt)
             "local n = '%s' if not Utility_DoesActorExist(n) then return 'gone' end "
             "local I = Utility_GetActorAsInt local p = I(Utility_GetActor('player0')) "
             "local pv = I(Utility_GetActorsVehicle('player0')) "
+            /* 0.576: a vehicle's riders (never the player) go with it */
+            "local function R(n) local c = 0 "
+            "local t = ActorVehicle_GetRiderList and ActorVehicle_GetRiderList(n, true, true, true) "
+            "if type(t) == 'table' then for j, r in pairs(t) do "
+            "if Utility_DoesActorExist(r) and I(r) ~= p then Actor_Remove(r) c = c + 1 end end end "
+            "Objective_Remove(n) Actor_Remove(n) return c end "
             "if pv == I(Utility_GetActor(n)) then return 'wait|the player is in it' end "
             "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then "
             /* 0.544: past max_wait (or 8 tries with none), still aboard: his
@@ -6416,10 +6432,10 @@ static void unseen_poll(double dt)
             "local x, y, z = Actor_GetPosition(n) local px, py, pz = Actor_GetPosition('player0') "
             "local dd = (x - px) * (x - px) + (z - pz) * (z - pz) "
             "if %d == 1 then return 'out|' .. dd .. '|' .. x .. '|' .. z end "
-            "if %d == 1 then Objective_Remove(n) Actor_Remove(n) return 'late|' .. dd end "
+            "if %d == 1 then local c = R(n) return 'late|' .. dd .. '|' .. c end "
             "if dd < %.0f then return 'near|' .. dd end "
             "if dd < %.0f and Foundry_Sees('player0', n, %.0f, 140, 0, 1) then return 'seen|' .. dd end "
-            "Objective_Remove(n) Actor_Remove(n) return 'removed|' .. dd",
+            "local c = R(n) return 'removed|' .. dd .. '|' .. c",
             u->name, (late || (u->max_wait <= 0 && u->told >= 8)) ? 1 : 0,
             u->riding >= 2.0 ? 1 : 0, u->told >= 1 ? 1 : 0, (u->told && !u->out) ? 1 : 0, late,
             u->near_ * u->near_, u->far_ * u->far_, u->far_);
@@ -6475,12 +6491,17 @@ static void unseen_poll(double dt)
         int done = !strncmp(res, "removed|", 8) || !strncmp(res, "late|", 5) || !strcmp(res, "gone") ||
                    (!strncmp(res, "hard|", 5) && strlen(res) >= 6 && !strcmp(res + strlen(res) - 6, "|false"));
         if (done) {
+            /* 0.576: the riders that went with a vehicle ("...|dd|crew") */
+            const char *cb = bar ? strchr(bar + 1, '|') : NULL;
+            int crew = cb ? atoi(cb + 1) : 0;
+            char with[48] = "";
+            if (crew > 0) snprintf(with, sizeof(with), "; its crew of %d with it", crew);
             if (!strcmp(res, "gone")) snprintf(line, sizeof(line), "remove: %s already gone", u->name);
             else if (!strncmp(res, "late|", 5))
-                snprintf(line, sizeof(line), "remove: removed %s, %.0f m from the player, %.0f s after COMPLETE (max_wait %.0f s: in sight or near or not)",
-                         u->name, m, u->waited, u->max_wait);
-            else snprintf(line, sizeof(line), "remove: %s removed, the player %.0f m off and not looking (waited %.0f s)",
-                          u->name, m, u->waited);
+                snprintf(line, sizeof(line), "end: %s removed (%.0f m from the player, max_wait %.0f s reached, %.0f s after COMPLETE: in sight or near or not%s)",
+                         u->name, m, u->max_wait, u->waited, with);
+            else snprintf(line, sizeof(line), "end: %s removed (%.0f m from the player, unseen; waited %.0f s%s)",
+                          u->name, m, u->waited, with);
             host->log(host->context, line);
             unseen[i] = unseen[--unseen_count];
             continue;

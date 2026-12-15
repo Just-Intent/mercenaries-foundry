@@ -233,6 +233,8 @@ class _Interp(Interpreter):
             self.game.check_gone(name, args)
         if name in ("Ai_CommandQueue", "Ai_Command"):
             self.game.ai_command(self, args)       # 0.475: the moves the world models
+        if name == "Ai_CommandDefault" and len(args) >= 2:    # 0.576: each one's default order, last given
+            self.game.ai_default[_s(args[0])] = _s(args[1])
         if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
             self.game.seq += 1
             return (self.game.seq,)
@@ -246,6 +248,7 @@ class ContractGame(Game):
     def __init__(self, scripts, world, retail_called, retail_defined):
         super().__init__(scripts)
         self.world = world
+        self.ai_default = {}
         self.retail_called, self.retail_defined = retail_called, retail_defined
         self.master = self.mission = None
         self.mission_name = None
@@ -1364,6 +1367,9 @@ def _results(g, cid, src_globals):
         a = _s(tb.get(1)) if tb else _s(r)
         if a not in removed and a not in queued and g.world.known and a.lower() in g.world.actors:
             bad.append(f"{a} wasn't removed")
+        # 0.576: still told to follow, it would trail the player and never go unseen
+        if g.ai_default.get(a) == "Follow" and a not in g.dead:      # a wreck or a body follows no one
+            bad.append(f"{a} is to be removed but still has a Follow default after COMPLETE (it trails the player)")
     for u in _items(src_globals.get("tFoundryUnlocks")):
         if _s(u).lower() not in unlocked:
             bad.append(f"the shop item {_s(u)} wasn't unlocked")

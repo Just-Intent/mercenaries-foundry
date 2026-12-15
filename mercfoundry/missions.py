@@ -5711,6 +5711,46 @@ end
 -- bonus plus the rewards earned.
 -- After the contract completes (mission.lua calls it, as retail missions
 -- unlock shop items there): the shop unlocks and the follow-up mail.
+-- 0.576: a "remove" target let go of at COMPLETE, before it waits to go
+-- unseen: whatever the contract had it doing ends (Gaza's Eyewitness: the
+-- escorted reporter kept the escort's Follow default after the script closed
+-- and trailed the player within 10 m, never out of sight, never removed).
+-- Its orders cleared and a Wait default in place of any Follow; its pace or
+-- catch-up, follow and drive watches, crouched hold, ride watch and film hold
+-- ended. One riding with the player still gets out by Foundry_RemoveUnseen.
+function foundry_RemoveRelease(s)
+local ended = {{}}
+if tFoundryPace and tFoundryPace[s] then tFoundryPace[s] = nil table.insert(ended, 'pace') end
+if tFoundryFollows and tFoundryFollows[s] then tFoundryFollows[s] = nil table.insert(ended, 'follow watch') end
+if tFoundryDrives and tFoundryDrives[s] then foundry_DriveEnd(s, 'watch ended (removed after COMPLETE)') table.insert(ended, 'drive watch') end
+if tFoundryCrouch and tFoundryCrouch[s] and foundry_CrouchOff then foundry_CrouchOff(s, 'removed after COMPLETE') table.insert(ended, 'crouched hold') end
+if tFoundryRide and tFoundryRide[s] and foundry_RideOff then foundry_RideOff(s, 'remove') table.insert(ended, 'ride watch') end
+if tFoundryFilmHeld and tFoundryFilmHeld[s] then
+tFoundryFilmHeld[s] = nil
+Actor_StopAnimation(s)
+if Actor_EnableCinematicControl then Actor_EnableCinematicControl(s, FALSE) end
+table.insert(ended, 'film hold')
+end
+if Actor_IsAlive(s) then
+Ai_CommandClearAll(s)
+Ai_CommandDefault(s, 'Wait', 'loPri')
+end
+foundry_Note('end: ' .. s .. ' released (orders cleared, default Wait'
+             .. (table.getn(ended) > 0 and ('; ended: ' .. table.concat(ended, ', ')) or '') .. ')')
+end
+-- 0.576: a vehicle's riders go with it (never the player): ActorVehicle_GetRiderList
+-- gives handles, removed here as the vehicle is
+function foundry_RemoveCrew(s)
+local n = 0
+local t = ActorVehicle_GetRiderList and ActorVehicle_GetRiderList(s, true, true, true)
+if type(t) ~= 'table' then return 0 end
+local I = Utility_GetActorAsInt
+local p = I(Utility_GetActor('player0'))
+for j, r in pairs(t) do
+if Utility_DoesActorExist(r) and I(r) ~= p then Actor_Remove(r) n = n + 1 end
+end
+return n
+end
 function post_MissionComplete()
 if bFoundryMusic then foundry_NormalMusic() end
 foundry_NormalWeather()
@@ -5722,12 +5762,15 @@ for i, s in ipairs(tFoundryDeleteMails) do Mail_Delete(s) end
 for i, r in ipairs(tFoundryRemove) do
 local s = r[1]
 if Utility_DoesActorExist(s) then
+foundry_RemoveRelease(s)
 if r[2] and Foundry_RemoveUnseen and Foundry_RemoveUnseen(s, r[3], r[4], r[5]) then
 foundry_Note('remove: ' .. s .. ' to go once the player cannot see it (within ' .. r[3] .. ' m, or ' .. r[4] .. ' m in sight, it waits'
 .. (r[5] > 0 and ('; ' .. r[5] .. ' s at most') or '') .. ')')
 else
+local n = foundry_RemoveCrew(s)
 Objective_Remove(s) Actor_Remove(s)
-foundry_Note('remove: ' .. s .. ' removed now' .. (r[2] and ' (no Foundry Console plugin to wait until unseen)' or ''))
+foundry_Note('remove: ' .. s .. ' removed now' .. (n > 0 and (', its crew of ' .. n .. ' with it') or '')
+             .. (r[2] and ' (no Foundry Console plugin to wait until unseen)' or ''))
 end
 end
 end
