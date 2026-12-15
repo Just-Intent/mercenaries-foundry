@@ -19,6 +19,10 @@ import struct
 # of her 1,334 lines (445; 80% of them within 2 dB of it).
 # tests/test_loudness.py measures it again when the game's files are here.
 RADIO_LUFS = -18.8
+# 0.577: a mod's own voice lines, by default: retail radio's level was too
+# quiet over the game's other sounds (Gaza: "very hard to hear"); a mod's
+# voice.json "lufs" sets its own
+MOD_VOICE_LUFS = -15.0
 
 
 def _biquad(x, b, a):

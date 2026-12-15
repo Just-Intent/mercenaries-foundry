@@ -58,9 +58,13 @@ class LoudnessTest(unittest.TestCase):
         from mercfoundry import xwb
         for i in (0, 1):
             ch, rate, pcm = xwb.read_wav(waves[i][0])
-            self.assertAlmostEqual(loudness.lufs(loudness.samples(pcm, ch), rate), loudness.RADIO_LUFS, delta=0.2)
+            self.assertAlmostEqual(loudness.lufs(loudness.samples(pcm, ch), rate), loudness.MOD_VOICE_LUFS, delta=0.2)
         byte, waves, info = sounds._level_takes({0: (loud, "a")}, {})
-        self.assertAlmostEqual(sounds.byte_db(byte), loudness.RADIO_LUFS + 9.03, delta=0.2)
+        self.assertAlmostEqual(sounds.byte_db(byte), loudness.MOD_VOICE_LUFS + 9.03, delta=0.2)
+        # 0.577: a mod's own target ("lufs")
+        byte, waves, info = sounds._level_takes({0: (loud, "a")}, {"lufs": -20.0})
+        self.assertAlmostEqual(sounds.byte_db(byte), -20.0 + 9.03, delta=0.2)
+        self.assertEqual(info["target"], -20.0)
         self.assertEqual(waves[0][0], loud)                             # cut by the cue alone: the take as recorded
         byte, waves, info = sounds._level_takes({0: (loud, "a")}, {"level": False, "radio_filter": True})
         self.assertIsNone(byte)

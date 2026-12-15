@@ -162,6 +162,9 @@ Some limits:
   `sounds/<bank>/new/<cue>.json` takes these keys:
   - `"level": false` plays the line as recorded, with the copied cue's
     volume.
+  - `"lufs": -15` (0.577) is the loudness its lines are levelled to, as
+    played: -30 to -6, default -15 (retail radio, -18.8, was too quiet under
+    the game's other sounds). The build's line names the target.
   - `"radio_filter": true` gives it retail radio's band-limited sound first:
     24 dB/octave under 300 Hz, 12 dB/octave over 4.5 kHz.
 

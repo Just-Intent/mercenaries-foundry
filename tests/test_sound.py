@@ -457,7 +457,7 @@ class SoundModTest(unittest.TestCase):
         out = Path(self.tmp.name) / "out"
         result = modbuild.build(self.mod, self.data, out)
         line = next(c for c in result.changes if c.startswith("sound bank fx: 1 new voice line played flat"))
-        self.assertIn("levelled to retail radio (-18.8 LUFS as played", line)
+        self.assertIn("levelled to -15.0 LUFS as played (the mod's voice target, the default; retail radio is -18.8)", line)
         self.assertIn("no global script", " ".join(result.warnings))
 
         def sound_of(built, name):
@@ -472,7 +472,7 @@ class SoundModTest(unittest.TestCase):
         self.assertEqual(new[11] & xsb.THREE_D, 0)                      # the new line: not 3D
         from mercfoundry import loudness
         have = loudness.lufs(loudness.samples(loud, 1), 22050)
-        self.assertEqual(new[4], sounds.volume_byte(loudness.RADIO_LUFS - have))
+        self.assertEqual(new[4], sounds.volume_byte(loudness.MOD_VOICE_LUFS - have))
         arc = dsk.Archive(out / "assets.dsk")
         root = ucfb.parse(arc.read(arc.records[0]))[0]
         flot = next(k.data for k in root.children[3].children if k.tag == b"FLOT")
@@ -487,6 +487,18 @@ class SoundModTest(unittest.TestCase):
         (self.mod / "sounds" / "fx" / "voice.json").write_text('{"level": "loud"}')
         with self.assertRaises(ValueError):
             modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out3")
+        # 0.577: the bank's own target, logged in the build
+        (self.mod / "sounds" / "fx" / "voice.json").write_text('{"lufs": -12}')
+        out4 = Path(self.tmp.name) / "out4"
+        result = modbuild.build(self.mod, self.data, out4)
+        line = next(c for c in result.changes if c.startswith("sound bank fx: 1 new voice line played flat"))
+        self.assertIn("levelled to -12.0 LUFS as played (the mod's voice target)", line)
+        new = sound_of((out4 / "DATAxbox/SOUND/sfx/fx.xsb").read_bytes(), "extra")
+        self.assertEqual(new[4], sounds.volume_byte(-12.0 - have))
+        for bad in ('{"lufs": -3}', '{"lufs": "loud"}', '{"lufs": true}'):
+            (self.mod / "sounds" / "fx" / "voice.json").write_text(bad)
+            with self.assertRaises(ValueError):
+                modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out5")
 
     def test_category_takes_a_long_sound_off_the_voice_lines(self):
         """0.541: Gaza's call to prayer (a voice bank's cue) was cut by a strike's radio line;
@@ -514,7 +526,7 @@ class SoundModTest(unittest.TestCase):
         (self.mod / "sounds" / "fx" / "new" / "adhan.json").write_text('{"category": "sfx_loud", "3d": false}')
         out3 = Path(self.tmp.name) / "out3"
         result = modbuild.build(self.mod, self.data, out3)
-        self.assertFalse(any("levelled to retail radio" in c for c in result.changes), result.changes)
+        self.assertFalse(any("levelled to" in c for c in result.changes), result.changes)
         self.assertIn("sound bank fx: 1 new sound that isn't a voice line (its \"category\"), played flat as its json "
                       "asks, not levelled as radio", result.changes)
         built = (out3 / "DATAxbox/SOUND/sfx/fx.xsb").read_bytes()
@@ -564,7 +576,7 @@ class SoundModTest(unittest.TestCase):
         log.clear()
         it.run("tFoundryCueVol = { ['leu.gzh1'] = -5.3 }\nAudio_PlayVoiceover('leu.gzh1')\n", "vo2")
         self.assertEqual(log[0], "sound: leu.gzh1 playing (Audio_PlayVoiceover, handle 12, 3.5 s, no speaker, "
-                                 "cue volume -5.3 dB, levelled to retail radio)")
+                                 "cue volume -5.3 dB, levelled to the mod voice target)")
         # 0.541: a sound a voice line stops is logged (Gaza's call to prayer)
         log.clear()
         playing = {7: True}

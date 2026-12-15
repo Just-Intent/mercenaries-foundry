@@ -166,10 +166,10 @@ def apply(data, folder, result):
         if stream is not None:
             data.sound_stream[f"{bank}.{j.stem}".lower()] = stream
         if not isinstance(three_d, (bool, type(None))) or set(doc) - {"like", "3d", "level", "radio_filter",
-                                                                          "category", "stream"}:
+                                                                          "lufs", "category", "stream"}:
             raise ValueError(f"{label}: keys are \"like\" (a cue of {bank} to copy), \"3d\" (true: "
                              "a voice line fades with distance from where it's played, as the copied cue; "
-                             "false: heard wherever it's played), \"level\" and \"radio_filter\" (see voice.json)")
+                             "false: heard wherever it's played), \"level\", \"lufs\" and \"radio_filter\" (see voice.json)")
         opts = _voice_opts(doc, label, {"like", "3d", "category", "stream"})
         if opts:
             data.sound_opts[f"{bank}.{j.stem}".lower()] = opts
@@ -267,13 +267,20 @@ def _queue_like(data, lib, bank, name, cue, label, result):
 
 def _voice_opts(doc, label, other):
     """0.540: {"level": bool, "radio_filter": bool} from a voice.json or a
-    new cue's json (other: the json's other keys)."""
-    if not isinstance(doc, dict) or set(doc) - {"level", "radio_filter"} - other or any(
-            not isinstance(doc.get(k), (bool, type(None))) for k in ("level", "radio_filter")):
-        raise ValueError(f"{label}: give {{\"level\": true | false, \"radio_filter\": true | false}}: \"level\" "
-                         "(default true) plays a new voice line at retail radio's loudness, false as recorded; "
-                         "\"radio_filter\" (default false) gives it retail radio's band-limited sound first")
-    return {k: doc[k] for k in ("level", "radio_filter") if doc.get(k) is not None}
+    new cue's json (other: the json's other keys). 0.577: "lufs", the
+    loudness its lines are levelled to (default loudness.MOD_VOICE_LUFS)."""
+    lufs = doc.get("lufs") if isinstance(doc, dict) else None
+    if not isinstance(doc, dict) or set(doc) - {"level", "radio_filter", "lufs"} - other or any(
+            not isinstance(doc.get(k), (bool, type(None))) for k in ("level", "radio_filter")) or (
+            lufs is not None and (isinstance(lufs, bool) or not isinstance(lufs, (int, float)) or not -30 <= lufs <= -6)):
+        raise ValueError(f"{label}: give {{\"level\": true | false, \"lufs\": -15, \"radio_filter\": true | false}}: "
+                         f"\"level\" (default true) plays a new voice line at \"lufs\" loudness (default "
+                         f"{loudness.MOD_VOICE_LUFS:g} LUFS, -30 to -6; retail radio is {loudness.RADIO_LUFS:g}), false "
+                         "as recorded; \"radio_filter\" (default false) gives it retail radio's band-limited sound first")
+    out = {k: doc[k] for k in ("level", "radio_filter") if doc.get(k) is not None}
+    if lufs is not None:
+        out["lufs"] = float(lufs)
+    return out
 
 
 # 0.540: the volume byte of a sound record (byte 4) is its cut in about
@@ -369,7 +376,7 @@ def _level_takes(takes, opts):
     have = [v[2] for v in xs.values() if v[2] is not None]
     if not have:
         return None
-    target = loudness.RADIO_LUFS
+    target = float(opts.get("lufs", loudness.MOD_VOICE_LUFS))     # 0.577: was retail radio's (-18.8)
     wants = {i: target - v[2] for i, v in xs.items() if v[2] is not None}
     byte = volume_byte(min(0.0, max(wants.values()))) if level else None
     cue_db = byte_db(byte) if level else 0.0
@@ -387,7 +394,7 @@ def _level_takes(takes, opts):
             continue
         out[i] = (loudness.wav(loudness.to_pcm(x, 10 ** (gain / 20)), rate), flabel)
     info = {"recorded": sum(have) / len(have), "cue_db": cue_db, "played": target - short,
-            "short": short, "radio": radio, "level": level}
+            "short": short, "radio": radio, "level": level, "target": target}
     return byte, out, info
 
 
@@ -400,15 +407,19 @@ def _report_levels(bank, stats, result):
         rec = sum(i["recorded"] for i in lv) / len(lv)
         cue = sum(i["cue_db"] for i in lv) / len(lv)
         played = sum(i["played"] for i in lv) / len(lv)
-        parts.append(f"{len(lv)} levelled to retail radio ({loudness.RADIO_LUFS:.1f} LUFS as played, as Fiona's "
-                     f"mission radio): recorded {rec:.1f} LUFS on average"
+        targets = sorted({i["target"] for i in lv})
+        tgt = "/".join(f"{t:.1f}" for t in targets)
+        parts.append(f"{len(lv)} levelled to {tgt} LUFS as played (the mod's voice target"
+                     + ("" if any(t != loudness.MOD_VOICE_LUFS for t in targets)
+                        else f", the default; retail radio is {loudness.RADIO_LUFS:.1f}")
+                     + f"): recorded {rec:.1f} LUFS on average"
                      + (" after the radio filter" if radio else "")
                      + f", played {played:.1f} LUFS (cue volume {cue:.1f} dB on average)")
         short = [(f, i["short"]) for f, i, _ in stats if i["level"] and i["short"] > 0.25]
         if short:
             worst = max(short, key=lambda t: t[1])
             result.warnings.append(f"sound bank {bank}: {len(short)} voice line{'s' if len(short) != 1 else ''} "
-                                   f"too quiet to reach retail radio's level without clipping (e.g. {worst[0]}, "
+                                   f"too quiet to reach their target ({tgt} LUFS) without clipping (e.g. {worst[0]}, "
                                    f"{worst[1]:.1f} dB under): record them louder")
     if radio:
         parts.append(f"{radio} with retail radio's band-limited sound (radio_filter)")
