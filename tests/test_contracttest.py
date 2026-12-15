@@ -612,6 +612,36 @@ class ContractTestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}], "orders": [o]})
 
+    def test_hold_completion_waits_for_a_started_bonus(self):
+        # 0.572 (Gaza's sw_allies21): the last primary done while the hostages'
+        # escort (a bonus) is still under way: with "hold_completion" the end
+        # waits for it; without, the COMPLETE line names it unearned
+        for hold in (True, False):
+            esc = {"type": "escort", "text": "Out", "targets": ["doc"], "zone": "lz", "bonus": 150000,
+                   "reveal": "start"}
+            if hold:
+                esc["hold_completion"] = True
+            doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}, esc]}
+            scripts, world = build(doc)
+            g = ct.ContractGame(scripts, world, set(), set())
+            ct.start(g, "sw_sk30", {})
+            g.advance(2)
+            g.invoke(g.mission, "foundry_Finish")
+            g.advance(2)
+            notes = " | ".join(g.notes)
+            if hold:
+                self.assertIn("complete: waiting for bonus foundry2 (escort)", notes)
+                self.assertNotIn("COMPLETE", notes)
+                self.assertFalse(ct.play(g), g.notes[-4:])
+                notes = " | ".join(g.notes)
+                self.assertIn("complete: foundry2 done, completing", notes)
+                self.assertRegex(notes, r"COMPLETE, earned 150000 in bonuses; last objective done at [\d.]+ s, "
+                                        r"completed at [\d.]+ s \|")
+            else:
+                self.assertIn("bonus foundry2 (escort) started, not earned (still under way)", notes)
+        with self.assertRaises(ValueError):
+            build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz", "hold_completion": True}]})
+
     def test_a_driverless_follower_gets_its_crew_back_in(self):
         # 0.565 (Gaza's sw_sk21 truck 2): its civilian driver stood behind it; the
         # follow seats him (Operate 'driver'); with nobody by it, a problem

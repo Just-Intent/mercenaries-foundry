@@ -1801,6 +1801,13 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             raise ValueError(f"objective {i}: type is one of {', '.join(OBJECTIVE_TYPES)}, not {kind!r}")
         head = f"kind = '{kind}', name = 'foundry{i}', key = {_lua_str(objective_key(asset_id, i))}"
         reward = bonus_amount(o)
+        if o.get("hold_completion"):
+            # 0.572: the contract doesn't complete while this bonus, once
+            # started, is still under way (Gaza's sw_allies21: the hostages'
+            # escort unpaid, the last primary done on the way out)
+            if not reward:
+                raise ValueError(f"objective {i}: \"hold_completion\" is for a bonus objective")
+            head += ", hold = true"
         if reward:
             head += f", bonus = {reward}"
             when = reveal_of(o, len(objs), i)
@@ -5787,9 +5794,33 @@ end
 return tostring(s * r / 10)
 end
 
+function foundry_FinishTick()
+bFoundryFinishTick = false
+if bFoundryOver then return end
+foundry_Finish()
+end
 function foundry_Finish()
 if bFoundryOver then return end
 foundry_DeliverSweep()       -- a captive brought in with the player, before the bonuses settle
+-- 0.572: "hold_completion": a started bonus still under way holds the end
+-- until it's done or lost (its own lose conditions still end it)
+local held = nil
+for i, b in ipairs(tFoundryBonus) do
+if b.hold and tFoundryActive[b.name] and not b.done then held = b break end
+end
+if held then
+if tFoundryHeldBy ~= held.name then
+tFoundryHeldBy = held.name
+foundry_Note('complete: waiting for bonus ' .. held.name .. ' (' .. held.kind .. ')')
+end
+if not bFoundryFinishTick then bFoundryFinishTick = true Event_RelativeTimer('foundry_FinishTick', 'b', 1.0) end
+return
+end
+if tFoundryHeldBy then
+local b = tFoundryActive[tFoundryHeldBy]
+foundry_Note('complete: ' .. tFoundryHeldBy .. ' ' .. ((b and b.wasLost) and 'lost' or 'done') .. ', completing')
+tFoundryHeldBy = nil
+end
 if not bFoundryEndSaid then bFoundryEndSaid = true foundry_Radio('end') foundry_Musics('end') foundry_Weathers('end') end   -- the lines for the end
 -- 0.492: completed at once (Gaza: several seconds' wait after the last
 -- objective). It used to wait for every queued radio line, its own "end"
@@ -5821,8 +5852,16 @@ end
 bFoundryOver = true
 bFoundryCompleted = true
 if foundry_PostReleaseAll then foundry_PostReleaseAll('the contract is done') end
+-- 0.572: each bonus that started and wasn't earned, by name (lost, or still under way)
+local sUnearned = ''
+for i, b in ipairs(tFoundryBonus) do
+if tFoundryActive[b.name] and (b.wasLost or not b.done) then
+sUnearned = sUnearned .. '; bonus ' .. b.name .. ' (' .. b.kind .. ') started, not earned' .. (b.wasLost and ' (lost)' or ' (still under way)')
+end
+end
 foundry_Note('COMPLETE, earned ' .. iFoundryEarned .. ' in bonuses; last objective done at '
-             .. foundry_Tenths(fFoundryLastDone) .. ' s, completed at ' .. foundry_Tenths(Mission_GetTime()) .. ' s')
+             .. foundry_Tenths(fFoundryLastDone) .. ' s, completed at ' .. foundry_Tenths(Mission_GetTime()) .. ' s'
+             .. sUnearned)
 foundry_StopTimer()
 for i, o in ipairs(tFoundryBonus) do
 if tFoundryActive[o.name] and not o.done then
@@ -6203,7 +6242,7 @@ end
 function foundry_LoseBonus(sName)
 for i, o in ipairs(tFoundryBonus) do
 if o.name == sName and not o.done then
-o.done, o.lost = true, true
+o.done, o.lost, o.wasLost = true, true, true
 foundry_Note(o.name .. ' lost')
 if tFoundryActive[o.name] then
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
@@ -6219,7 +6258,7 @@ end
 function foundry_ObjLost(o, why, sFail)
 if not o.bonus then foundry_Fail(sFail or o.lost) return end
 if o.done or bFoundryOver then return end
-o.done, o.lost = true, true
+o.done, o.lost, o.wasLost = true, true, true
 foundry_Note(o.name .. ' lost: ' .. why .. ' (bonus, not a fail)')
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
 util_ObjMsgPrint{ sMsg = o.text, sType = 'BON_OBJ_FAIL', vIdx = 2, sObjective = o.name }
