@@ -8861,7 +8861,12 @@ if voiced then
 local _, n = Audio_PlayVoiceoverCB(l.sound, '{P}HqVoiced')
 len = n
 {P}HqTrace('line ' .. l.sound .. ' voiced, subtitle only')
-if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only (voiceover, '
+-- 0.563: whether the game has the subtitle's text (vo.<cue>); the box
+-- itself is kept visible by Foundry_HudHide (the cinematic signal hid it)
+local sub = Utility_GetStringById('vo.' .. l.sound)
+local said = (sub and sub ~= '' and sub ~= 'vo.' .. l.sound) and ('subtitle vo.' .. l.sound .. ' shown') or ('no text for ' .. l.sound)
+if {P}HqHudGone == 'cinematic' then said = said .. ' (but the cinematic signal hides the subtitle box: no Foundry_HudHide)' end
+if Foundry_Log then Foundry_Log('hq ' .. tostring({P}HqIn) .. ' ' .. {P}HqMoment .. ': ' .. l.sound .. ' voiced, ' .. said .. ' (voiceover, '
                                 .. (len and len > 0 and (tostring(len) .. ' s') or 'length unknown') .. ')') end
 else
 Ui_MessageBoxPrint(l.text)

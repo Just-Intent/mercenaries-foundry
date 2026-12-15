@@ -5735,6 +5735,10 @@ static int MERC_PLUGIN_CALL cmd_play_held(void *ud, uint32_t L)
 #define HUD_WIDGETS_FROM 0x363200u
 #define HUD_WIDGETS_TO   0x3643C0u
 #define WIDGET_HIDDEN    0x44u
+/* 0.563: the widget the voiced-line subtitle box (0x360058) hangs in (added
+ * as its only child at 0x1084FD); the cinematic-start event hides it too,
+ * which is why HQ lines showed no subtitles. Left alone. */
+#define HUD_SUBTITLE_WIDGET 0x364268u
 static int hud_hold;
 static unsigned hud_widget_count;
 static uint32_t hud_widgets[64], hud_widget_was[64];
@@ -5791,6 +5795,7 @@ static int MERC_PLUGIN_CALL cmd_hud_hide(void *ud, uint32_t L)
         snprintf(line, sizeof(line), "hud hide: widgets");
         for (at = HUD_WIDGETS_FROM; at < HUD_WIDGETS_TO && hud_widget_count < 64; at += 4) {
             if (!hud_is_widget(at)) continue;
+            if (at == HUD_SUBTITLE_WIDGET) { at += 0x4Cu; continue; }
             hud_widgets[hud_widget_count] = at;
             hud_widget_was[hud_widget_count] = 0;
             host->read_guest(host->context, at + WIDGET_HIDDEN, &hud_widget_was[hud_widget_count], 4);
@@ -5804,8 +5809,8 @@ static int MERC_PLUGIN_CALL cmd_hud_hide(void *ud, uint32_t L)
             host->log(host->context, line);
             hud_hold = 1;
             hud_hold_update();
-            snprintf(line, sizeof(line), "hud hide: %u widgets hidden (their draw skips while +0x44 is set)",
-                     hud_widget_count);
+            snprintf(line, sizeof(line), "hud hide: %u widgets hidden (their draw skips while +0x44 is set); "
+                     "kept %06X, the subtitle box's", hud_widget_count, HUD_SUBTITLE_WIDGET);
             host->log(host->context, line);
         }
     }

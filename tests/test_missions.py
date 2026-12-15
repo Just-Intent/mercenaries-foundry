@@ -1615,7 +1615,10 @@ class HqVoicedLinesTest(unittest.TestCase):
         self.assertIn("if Audio_SetCinematicDuckQuiet then Audio_SetCinematicDuckQuiet(1) gaza_HqDucked = 1 end", lua)
         self.assertIn("Audio_SetCinematicDuckQuiet(0)", lua)
         # 0.546: each line's log names the moment it plays for
-        self.assertIn("Foundry_Log('hq ' .. tostring(gaza_HqIn) .. ' ' .. gaza_HqMoment .. ': ' .. l.sound .. ' voiced, subtitle only (voiceover, '", lua)
+        self.assertIn("Foundry_Log('hq ' .. tostring(gaza_HqIn) .. ' ' .. gaza_HqMoment .. ': ' .. l.sound .. ' voiced, ' .. said .. ' (voiceover, '", lua)
+        # 0.563: whether the subtitle's text is there, by its id
+        self.assertIn("local sub = Utility_GetStringById('vo.' .. l.sound)", lua)
+        self.assertIn("('subtitle vo.' .. l.sound .. ' shown') or ('no text for ' .. l.sound)", lua)
         for moment in ("'briefing ' .. c.id", "'idle'", "'nag ' .. gaza_HqNagN", "'deck greeting ' .. g.card",
                        "'greeting (first visit)'", "(att == 3 and 'friendly' or att == 2 and 'neutral' or 'unfriendly')"):
             self.assertIn(moment, lua)
