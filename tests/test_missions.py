@@ -1589,6 +1589,28 @@ class HqVoicedLinesTest(unittest.TestCase):
         self.assertIn("Cinematic_SignalStart()", lua)
         self.assertIn("Cinematic_SignalEnd()", lua)
         self.assertNotIn("Ui_EnableHud(", lua.split("Ui_EnableHud does nothing")[1])
+        # 0.561: Foundry_HudHide first (widget hidden flags), the cinematic signal without it
+        import re as _re
+        from mercfoundry import luarun
+        body = _re.search(r"function gaza_HqHud\(on, why\).*?\nend\nend\nend\n", lua, _re.S).group(0)
+        for plugin in (True, False):
+            log, calls = [], []
+            it = luarun.Interpreter()
+            g = it.globals
+            g["Foundry_Log"] = lambda m, *_: log.append(m) or []
+            g["Cinematic_SignalStart"] = lambda *a: calls.append("start") or []
+            g["Cinematic_SignalEnd"] = lambda *a: calls.append("end") or []
+            if plugin:
+                g["Foundry_HudHide"] = lambda on=1, *_: calls.append(f"hide {on:g}") or [True, "hidden" if on else "back"]
+            it.run(body + "gaza_HqHud(false, 'on entry (allies)')\ngaza_HqHud(true, 'out of the HQ')\n", "hud")
+            if plugin:
+                self.assertEqual(calls, ["hide 1", "hide 0"])
+                self.assertEqual(log, ["hq mode: HUD hidden by widget flags on entry (allies) (Foundry_HudHide: hidden)",
+                                       "hq mode: HUD back (out of the HQ; Foundry_HudHide(0))"])
+            else:
+                self.assertEqual(calls, ["start", "end"])
+                self.assertEqual(log, ["hq mode: HUD hidden by Cinematic_SignalStart on entry (allies) (no Foundry_HudHide)",
+                                       "hq mode: HUD back (out of the HQ; Cinematic_SignalEnd)"])
         # 0.552: the outside ducked
         self.assertIn("if Audio_SetCinematicDuckQuiet then Audio_SetCinematicDuckQuiet(1) gaza_HqDucked = 1 end", lua)
         self.assertIn("Audio_SetCinematicDuckQuiet(0)", lua)

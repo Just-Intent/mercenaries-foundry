@@ -8467,17 +8467,33 @@ end
 -- the event its handler (0x10AA70) takes to put the minimap, gauges and
 -- prompts away, Cinematic_SignalEnd brings them back. No other code listens
 -- for them. One start per hide, one end per show.
+-- 0.561: that didn't keep the HUD away in Gaza's HQs. With Foundry Console,
+-- Foundry_HudHide keeps every HUD widget's hidden flag set each frame (their
+-- draw skips while it is) and puts them back after; the cinematic signals
+-- are the fallback without it.
 function {P}HqHud(on, why)
 if on then
 if not {P}HqHudGone then return end
+local how = {P}HqHudGone
 {P}HqHudGone = nil
+if how == 'widgets' then
+Foundry_HudHide(0)
+else
 Cinematic_SignalEnd()
-if Foundry_Log then Foundry_Log('hq mode: HUD back (' .. why .. '; Cinematic_SignalEnd)') end
+end
+if Foundry_Log then Foundry_Log('hq mode: HUD back (' .. why .. '; ' .. (how == 'widgets' and 'Foundry_HudHide(0)' or 'Cinematic_SignalEnd') .. ')') end
 else
 if {P}HqHudGone then return end
-{P}HqHudGone = 1
+local ok, said
+if Foundry_HudHide then ok, said = Foundry_HudHide(1) end
+if ok then
+{P}HqHudGone = 'widgets'
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden by widget flags ' .. why .. ' (Foundry_HudHide: ' .. tostring(said) .. ')') end
+else
+{P}HqHudGone = 'cinematic'
 Cinematic_SignalStart()
-if Foundry_Log then Foundry_Log('hq mode: HUD hidden ' .. why .. ' (Cinematic_SignalStart: the game ignores Ui_EnableHud)') end
+if Foundry_Log then Foundry_Log('hq mode: HUD hidden by Cinematic_SignalStart ' .. why .. (said and (' (Foundry_HudHide: ' .. tostring(said) .. ')') or ' (no Foundry_HudHide)')) end
+end
 end
 end
 function {P}HqLit()

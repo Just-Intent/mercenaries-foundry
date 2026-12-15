@@ -612,6 +612,7 @@ class ContractGame(Game):
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
             # 0.508: as the plugin: actors only (a placed marker is refused, as in game)
             "Foundry_PlayHeld": lambda a=None, h=None, *_: (True, "played"),
+            "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
             # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z
             # 0.512: a point behind the player (toward -z), the ground at 0
