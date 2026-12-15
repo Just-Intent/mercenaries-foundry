@@ -329,7 +329,7 @@ AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
                 "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear",
-                "pursue", "drive_test", "smoke")
+                "pursue", "drive_test", "smoke", "remove")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -345,7 +345,7 @@ FLEE_SPEEDS = ("catchable", "run", "walk")
 FAIL_TYPES = ("dies", "timer", "leave", "alarm", "spotted", "hostile", "escapes", "casualties", "attacked")
 # Squad orders (retail's own commands): attack the player, hold, move to one
 # of the encounter's point sets, close in on the player, or walk a path.
-ORDER_TYPES = ("attack", "hold", "move", "close", "path", "follow", "board", "exit", "strike")
+ORDER_TYPES = ("attack", "hold", "move", "close", "path", "follow", "board", "exit", "strike", "wing")
 # 0.394: the seats "board" takes (retail's Ai_CommandQueue(rider, 'Operate', vehicle, seat))
 BOARD_SEATS = ("passenger", "driver", "gunner")
 FAIL_TEXT = {"dies": "A target you had to protect was killed.", "timer": "You ran out of time.",
@@ -773,6 +773,40 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             row += (f", pts = {{ " + ", ".join(f"{{ {float(p[0]):.2f}, {float(p[1]):.2f}, {float(p[2]):.2f} }}" for p in pts)
                     + f" }}, template = {_lua_str(t)}, spacing = {float(spacing):g}, scb = 'foundry_Smoke{k}', "
                     f"sname = {_lua_str(f'foundry_smoke_{asset_id.lower()}_{k}')}")
+        elif act == "remove":
+            # 0.580 (Dry Season: the destroyed blocker's wreck must not stay in
+            # the lane the tanker drives out by): its targets taken out of the
+            # world mid-contract (a vehicle's riders with it), at once or once
+            # the player can't see them go (Foundry_RemoveUnseen); each logged
+            # where and as what. "check_zone": once they've gone, what named
+            # object of the layer (or "also") is still in that zone
+            targets = names(a, "targets", what)
+            unseen = a.get("unseen", False)
+            if not isinstance(unseen, bool):
+                raise ValueError(f"{what}: \"unseen\" is true (once the player can't see it go) or false (at once)")
+            near, far = num(a, "near", what, 0, 25, 500), num(a, "far", what, 0, 80, 500)
+            if near > far:
+                raise ValueError(f"{what}: \"near\" is up to \"far\"")
+            most = num(a, "max_wait", what, 0, 0, 3600)
+            row += (f", targets = {lua_list(targets)}, unseen = {'true' if unseen else 'false'}, "
+                    f"near = {float(near):g}, far = {float(far):g}, most = {float(most):g}")
+            cz = a.get("check_zone")
+            if cz is not None:
+                if not isinstance(cz, str) or not name_re.fullmatch(cz):
+                    raise ValueError(f"{what}: \"check_zone\" is a zone's name")
+                pts = getattr(zone_centre, "points", None)
+                poly = pts(cz) if pts else None
+                if pts and not poly:
+                    raise ValueError(f"{what}: no zone {cz!r} for \"check_zone\"")
+                own = set(getattr(squad_members, "own", None) or [])
+                cands = [n for n in (getattr(squad_members, "layer_all", None) or []) if n not in own]
+                cands += [n for n in names(a, "also", what, need=False) if n not in cands]
+                ignore = names(a, "ignore", what, need=False)
+                cands = [n for n in cands if n not in ignore]
+                row += (f", czone = {_lua_str(cz)}, cands = {lua_list(cands[:200])}, cpoly = {{ "
+                        + ", ".join(f"{{ {float(p[0]):.2f}, {float(p[2]):.2f} }}" for p in (poly or []))
+                        + f" }}, ccb = 'foundry_RemoveCheck{k}'")
+                later_cbs.append(f"function foundry_RemoveCheck{k}() foundry_RemoveCheck(tFoundryActions[{k}]) end")
         elif act == "drive_test":
             # 0.513: why a scripted vehicle won't drive a path (Gaza: placed and
             # dropped vehicles at command status 2, crawling): one vehicle given
@@ -1383,6 +1417,313 @@ def _distlog_lua(doc, squad_members, zone_centre):
             f"  squads = {{ {', '.join(rows)} }} }}\n" + DISTLOG_LUA)
 
 
+WING_LUA = """
+-- 0.580: "wing" orders (Air Superiority): each aircraft flies to its slot
+-- behind its target (a marker moved there each second: MoveToActor), its
+-- slot's height at least "alt" over the ground there and no lower than the
+-- target, wingmen stacked "stack" m apart; one within "sep" m of another
+-- aircraft climbs 15 m more; one with a listed foe within "range" (and the
+-- target within "leash") is told to Attack it, back to its slot once it's
+-- down, out of reach or 40 s on. Logged every 5 s, and how each was lost.
+tFoundryWings = {}
+tFoundryWingHead = {}
+function foundry_WingStart(o, v, j)
+if not Utility_DoesActorExist(v) then return end
+local m = o.marks[j]
+local sl = o.slots[j]
+tFoundryWings[v] = { o = o, j = j, mark = m, back = sl[1], lat = sl[2], up = sl[3], state = 'form', t = 0, said = 0 }
+Utility_SetSporeAllowHibernation(v, false)
+for k, r in pairs(ActorVehicle_GetRiderList(v, true, true, true) or {}) do Utility_SetSporeAllowHibernation(r, false) end
+Ai_CommandClearAll(v)
+foundry_Note('wing: ' .. v .. ' with ' .. o.target .. ', slot ' .. sl[1] .. ' m behind, ' .. sl[2] .. ' m aside, '
+             .. o.alt .. ' m over the ground (+' .. sl[3] .. ' m), apart by ' .. o.sep .. ' m'
+             .. (o.foes and (', attacking ' .. o.foenames .. ' within ' .. o.range .. ' m') or ', no foes listed')
+             .. (Utility_DoesActorExist(m) and '' or ' (its marker ' .. tostring(m) .. ' NOT in the world: no slot to fly to)'))
+if not bFoundryWingTick then bFoundryWingTick = true Event_RelativeTimer('foundry_WingTick', 'b', 1.0) end
+end
+function foundry_WingDist(a, b)
+if not Utility_DoesActorExist(a) or not Utility_DoesActorExist(b) then return nil end
+local ax, ay, az = Actor_GetPosition(a)
+local bx, by, bz = Actor_GetPosition(b)
+if not ax or not bx then return nil end
+return foundry_Root((ax - bx) * (ax - bx) + (ay - by) * (ay - by) + (az - bz) * (az - bz))
+end
+function foundry_WingAgl(x, y, z)
+if not x or not Utility_GetTerrainHeightAtXZ then return nil end
+local g = Utility_GetTerrainHeightAtXZ(x, z)
+if not g then return nil end
+return y - g
+end
+-- the nearest other aircraft: the other wingmen, and the target's own
+function foundry_WingNearest(v)
+local best, bd = nil, nil
+for u, w in pairs(tFoundryWings) do
+if u ~= v and not w.dead then
+local d = foundry_WingDist(v, u)
+if d and (not bd or d < bd) then best, bd = u, d end
+end
+end
+local w = tFoundryWings[v]
+local tv = w and Utility_GetActorsVehicle and Utility_GetActorsVehicle(w.o.target)
+if tv and Utility_GetActorAsInt(tv) ~= Utility_GetActorAsInt(v) then
+local d = foundry_WingDist(v, tv)
+if d and (not bd or d < bd) then best, bd = w.o.target .. '\\'s aircraft', d end
+end
+return best, bd
+end
+function foundry_WingFoe(v, w)
+local o = w.o
+if not o.foes then return nil end
+local best, bd = nil, nil
+for k, f in ipairs(o.foes) do
+if Utility_DoesActorExist(f) and Actor_IsAlive(f) then
+local d = foundry_WingDist(v, f)
+local dt = foundry_WingDist(o.target, f)
+if d and d <= o.range and (not dt or dt <= o.leash) and (not bd or d < bd) then best, bd = f, d end
+end
+end
+return best, bd
+end
+function foundry_WingLost(v, w)
+w.dead = true
+local why = 'cause not seen (shot down?)'
+if w.nd and w.nd < 20 then why = 'likely a collision: ' .. tostring(w.near) .. ' ' .. foundry_Tenths(w.nd) .. ' m off at the last look'
+elseif w.agl and w.agl < 8 then why = 'likely the ground or a roof: ' .. foundry_Tenths(w.agl) .. ' m over the terrain at the last look'
+elseif w.state == 'attack' then why = 'likely shot down, attacking ' .. tostring(w.foe) end
+foundry_Note('wing: ' .. v .. ' destroyed' .. (w.x and (' at (' .. foundry_Tenths(w.x) .. ', ' .. foundry_Tenths(w.z) .. ')') or '')
+             .. ', ' .. why .. ' (the game\\'s Lua sees no cause; read from the last look, 1 s before)')
+end
+function foundry_WingTick()
+if bFoundryOver then bFoundryWingTick = false return end
+local any = false
+for v, w in pairs(tFoundryWings) do
+if not w.dead then
+if not Utility_DoesActorExist(v) or not Actor_IsAlive(v) then foundry_WingLost(v, w)
+else
+any = true
+foundry_WingStep(v, w)
+end
+end
+end
+if any then Event_RelativeTimer('foundry_WingTick', 'b', 1.0) else bFoundryWingTick = false end
+end
+function foundry_WingStep(v, w)
+local o = w.o
+w.t = w.t + 1
+local x, y, z = Actor_GetPosition(v)
+w.x, w.y, w.z = x, y, z
+w.agl = foundry_WingAgl(x, y, z)
+w.near, w.nd = foundry_WingNearest(v)
+if not Utility_DoesActorExist(o.target) then return end
+local tx, ty, tz = Actor_GetPosition(o.target)
+-- the target's heading, from how it moved (kept while it hovers)
+local hd = tFoundryWingHead[o.target]
+if not hd then
+local fx, fz = tx - x, tz - z
+local l = foundry_Root(fx * fx + fz * fz)
+if l < 1 then fx, fz, l = 0, 1, 1 end
+hd = { lx = tx, lz = tz, fx = fx / l, fz = fz / l, t = -1 }
+tFoundryWingHead[o.target] = hd
+end
+if hd.t ~= w.t then
+local mx, mz = tx - hd.lx, tz - hd.lz
+local l = foundry_Root(mx * mx + mz * mz)
+if l > 2 then hd.fx, hd.fz = mx / l, mz / l end
+hd.lx, hd.lz, hd.t = tx, tz, w.t
+end
+local td = foundry_WingDist(v, o.target)
+-- attacking: until the foe is down, out of reach, or 40 s
+if w.state == 'attack' then
+local f = w.foe
+local fd = foundry_WingDist(v, f)
+local why = nil
+if not Utility_DoesActorExist(f) or not Actor_IsAlive(f) then why = 'down'
+elseif td and td > o.leash then why = 'breaking off: ' .. o.target .. ' ' .. foundry_Tenths(td) .. ' m away'
+elseif fd and fd > o.range * 1.5 then why = 'breaking off: out of reach, ' .. foundry_Tenths(fd) .. ' m'
+elseif w.t - w.ft >= 40 then why = 'breaking off: not down in 40 s' end
+if Utility_DoesActorExist(f) and Actor_GetHitPoints then
+local hp = Actor_GetHitPoints(f)
+if hp and w.fhp and hp < w.fhp then w.hits = w.hits + 1 end
+w.fhp = hp
+end
+if why then
+foundry_Note('wing: ' .. v .. '\\'s target ' .. f .. ' ' .. why .. ' (after ' .. (w.t - w.ft) .. ' s, ' .. w.hits
+             .. ' drop(s) in its health seen while attacked); back to its slot')
+w.state, w.foe, w.cmd = 'form', nil, nil
+w.next = w.t + 3
+else return end
+end
+-- a foe in reach: attack it
+if o.foes and w.t >= (w.next or 0) then
+local f, fd = foundry_WingFoe(v, w)
+w.next = w.t + 2
+if f then
+Ai_CommandClearAll(v)
+Ai_Command(v, 'Attack', f, 'hiPri')
+w.state, w.foe, w.ft, w.hits = 'attack', f, w.t, 0
+w.fhp = Actor_GetHitPoints and Actor_GetHitPoints(f)
+foundry_Note('wing: ' .. v .. ' attacking ' .. f .. ' at ' .. foundry_Tenths(fd) .. ' m (Attack, hiPri; '
+             .. o.target .. ' ' .. foundry_Tenths(td) .. ' m off)')
+return
+end
+end
+-- in formation: the slot behind and aside, above the ground and the target
+local rx, rz = hd.fz, -hd.fx
+local sx = tx - hd.fx * w.back + rx * w.lat
+local sz = tz - hd.fz * w.back + rz * w.lat
+local g = Utility_GetTerrainHeightAtXZ and Utility_GetTerrainHeightAtXZ(sx, sz) or ty
+local sy = g + o.alt
+if ty > sy then sy = ty end
+sy = sy + w.up
+if w.nd and w.nd < o.sep then
+sy = sy + 15
+if not w.close then
+w.close = true
+foundry_Note('wing: ' .. v .. ' within ' .. foundry_Tenths(w.nd) .. ' m of ' .. tostring(w.near) .. ': its slot 15 m higher')
+end
+elseif w.close and w.nd and w.nd > o.sep + 10 then w.close = false end
+if Utility_DoesActorExist(w.mark) then
+Actor_SetPosition(w.mark, sx, sy, sz)
+local moved = w.cx and foundry_Root((sx - w.cx) * (sx - w.cx) + (sy - w.cy) * (sy - w.cy) + (sz - w.cz) * (sz - w.cz)) or 999
+if not w.cmd or moved > 15 or w.t - w.cmd >= 4 then
+Ai_Command(v, 'MoveToActor', w.mark, 1.0, 8, 'hiPri')
+w.cmd, w.cx, w.cy, w.cz = w.t, sx, sy, sz
+end
+end
+w.said = w.said + 1
+if w.said >= 5 or w.t <= 1 then
+w.said = 0
+local sd = x and foundry_Root((x - sx) * (x - sx) + (y - sy) * (y - sy) + (z - sz) * (z - sz))
+local al = Foundry_AiAlert and Foundry_AiAlert(v)
+foundry_Note('wing: ' .. v .. ' ' .. (w.agl and (foundry_Tenths(w.agl) .. ' m over the ground') or 'height not known')
+             .. ' (y ' .. foundry_Tenths(y) .. '), ' .. foundry_Tenths(sd) .. ' m from its slot, ' .. o.target .. ' '
+             .. foundry_Tenths(td) .. ' m, nearest aircraft ' .. tostring(w.near) .. ' ' .. foundry_Tenths(w.nd) .. ' m, in formation'
+             .. (al and (', alert ' .. tostring(al)) or '') .. ', speed ' .. foundry_Tenths(Actor_GetVelocity and Actor_GetVelocity(v)))
+end
+end
+"""
+
+
+SPAWNLOG_LUA = """
+function foundry_SpawnLog()
+local s = tFoundrySpawn
+s.t = 0
+foundry_Note('spawn log: watching ' .. table.getn(s.men) .. ' (' .. s.names .. '), each checked ' .. s.check
+             .. ' s after he first exists (1 m off his spot in height or across counts)')
+foundry_SpawnTick()
+end
+function foundry_SpawnXyz(x, y, z)
+return '(' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(y) .. ', ' .. foundry_Tenths(z) .. ')'
+end
+function foundry_SpawnTick()
+local s = tFoundrySpawn
+if bFoundryOver then return end
+s.t = s.t + 0.5
+for i, q in ipairs(s.squads) do
+if not q.upAt then
+for j, m in ipairs(s.men) do
+if m.sq == i and Utility_DoesActorExist(m.n) then q.upAt = s.t break end
+end
+if not q.upAt and s.t >= (q.next or 30) and (q.said or 0) < 5 then
+-- none of the squad in the world yet: where the player is from its first spot
+q.next, q.said = s.t + 60, (q.said or 0) + 1
+local px, py, pz = Actor_GetPosition('player0')
+local d = '?'
+for j, m in ipairs(s.men) do
+if m.sq == i then
+if px then d = foundry_Tenths(foundry_Root((px - m.px) * (px - m.px) + (pz - m.pz) * (pz - m.pz))) end
+break
+end
+end
+foundry_Note('spawn: ' .. q.name .. ' none in the world yet, ' .. foundry_Tenths(s.t) .. ' s in (the player '
+             .. d .. ' m from its first spot)')
+end
+end
+end
+local left = 0
+for i, m in ipairs(s.men) do
+if not m.done then
+local q = s.squads[m.sq]
+if not m.at then
+if Utility_DoesActorExist(m.n) then
+m.at = s.t
+local x, y, z = Actor_GetPosition(m.n)
+foundry_Note('spawned: ' .. m.n .. ' at ' .. foundry_SpawnXyz(x, y, z) .. ', placed at '
+             .. foundry_SpawnXyz(m.px, m.py, m.pz) .. ' (' .. q.name .. ')')
+elseif q.upAt and s.t - q.upAt >= s.check then
+m.done = true
+foundry_Note('spawn: ' .. m.n .. ' NOT spawned (' .. q.name .. ' up ' .. foundry_Tenths(s.t - q.upAt)
+             .. ' s, he is not in the world; placed at ' .. foundry_SpawnXyz(m.px, m.py, m.pz) .. ')')
+end
+elseif s.t - m.at >= s.check then
+m.done = true
+if not Utility_DoesActorExist(m.n) then
+foundry_Note('spawn: ' .. m.n .. ' gone before his check (' .. s.check .. ' s after he spawned)')
+else
+local x, y, z = Actor_GetPosition(m.n)
+local dy = y - m.py
+local dh = foundry_Root((x - m.px) * (x - m.px) + (z - m.pz) * (z - m.pz))
+local parts = ''
+if dy < -1 then
+parts = 'fell to y ' .. foundry_Tenths(y) .. ' (' .. foundry_Tenths(-dy) .. ' m below its spot)'
+elseif dy > 1 then
+parts = 'rose to y ' .. foundry_Tenths(y) .. ' (' .. foundry_Tenths(dy) .. ' m above its spot)'
+end
+if dh > 1 then
+if parts ~= '' then parts = parts .. ', ' end
+parts = parts .. 'moved ' .. foundry_Tenths(dh) .. ' m from its spot'
+end
+if parts == '' then parts = 'on its spot (y ok, ' .. foundry_Tenths(y) .. ')' end
+local dead = ''
+if not Actor_IsAlive(m.n) then dead = ', dead' end
+foundry_Note('spawn: ' .. m.n .. ' ' .. parts .. dead .. ' at ' .. s.check .. ' s; now at ' .. foundry_SpawnXyz(x, y, z))
+end
+end
+if not m.done then left = left + 1 end
+end
+end
+for i, q in ipairs(s.squads) do
+if not q.upAt and (q.said or 0) < 5 then left = left + 1 end
+end
+if left > 0 then Event_RelativeTimer('foundry_SpawnTick', 'b', 0.5) end
+end
+"""
+
+
+def _spawnlog_lua(doc, squad_members):
+    """0.580: "spawn_log": {"squads": ["encounter:squad", ...], "check": 5}.
+    Each placed member of those squads: where he first exists against where
+    the layer places him, then "check" s later whether he's still on that
+    spot (1 m in height or across), or "NOT spawned" if his squad is up
+    "check" s and he isn't."""
+    sl = doc.get("spawn_log")
+    if sl is None:
+        return "function foundry_SpawnLog() end   -- no \"spawn_log\"\n"
+    what = "\"spawn_log\""
+    if not isinstance(sl, dict):
+        raise ValueError(f"{what} is {{\"squads\": [\"encounter:squad\", ...], \"check\": seconds}}")
+    sqs = sl.get("squads")
+    if (not isinstance(sqs, list) or not sqs
+            or not all(isinstance(s, str) and s.count(":") >= 1 and all(s.rpartition(":")[::2]) for s in sqs)):
+        raise ValueError(f"{what}: \"squads\" is a list of \"encounter:squad\"")
+    check = sl.get("check", 5)
+    if not isinstance(check, (int, float)) or isinstance(check, bool) or not 0.5 <= check <= 60:
+        raise ValueError(f"{what}: \"check\" is seconds (0.5 to 60)")
+    placed = getattr(squad_members, "placed", None)
+    men, squads = [], []
+    for k, sq in enumerate(sqs, 1):
+        squads.append(f"{{ name = {_lua_str(sq)} }}")
+        got = placed(sq) if placed else [(m, None) for m in squad_members(sq)]
+        if not got:
+            raise ValueError(f"{what}: squad {sq!r} places no men")
+        for name, pos in got:
+            if not (isinstance(pos, list) and len(pos) == 3):
+                pos = [0, 0, 0]
+            men.append(f"{{ n = {_lua_str(name)}, sq = {k}, px = {float(pos[0]):g}, py = {float(pos[1]):g}, pz = {float(pos[2]):g} }}")
+    return (f"tFoundrySpawn = {{ check = {float(check):g}, names = {_lua_str(', '.join(sqs))},   -- 0.580: \"spawn_log\"\n"
+            f"  squads = {{ {', '.join(squads)} }},\n  men = {{ {', '.join(men)} }} }}\n" + SPAWNLOG_LUA)
+
+
 DAMAGELOG_LUA = """
 function foundry_DamageLog()
 local d = tFoundryDmg
@@ -1580,6 +1921,11 @@ def drop_markers(asset_id, doc, paths):
     return out
 
 
+def wing_marker_name(asset_id, k, j):
+    """0.580: the marker wingman j of wing order k flies to (its slot)."""
+    return f"foundry_wing_{asset_id.lower()}_{k}_{j}"
+
+
 def follow_marker_name(asset_id, k):
     """0.578: the marker a parking follow (order k) keeps behind its target:
     its vehicles drive to it with MoveToActor, slowing, as they come in."""
@@ -1612,6 +1958,11 @@ def follow_markers(asset_id, doc, layer_doc):
         if isinstance(o, dict) and o.get("do") == "follow" and o.get("park", True) is True:
             out.append({"from": POST_MARKER_FROM, "name": follow_marker_name(asset_id, k),
                         "position": _first_position(layer_doc), "yaw": 0.0})
+        if isinstance(o, dict) and o.get("do") == "wing":
+            # 0.580: one per wingman, moved to its slot by the second
+            for j, _t in enumerate(o.get("targets") or [], 1):
+                out.append({"from": POST_MARKER_FROM, "name": wing_marker_name(asset_id, k, j),
+                            "position": _first_position(layer_doc), "yaw": 0.0})
     return out
 
 
@@ -2567,6 +2918,48 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"{what}: \"node\" is closest (from the path's nearest point) or first")
             words = ["oneway" if o.get("oneway") else "loop", f"{node}node"] + ([f"{pri}Pri"] if pri != "none" else [])
             row += f", pargs = {{ {', '.join(_lua_str(w) for w in words)} }}" + (", now = true" if o.get("now") else "")
+            # 0.580: a oneway path's last point: within 30 m of it counts as
+            # arrived (Air Superiority: a helicopter's PathMove never reached
+            # command status 3, its "arrived:" never came, and its follow never began)
+            pe = getattr(zone_centre, "path_end", None) if zone_centre else None
+            end = pe(str(o.get("to"))) if (pe and o.get("oneway")) else None
+            if end:
+                row += f", pend = {{ {float(end[0]):.2f}, {float(end[2]):.2f} }}"
+        if act == "wing":
+            # 0.580 (Air Superiority: wingmen flew low, into each other, and
+            # never fought): aircraft keep a slot each behind the target, a
+            # height above the ground, apart from each other, and attack the
+            # listed foes in range, back to their slots after
+            if not named:
+                raise ValueError(f"{what}: \"wing\" needs \"targets\" (the aircraft)")
+            target = str(o.get("target") or "player0")
+            if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
+                raise ValueError(f"{what}: \"target\" is the actor they fly with (default player0)")
+
+            def wnum(field, default, lo, hi):
+                v = o.get(field, default)
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+                    raise ValueError(f"{what}: \"{field}\" is metres ({lo} to {hi})")
+                return float(v)
+            spacing, alt = wnum("spacing", 40, 20, 150), wnum("altitude", 40, 15, 150)
+            stack, sep = wnum("stack", 8, 0, 40), wnum("separation", 25, 10, 80)
+            rng, leash = wnum("range", 250, 50, 600), wnum("leash", 300, 100, 1000)
+            slots = []
+            for j in range(1, len(named) + 1):
+                rank = (j + 1) // 2
+                side = -1 if j % 2 else 1
+                slots.append(f"{{ {spacing * rank:g}, {side * spacing * rank:g}, {stack * (j - 1):g} }}")
+            eng = o.get("engage") or []
+            if isinstance(eng, str):
+                eng = [eng]
+            if not isinstance(eng, list) or not all(isinstance(e, str) and re.fullmatch(r"[A-Za-z0-9_\-]+(:[A-Za-z0-9_\-]+)?", e) for e in eng):
+                raise ValueError(f"{what}: \"engage\" lists \"encounter:squad\" or actor names (the foes they attack)")
+            esq = [e for e in eng if ":" in e]
+            enames = [e for e in eng if ":" not in e]
+            row += (f", target = {_lua_str(target)}, slots = {{ {', '.join(slots)} }}, alt = {alt:g}, sep = {sep:g}, "
+                    f"range = {rng:g}, leash = {leash:g}, marks = {{ "
+                    + ", ".join(_lua_str(wing_marker_name(asset_id, k, j)) for j in range(1, len(named) + 1)) + " }"
+                    + (f", foes = {_roster_expr(enames, esq, squad_members)}, foenames = {_lua_str(', '.join(eng))}" if eng else ""))
         if act == "follow":
             target = str(o.get("target") or "player0")
             if not re.fullmatch(r"[A-Za-z0-9_\-]+", target):
@@ -2608,8 +3001,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             raise ValueError(f"{what}: \"follow_speed\" is for \"follow\"")
         if o.get("target_squad") is not None and act != "attack":
             raise ValueError(f"{what}: \"target_squad\" is for \"attack\"")
-        if o.get("target") is not None and act not in ("attack", "follow"):
-            raise ValueError(f"{what}: \"target\" is for \"attack\" and \"follow\"")
+        if o.get("target") is not None and act not in ("attack", "follow", "wing"):
+            raise ValueError(f"{what}: \"target\" is for \"attack\", \"follow\" and \"wing\"")
         if act == "attack":
             # 0.430: someone other than the player (retail: sw_china5's tank on the
             # vehicles, sw_mafia2's squads on the helicopter), or a squad's members
@@ -2695,7 +3088,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
     alive_lua = (_alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
-                 + _damagelog_lua(doc, squad_members))
+                 + _damagelog_lua(doc, squad_members) + _spawnlog_lua(doc, squad_members)
+                 + (WING_LUA if any(isinstance(o, dict) and o.get("do") == "wing" for o in doc.get("orders") or []) else "function foundry_WingStart() end   -- no \"wing\" order\n"))
     action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
                                                            squad_members, later_cbs, delay_of))
     later_lua_near = []
@@ -3019,6 +3413,7 @@ foundry_SetupFail()
 foundry_CountAlive()      -- 0.471: "max_alive"
 foundry_DistLog()         -- 0.514: "distance_log"
 foundry_DamageLog()       -- 0.570: "damage_log"
+foundry_SpawnLog()        -- 0.580: "spawn_log"
 foundry_RosterStart()     -- 0.517: squads read as the mission runs
 foundry_PathCheck('start') -- 0.521: the contract's paths, as the game finds them
 Event_RelativeTimer('foundry_PathCheckLater', 'b', 10.0)
@@ -3293,6 +3688,7 @@ else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
 foundry_PathOf(a, o)
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
 foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)
+if o.pend and tFoundryDrives[a] then tFoundryDrives[a].pend = o.pend end   -- 0.580: arrived within 30 m of its end
 elseif o.act == 'path' then
 local h = nil
 if o.now then h = Ai_Command(a, 'PathMove', o.to, o.speed, unpack(o.pargs))
@@ -3310,6 +3706,7 @@ foundry_PaceAdd(a, o.target, o.pace, 'follow')   -- 0.534: one on foot keeps up
 end
 -- 0.522: a vehicle on Follow is watched (and kept awake, its crew too) as a drive is
 foundry_DriveStart(a, nil, 'follow ' .. tostring(o.target), nil)
+elseif o.act == 'wing' then foundry_WingStart(o, a, j)   -- 0.580
 elseif o.act == 'board' and o.vplayer then foundry_RideAdd(a, o)
 elseif o.act == 'board' then Ai_CommandQueue(a, 'Operate', o.vehicle, o.seat, 'hiPri')
 elseif o.act == 'exit' then
@@ -3347,7 +3744,8 @@ if Utility_DoesActorExist(r) then Utility_SetSporeAllowHibernation(r, false) end
 end
 local old = tFoundryDrives[v]
 local x, y, z = Actor_GetPosition(v)
-tFoundryDrives[v] = {{ h = h, what = what, anchor = anchor, x0 = x, z0 = z, lx = x, lz = z, ticks = 0 }}
+tFoundryDrives[v] = {{ h = h, what = what, anchor = anchor, x0 = x, z0 = z, lx = x, lz = z, ticks = 0,
+                     air = (ty == 'TYPE_VEHICLE_HELICOPTER_GENERAL' or ty == 'TYPE_VEHICLE_AIRPLANE_GENERAL') }}
 if old and old.drop then tFoundryDrives[v].drop = old.drop end
 foundry_Note('drive: ' .. v .. ' ordered: ' .. what .. ' (' .. tostring(ty) .. (h and (', PathMove handle ' .. tostring(h)) or '')
              .. ', kept awake, its crew too' .. (anchor and (', anchored ' .. anchor .. ' m at the end') or '') .. '); '
@@ -3436,8 +3834,16 @@ if not Utility_DoesActorExist(v) or not Actor_IsAlive(v) then
 foundry_DriveEnd(v, 'NOT moving: dead (destroyed or gone)')
 else
 local st = d.h and Ai_CommandStatus and Ai_CommandStatus(v, d.h)
+local ex, ey, ez = Actor_GetPosition(v)
+local pd = (d.pend and ex) and foundry_Root((ex - d.pend[1]) * (ex - d.pend[1]) + (ez - d.pend[2]) * (ez - d.pend[2])) or nil
 if st == 3 then
 foundry_DriveEnd(v, 'arrived (command status 3)')
+elseif pd and pd < 30 and (d.air or (d.lx and (ex - d.lx) * (ex - d.lx) + (ez - d.lz) * (ez - d.lz) < 1)) then
+-- 0.580: at its path's end, the command not done (a helicopter's PathMove
+-- never is; a ground vehicle only once it has stopped there): arrived, its
+-- "arrived:" moment given here
+foundry_DriveEnd(v, 'arrived (' .. foundry_Tenths(pd) .. ' m from the end of its path; command status ' .. tostring(st) .. ')')
+if tFoundryArriveCb[v] then Event_RelativeTimer(tFoundryArriveCb[v], 'b', 0.01) end
 else
 d.ticks = d.ticks + 1
 local x, y, z = Actor_GetPosition(v)
@@ -6326,6 +6732,73 @@ if a.pts[a.si + 1] then
 if a.spacing > 0 then Event_RelativeTimer(a.scb, 'b', a.spacing) else foundry_SmokeStep(a) end
 end
 end
+-- 0.580: a remove action's targets out of the world mid-contract, each logged
+-- where and as what (a wreck, or alive); "unseen" ones go by Foundry_RemoveUnseen
+-- once the player can't see them; with a "check_zone", that zone is looked at
+-- once they've gone (each second, two minutes at most)
+function foundry_RemoveNow(a)
+a.rt = 0
+for j, s in ipairs(a.targets) do
+if not Utility_DoesActorExist(s) then
+foundry_Note('remove: ' .. s .. ' not in the world (nothing to remove)')
+else
+local x, y, z = Actor_GetPosition(s)
+local how = Actor_IsAlive(s) and 'alive' or 'wreck'
+local where = ' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. ') (' .. how .. ')'
+if how == 'alive' then
+if Ai_CommandClearAll then Ai_CommandClearAll(s) end
+end
+if a.unseen and Foundry_RemoveUnseen and Foundry_RemoveUnseen(s, a.near, a.far, a.most) then
+foundry_Note('remove: ' .. s .. ' to go once the player cannot see it' .. where .. ' (within ' .. a.near
+             .. ' m, or ' .. a.far .. ' m in sight, it waits' .. (a.most > 0 and ('; ' .. a.most .. ' s at most') or '') .. ')')
+else
+local n = foundry_RemoveCrew(s)
+Objective_Remove(s) Actor_Remove(s)
+foundry_Note('remove: ' .. s .. ' removed' .. where .. (n > 0 and (', its crew of ' .. n .. ' with it') or '')
+             .. ((a.unseen and not Foundry_RemoveUnseen) and ' (no Foundry Console plugin to wait until unseen: now)' or ''))
+end
+end
+end
+if a.czone then foundry_RemoveCheck(a) end
+end
+function foundry_InPoly(p, x, z)
+local inside, j = false, table.getn(p)
+for i = 1, table.getn(p) do
+local xi, zi, xj, zj = p[i][1], p[i][2], p[j][1], p[j][2]
+if ((zi > z) ~= (zj > z)) and (x < (xj - xi) * (z - zi) / (zj - zi) + xi) then inside = not inside end
+j = i
+end
+return inside
+end
+function foundry_RemoveCheck(a)
+if bFoundryOver then return end
+local left = 0
+for j, s in ipairs(a.targets) do
+if Utility_DoesActorExist(s) then left = left + 1 end
+end
+if left > 0 and a.rt < 120 then
+a.rt = a.rt + 1
+Event_RelativeTimer(a.ccb, 'b', 1.0)
+return
+end
+local inz = {}
+for j, s in ipairs(a.cands) do
+if Utility_DoesActorExist(s) then
+local x, y, z = Actor_GetPosition(s)
+local hit = false
+if table.getn(a.cpoly) > 2 then hit = x and foundry_InPoly(a.cpoly, x, z)
+else hit = foundry_InZone(s, a.czone) end
+if hit then table.insert(inz, s .. ' (' .. (Actor_IsAlive(s) and 'alive' or 'wreck') .. ')') end
+end
+end
+local still = left > 0 and ('; ' .. left .. ' of its targets still not gone after 120 s') or ''
+if table.getn(inz) == 0 then
+foundry_Note('remove: zone ' .. a.czone .. ' clear (none of ' .. table.getn(a.cands)
+             .. ' named objects in it; traffic and unnamed wrecks not looked at)' .. still)
+else
+foundry_Note('remove: zone ' .. a.czone .. ' NOT clear: ' .. table.concat(inz, ', ') .. still)
+end
+end
 function foundry_Action(a)
 if a.delay and not a.due then
 if not a.waiting then a.waiting = true Event_RelativeTimer(a.cb, 'b', a.delay) end
@@ -6348,6 +6821,8 @@ for j, b in ipairs(a.targets) do Building_AlarmSetAlarmActive(b) end
 elseif a.act == 'smoke' then
 a.si, a.sn = 0, (a.sn or 0) + 1
 foundry_SmokeStep(a)
+elseif a.act == 'remove' then
+foundry_RemoveNow(a)
 elseif a.act == 'airstrike' or a.act == 'flyby' then
 local x, y, z = foundry_At(a)
 if not x then return end

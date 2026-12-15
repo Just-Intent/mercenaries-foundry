@@ -162,3 +162,24 @@ game.
 
 Smaller gaps: mid-mission mails (Mail_Post) and tutorial popups (Utility_MessageBox). A radio text line is the nearest
 substitute today.
+
+## Damage: armour types against damage types
+
+Read 2026-12-15 (0.580) from retail's `rs.ini`, section `[damage]`: `DamageTableValue <ARMOR_TYPE> <DAMAGE_TYPE> <multiplier>`. Damage is the ammo's `DirectDamage` (fading past `DamageFadeDistance`, never under `DirectDamageMinimum`) or `SplashDamage` within `SplashRadius`, times the target's row. An object's armour is its `armorType` property (spelt ArmorType, armorType or armortype in retail: keys are case-insensitive). Not run in game.
+
+| Armour | BULLET | BIGBULLET | SNIPER | EXPLOSION | ROCKET | MISSILE | BIGMISSILE | C4 | BUNKERBUSTER |
+|---|---|---|---|---|---|---|---|---|---|
+| HERO, RADIATION (player, elites) | 0.15 | 0.2 | 2.0 | 0.7 | 0.7 | 0.8 | 1.0 | | 1.0 |
+| DEFAULT (humans) | 0.65 | 1.2 | 2.0 | | | | | | |
+| VEHICLE (cars, jeeps) | 0.2 | 0.4 | 0.4 | 0.8 | 1.0 | 1.0 | 1.0 | | 1.0 |
+| LIGHT (armoured cars, helicopters) | 0.05 | 0.2 | 0.2 | 0.5 | 0.5 | 1.0 | 1.0 | | 1.0 |
+| MEDIUM (tracked APCs) | 0 | 0 | 0 | 0.3 | 0.75 | 1.0 | 1.0 | | 1.0 |
+| HEAVY (tanks) | 0 | 0 | 0 | 0.1 | 0.72 | 1.0 | 1.0 | | 1.0 |
+| ABRAMS | 0 | 0 | 0 | 0.1 | 0.2 | 0.2 | 0.7 | | 1.0 |
+| BUILDING ("ignores bullets") | 0 | 0 | 0 | 0.1 | 0.5 | 0.5 | 1.0 | 1.0 | 2.2 |
+| BUNKER | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1.0 |
+| PROP ("Cam wants props to be indestructable") | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| CRATE | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
+| EXPLOSIVE | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | | 1.0 |
+
+(Blank: no row; what the game uses then isn't known. PHYSICAL_COLLISION, TANK_CRUSHING and RADIATION rows left out.) Some ammo: AK-47 28 (BULLET), M4 22, LMG 25, HMG 33 (BIGBULLET), minigun 30 (BIGBULLET), frag grenade 250 splash over 12 m (EXPLOSION), C4 1200 splash over 8 m (EXPLOSION_C4), RPG 200 + 250 splash (ROCKET), tank shells 250-330 + 250 splash (MISSILE). So a building (house02: 1000 hit points) shrugs off gunfire and grenades; one that gunfire should break (Gaza's Crossroads mortars) gets `"armorType": "ARMOR_TYPE_CRATE"` and a few hundred hit points in its `set`, and bullets need collision bit 2 on its shape.

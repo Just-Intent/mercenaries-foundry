@@ -259,6 +259,20 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
         + [str(o["name"]) for stem, ldoc in layers if stem.lower() == asset_id
            for o in ldoc.get("objects") or [] if o.get("name")]))
 
+    def placed(name):
+        # 0.580: "encounter:squad"'s placed members and where ("spawn_log")
+        enc, _, sq = name.rpartition(":")
+        squad_members(name)   # raises if there's no such squad
+        out = []
+        for _, ldoc in layers:
+            sqs = [(e["name"], s) for e in ldoc.get("encounters", []) for s in e.get("squads", [])]
+            sqs += [(s.get("encounter", ""), s) for s in ldoc.get("game_squads", [])]
+            out += [(mm["name"], mm.get("position")) for en, s in sqs
+                    if s.get("name", "").lower() == sq.lower() and (not enc or en.lower() == enc.lower())
+                    for mm in s.get("members", []) if mm.get("name")]
+        return out
+    squad_members.placed = placed
+
     def zone_centre(name):
         for _, ldoc in layers:
             zone = (ldoc.get("boundaries") or {}).get(name)
@@ -277,6 +291,26 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
                         return [sum(p[k] for p in pts) / len(pts) for k in range(3)]
         return None
     zone_centre.point = point_centre
+
+    def zone_points(name):
+        # 0.580: a zone's corners (a remove action's "check_zone")
+        for _, ldoc in layers:
+            zone = (ldoc.get("boundaries") or {}).get(name)
+            pts = zone.get("points") if isinstance(zone, dict) else None
+            if pts:
+                return [list(p) for p in pts]
+        return None
+    zone_centre.points = zone_points
+
+    def path_end(name):
+        # 0.580: a path's last point (a oneway path order's arrival by distance)
+        for _, ldoc in layers:
+            p = (ldoc.get("paths") or {}).get(name)
+            pts = p.get("points") if isinstance(p, dict) else p if isinstance(p, list) else None
+            if pts and isinstance(pts[-1], list) and len(pts[-1]) == 3:
+                return list(pts[-1])
+        return None
+    zone_centre.path_end = path_end
 
     return squad_members, zone_centre, used, layers
 

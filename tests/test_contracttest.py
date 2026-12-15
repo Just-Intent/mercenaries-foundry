@@ -1796,6 +1796,185 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn(", aboard car", notes.split("stopped: driver")[1].split(" | ")[0])
         self.assertEqual(notes.count("stopped: hamid"), 1)        # once
 
+    def test_spawn_log_where_men_spawn_and_stay(self):
+        """0.580 (Dry Season): "spawn_log" logs where each placed man of the
+        listed squads first exists against his spot, then "check" s later
+        whether he's still there (1 m), or NOT spawned if his squad is up."""
+        spots = {"top1": [10.0, 45.78, 5.0], "top2": [20.0, 45.78, 5.0], "top3": [30.0, 45.78, 5.0],
+                 "top4": [40.0, 45.78, 5.0]}
+
+        def members(n):
+            return list(spots) if n == "enc1:Tanks" else []
+        members.placed = lambda n: [(m, spots[m]) for m in members(n)]
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "spawn_log": {"squads": ["enc1:Tanks"], "check": 5}}
+        src = missions.objectives_script("sw_sk30", doc, members, [], lambda z: [1.0, 2.0, 3.0])
+        self.assertIn("px = 10, py = 45.78, pz = 5", src)
+        scripts, world = build({k: v for k, v in doc.items() if k != "spawn_log"})
+        scripts[name_hash("sw_sk30")] = src
+        world.actors |= {"top1", "top2", "top4"}
+        self.assertEqual(luacheck.check(src), [])
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.positions.update({m: tuple(p) for m, p in spots.items()})
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("spawned: top1 at (10, 45.8, 5), placed at (10, 45.8, 5) (enc1:Tanks)", notes)
+        self.assertNotIn("NOT spawned", notes)
+        g.positions["top2"] = (20.0, 34.8, 5.0)
+        g.positions["top4"] = (43.0, 45.78, 5.0)
+        g.advance(6.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("spawn: top1 on its spot (y ok, 45.8) at 5 s", notes)
+        self.assertIn("spawn: top2 fell to y 34.8 (11 m below its spot) at 5 s", notes)
+        self.assertIn("spawn: top4 moved 3 m from its spot at 5 s", notes)
+        self.assertIn("spawn: top3 NOT spawned (enc1:Tanks up 5 s", notes)
+        self.assertEqual(notes.count("spawned: top1"), 1)
+        world.actors -= {"top1", "top2", "top4"}            # a squad that never comes
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.positions.update({m: tuple(p) for m, p in spots.items()})
+        g.positions["player0"] = (10.0, 0.0, 105.0)
+        ct.start(g, "sw_sk30", {})
+        g.advance(31.0)
+        self.assertIn("spawn: enc1:Tanks none in the world yet, 30 s in (the player 100 m from its first spot)",
+                      " | ".join(g.notes))
+        for bad in ({"squads": ["Tanks"]}, {"squads": []}, {"squads": ["enc1:Tanks"], "check": 0}, []):
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_sk30", dict(doc, spawn_log=bad), members, [], lambda z: [1.0, 2.0, 3.0])
+
+    def test_remove_action_clears_a_wreck_and_checks_its_zone(self):
+        """0.580 (Dry Season): a remove action takes a destroyed blocker's
+        wreck out mid-contract, logged where and as what; "check_zone" then
+        lists named objects still in that zone."""
+        def members(n):
+            return []
+        members.own, members.layer_all = [], ["blocker", "tanker", "crate"]
+
+        def zc(z):
+            return [5.0, 0.0, 5.0]
+        zc.points = lambda z: [[0, 0, 0], [10, 0, 0], [10, 0, 10], [0, 0, 10]] if z == "lane" else None
+        doc = {"objectives": [{"type": "destroy", "text": "Wreck it", "targets": ["blocker"]},
+                              {"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "destroyed:blocker", "do": "remove", "targets": ["blocker"], "delay": 4,
+                            "check_zone": "lane", "ignore": ["tanker"]}]}
+        src = missions.objectives_script("sw_sk30", doc, members, [], zc)
+        self.assertEqual(luacheck.check(src), [])
+        scripts, world = build({"objectives": doc["objectives"]})
+        scripts[name_hash("sw_sk30")] = src
+        world.actors |= {"blocker", "tanker", "crate"}
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.positions.update({"blocker": (4.0, 0.0, 6.0), "tanker": (5.0, 0.0, 5.0), "crate": (50.0, 0.0, 5.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(2.0)
+        g.dead.add("blocker")
+        g.advance(2.0)
+        self.assertNotIn("remove: blocker", " | ".join(g.notes))     # 4 s after
+        g.advance(4.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("remove: blocker removed at (4, 6) (wreck)", notes)
+        self.assertIn("blocker", g.removed)
+        self.assertIn("remove: zone lane clear (none of 2 named objects in it", notes)
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.positions.update({"blocker": (4.0, 0.0, 6.0), "tanker": (5.0, 0.0, 5.0), "crate": (3.0, 0.0, 3.0)})
+        g.dead.add("crate")
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        g.dead.add("blocker")
+        g.advance(7.0)
+        self.assertIn("remove: zone lane NOT clear: crate (wreck)", " | ".join(g.notes))
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        # test-contracts: its player destroys the blocker, the action clears it, and a
+        # named object still in the lane (the crate, at the origin there) fails the contract
+        self.assertIn("remove: zone lane NOT clear: crate (alive)", rep.problems)
+        for bad in ({"targets": []}, {"unseen": "yes"}, {"check_zone": "nowhere"}, {"near": 90}):
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_sk30", dict(doc, actions=[dict(doc["actions"][0], **bad)]), members, [], zc)
+
+    def test_wingmen_hold_slots_height_and_attack(self):
+        """0.580 (Air Superiority): a "wing" order keeps each aircraft in its
+        slot behind the player, over the ground and apart; a listed foe in
+        reach is attacked, and it's back to its slot once he's down. In the air
+        model: none within 15 m of another or under 20 m."""
+        wings = ["w1", "w2", "w3"]
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": wings, "do": "wing", "engage": ["rpg1"], "range": 200}]}
+        scripts, world = build(doc)
+        src = scripts[name_hash("sw_sk30")]
+        self.assertEqual(luacheck.check(src), [])
+        marks = [missions.wing_marker_name("sw_sk30", 1, j) for j in (1, 2, 3)]
+        world.actors |= set(wings) | set(marks) | {"rpg1"}
+        for w in wings:
+            world.vehicles[w] = "TYPE_VEHICLE_HELICOPTER_GENERAL"
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.AIR_FLY = True
+        g.positions.update({"player0": (0.0, 60.0, 0.0), "w1": (10.0, 0.0, -20.0), "w2": (10.0, 0.0, -44.0),
+                            "w3": (10.0, 0.0, -68.0), "rpg1": (0.0, 30.0, 900.0)})
+        ct.start(g, "sw_sk30", {})
+        def fly(n):                             # the player flies north at 20 m/s
+            for _ in range(n):
+                x, y, z = g.positions["player0"]
+                g.positions["player0"] = (x, y, z + 20.0)
+                g.advance(1.0)
+        fly(40)
+        notes = " | ".join(g.notes)
+        self.assertIn("wing: w1 with player0, slot 40 m behind, -40 m aside, 40 m over the ground (+0 m)", notes)
+        self.assertRegex(notes, r"wing: w2 [\d.]+ m over the ground")
+        self.assertIn("wing: w1 attacking rpg1", notes)          # in reach as they come up on him
+        g.dead.add("rpg1")
+        fly(20)
+        notes = " | ".join(g.notes)
+        self.assertRegex(notes, r"wing: w\d's target rpg1 down \(after \d+ s")
+        self.assertRegex(notes.split("target rpg1 down")[-1], r"wing: w1 [\d.]+ m over the ground .* in formation")
+        self.assertEqual(g.air_problems(), [])
+        # too low: a slot at 15 m over the ground, none stacked, the player at the ground
+        doc2 = {"objectives": doc["objectives"],
+                "orders": [{"when": "start", "targets": wings, "do": "wing", "altitude": 15, "stack": 0}]}
+        scripts2, _ = build(doc2)
+        g = ct._new_game(scripts2, world, retail(scripts2))
+        g.AIR_FLY = True
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "w1": (10.0, 0.0, -20.0), "w2": (10.0, 0.0, -44.0),
+                            "w3": (10.0, 0.0, -68.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(30.0)
+        self.assertTrue(any("under 20 m" in p for p in g.air_problems()))
+        g.positions["w1"] = g.positions["w2"]           # into each other
+        g.advance(1.0)
+        g.dead.add("w2")
+        g.advance(2.0)
+        self.assertRegex(" | ".join(g.notes), r"wing: w2 destroyed at \(.*\), likely a collision: w\d [\d.]+ m off")
+        for bad in ({"targets": None, "squad": None}, {"spacing": 5}, {"engage": [3]}):
+            with self.assertRaises(ValueError):
+                build(dict(doc, orders=[dict(doc["orders"][0], **bad)]))
+
+    def test_a_helicopter_at_its_paths_end_has_arrived(self):
+        """0.580 (Air Superiority): a helicopter's PathMove never reached command
+        status 3, so its "arrived:" moment (and the follow after it) never came;
+        within 30 m of a oneway path's last point it has arrived."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["heli"], "do": "path", "to": "p1", "oneway": True},
+                          {"when": "arrived:heli", "targets": ["heli"], "do": "hold"}]}
+
+        def zc(z):
+            return [1.0, 2.0, 3.0]
+        zc.path_end = lambda n: [100.0, 50.0, 200.0] if n == "p1" else None
+        src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], zc)
+        self.assertIn("pend = { 100.00, 200.00 }", src)
+        scripts, world = build({"objectives": doc["objectives"]})
+        scripts[name_hash("sw_sk30")] = src
+        world.actors.add("heli")
+        world.paths.add("p1")
+        world.vehicles["heli"] = "TYPE_VEHICLE_HELICOPTER_GENERAL"
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.positions["heli"] = (0.0, 50.0, 0.0)
+        ct.start(g, "sw_sk30", {})
+        g.advance(4.0)
+        self.assertNotIn("order hold", " | ".join(g.notes))
+        g.positions["heli"] = (90.0, 60.0, 195.0)
+        g.advance(4.0)
+        notes = " | ".join(g.notes)
+        self.assertRegex(notes, r"drive: heli arrived \([\d.]+ m from the end of its path; command status")
+        self.assertIn("order hold to heli", notes)
+
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
                "actions": [{"when": "start", "do": "mail", "subject": "Change of plan", "body": "Go north."},

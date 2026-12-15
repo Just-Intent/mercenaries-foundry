@@ -237,6 +237,8 @@ class _Interp(Interpreter):
             self.game.ai_default[_s(args[0])] = _s(args[1])
         if self.game.FOLLOW_DRIVE:
             self.game.drive_order(name, args)
+        if self.game.AIR_FLY:
+            self.game.air_order(name, args)
         if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
             self.game.seq += 1
             return (self.game.seq,)
@@ -254,6 +256,8 @@ class ContractGame(Game):
         # 0.578: the drive model (FOLLOW_DRIVE)
         self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, set(), {}, {}
         self.drive_nearest, self.drive_turned, self.drive_ring = {}, {}, {}
+        # 0.580: the air model (AIR_FLY)
+        self.air_cmd, self.air_vel, self.air_flown, self.air_close, self.air_low = {}, {}, {}, {}, {}
         self.retail_called, self.retail_defined = retail_called, retail_defined
         self.master = self.mission = None
         self.mission_name = None
@@ -666,7 +670,7 @@ class ContractGame(Game):
             "Utility_GetPointBehindPlayer": lambda d=0.0, h=0.0, *_: (
                 G.positions.get("player0", (0.0, 0.0, 0.0))[0], G.positions.get("player0", (0.0, 0.0, 0.0))[1] + float(h or 0),
                 G.positions.get("player0", (0.0, 0.0, 0.0))[2] - float(d or 0)),
-            "Utility_GetTerrainHeightAtXZ": lambda *_: (0.0,),
+            "Utility_GetTerrainHeightAtXZ": lambda *_: (float(G.GROUND_Y),),
             "Foundry_RemoveUnseen": lambda a=None, *r: rec("Foundry_RemoveUnseen", _s(a), *r) or (True,),
             # 0.517: squads gain men as it runs
             "Ai_SetSquad": lambda a=None, e=None, q=None, *_: (
@@ -797,6 +801,10 @@ class ContractGame(Game):
             # weren't loaded): its drop falls back to MoveToActor
             if self.STALL_DROPS and self.is_vehicle(_s(who)):
                 return None
+            # 0.580: an aircraft's never does (Air Superiority's helicopters, PathMove
+            # at command status 2 at the path's end): it arrives by distance there
+            if self.is_aircraft(_s(who)):
+                return None
             return (who,)
         if k == "Event_ActorIsHostileToward":
             return (who, "player0") if ("hostile", who) in pulses else None
@@ -814,11 +822,14 @@ class ContractGame(Game):
         while True:
             self.fire_ready()
             due = [(e["due"], e["seq"], h) for h, e in self.events.items() if e["kind"] == "timer" and e["due"] <= end]
-            if self.FOLLOW_DRIVE:       # 0.578: the vehicles drive between the timers
+            if self.FOLLOW_DRIVE or self.AIR_FLY:       # 0.578: the vehicles drive between the timers
                 upto = min(due)[0] if due else end
                 while self.time + self.DRIVE_STEP <= upto + 1e-9:
                     self.time += self.DRIVE_STEP
-                    self.drive_step(self.DRIVE_STEP)
+                    if self.FOLLOW_DRIVE:
+                        self.drive_step(self.DRIVE_STEP)
+                    if self.AIR_FLY:
+                        self.air_step(self.DRIVE_STEP)
             if not due:
                 break
             t, _, h = min(due)
@@ -897,6 +908,101 @@ class ContractGame(Game):
             dp = math.hypot(px - x, pz - z)
             if dp < self.drive_nearest.get(v, 1e9):
                 self.drive_nearest[v] = dp
+
+    # 0.580, for tests: aircraft fly (AIR_FLY). A helicopter or plane told to
+    # MoveToActor flies straight at that actor (its height too) at up to 40 m/s,
+    # 8 m/s2 either way, stopping at its radius; told to Attack, it closes to
+    # 80 m of the foe at its own height and hovers there. Over the flight (after
+    # its first 10 s: the take-off) the nearest each came to another aircraft
+    # or the player, and its lowest height over the ground (GROUND_Y), are kept.
+    AIR_FLY = False
+    AIR_TOP, AIR_ACCEL, GROUND_Y = 40.0, 8.0, 0.0
+
+    def is_aircraft(self, v):
+        kind = getattr(self.world, "vehicles", {}).get((v or "").lower(), "")
+        return "HELICOPTER" in kind or "AIRPLANE" in kind
+
+    def air_order(self, name, args):
+        args = list(args)
+        if not args:
+            return
+        v = _s(args[0])
+        if not self.is_aircraft(v):
+            return
+        if name in ("Ai_Command", "Ai_CommandQueue") and len(args) > 2:
+            cmd = (_s(args[1]) or "").lower()
+            if cmd == "movetoactor":
+                r = float(args[4]) if len(args) > 4 and isinstance(args[4], (int, float)) else 1.0
+                self.air_cmd[v] = ("moveto", _s(args[2]), r)
+            elif cmd == "attack":
+                self.air_cmd[v] = ("attack", _s(args[2]), 80.0)
+            elif cmd == "pathmove":
+                # to its path's end (a oneway path order's "pend", as the script has it)
+                end = self.path_ends().get(_s(args[2]) or "")
+                if end:
+                    y = self.positions.get(v, (0.0, 0.0, 0.0))[1]
+                    self.air_cmd[v] = ("point", (end[0], max(y, self.GROUND_Y + 40.0), end[1]), 5.0)
+        elif name == "Ai_CommandClearAll":
+            self.air_cmd.pop(v, None)
+
+    def path_ends(self):
+        if getattr(self, "_path_ends", None) is None:
+            self._path_ends = {}
+            for src in (self.scripts or {}).values():
+                for m in re.finditer(r"to = '([^']+)'[^\n]*?pend = \{ ([-\d.]+), ([-\d.]+) \}", src or ""):
+                    self._path_ends[m.group(1)] = (float(m.group(2)), float(m.group(3)))
+        return self._path_ends
+
+    def air_step(self, dt):
+        import math
+        flying = [v for v in self.air_cmd if v not in self.dead and v not in self.removed]
+        for v in flying:
+            mode = self.air_cmd[v]
+            x, y, z = self.positions.get(v, (0.0, 0.0, 0.0))
+            tx, ty, tz = mode[1] if mode[0] == "point" else self.positions.get(mode[1], (0.0, 0.0, 0.0))
+            if mode[0] == "attack":
+                ty = y
+            dx, dy, dz = tx - x, ty - y, tz - z
+            d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            want = (0.0, 0.0, 0.0)
+            if d > mode[2]:
+                sp = min(self.AIR_TOP, math.sqrt(2 * self.AIR_ACCEL * (d - mode[2])))
+                want = (dx / d * sp, dy / d * sp, dz / d * sp)
+            vx, vy, vz = self.air_vel.get(v, (0.0, 0.0, 0.0))
+            ex, ey, ez = want[0] - vx, want[1] - vy, want[2] - vz
+            e = math.sqrt(ex * ex + ey * ey + ez * ez)
+            if e > self.AIR_ACCEL * dt:
+                k = self.AIR_ACCEL * dt / e
+                ex, ey, ez = ex * k, ey * k, ez * k
+            vx, vy, vz = vx + ex, vy + ey, vz + ez
+            self.air_vel[v] = (vx, vy, vz)
+            self.positions[v] = (x + vx * dt, y + vy * dt, z + vz * dt)
+            self.speeds[v] = math.sqrt(vx * vx + vy * vy + vz * vz)
+            self.air_flown[v] = self.air_flown.get(v, 0.0) + dt
+        up = [v for v in flying if self.air_flown.get(v, 0.0) > 10.0]
+        for i, v in enumerate(up):
+            x, y, z = self.positions[v]
+            agl = y - self.GROUND_Y
+            if agl < self.air_low.get(v, (1e9,))[0]:
+                self.air_low[v] = (agl, round(self.time, 1))
+            for u in up[i + 1:] + ["player0"]:
+                ux, uy, uz = self.positions.get(u, (0.0, 0.0, 0.0))
+                d = math.sqrt((ux - x) ** 2 + (uy - y) ** 2 + (uz - z) ** 2)
+                key = (v, u)
+                if d < self.air_close.get(key, (1e9,))[0]:
+                    self.air_close[key] = (d, round(self.time, 1))
+
+    def air_problems(self, sep=15.0, low=20.0):
+        """An aircraft (after its take-off) within `sep` m of another or the
+        player, or under `low` m over the ground."""
+        out = []
+        for (v, u), (d, t) in sorted(self.air_close.items()):
+            if d < sep:
+                out.append(f"air: {v} within {d:.1f} m of {'the player' if u == 'player0' else u} ({t:g} s in)")
+        for v, (agl, t) in sorted(self.air_low.items()):
+            if agl < low:
+                out.append(f"air: {v} {agl:.1f} m over the ground ({t:g} s in): under {low:g} m")
+        return out
 
     def drive_problems(self, ring_near=None):
         """A following vehicle that rammed the player (within 3 m), went well
@@ -1640,6 +1746,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     g = _new_game(scripts, world, retail)
     g.STALL_DROPS = stall_drops
     g.FOLLOW_DRIVE = True               # 0.578: following ground vehicles drive (drive_problems)
+    g.AIR_FLY = True                    # 0.580: aircraft fly (air_problems)
     err = start(g, cid, rows)
     if err:
         rep.problems.append(f"start: {err}")
@@ -1663,6 +1770,10 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     if stall_drops:
         rep.problems += _stalled_drops(g)
     rep.problems += g.drive_problems()
+    rep.problems += g.air_problems()         # 0.580: wingmen apart and off the ground
+    # 0.580: a remove action's "check_zone" still holding a named object (a
+    # wreck in the lane a vehicle has to drive out by)
+    rep.problems += [m.group(0) for m in (re.search(r"remove: zone \S+ NOT clear: .*", n) for n in g.notes) if m]
     rep.problems += _mail_problems(g)
     rep.problems += _names(mg, world, g.spawned)
     rep.problems += _code_problems(g, retail["engine"])
