@@ -3697,7 +3697,11 @@ f.armed = true
 foundry_Note('fail condition on: ' .. f.kind)
 if f.kind == 'dies' then
 for j, a in ipairs(f.targets) do
-tFoundryWatch[Utility_GetActorAsInt(a)] = f
+-- 0.573: never in place of an objective watching them (foundry_Died looks at
+-- every armed "dies" anyway): Gaza's sw_allies21 hostages' "dies" took the
+-- escort's place, so their reaching the zone was never counted
+local wid = Utility_GetActorAsInt(a)
+if not tFoundryWatch[wid] or tFoundryWatch[wid].kind == 'dies' then tFoundryWatch[wid] = f end
 Event_ActorHitPointsLessThan('foundry_Died', 'b', a, 1)
 end
 elseif f.kind == 'alarm' then
@@ -3854,6 +3858,9 @@ function foundry_Died(aActor)
 if tFoundryCleared and tFoundryCleared[Utility_GetActorAsInt(aActor)] then return end   -- removed by a "clear"
 local id = Utility_GetActorAsInt(aActor)
 local w = tFoundryWatch[id]
+-- 0.573: an escort of theirs, whatever holds the slot
+local e = foundry_EscortOf(aActor, id)
+if e and e ~= w then foundry_EscortLost(e, aActor) end
 if w then
 if w.kind == 'escort' then foundry_EscortLost(w, aActor)
 elseif w.kind == 'defend' then foundry_DefendLost(w)
@@ -3896,14 +3903,30 @@ end
 
 -- Escort: they follow the player; done when every survivor has reached the
 -- zone, failed when they're all dead.
-function foundry_EscortIn(aActor, boundaryName)
-local k = Utility_GetActorAsInt(aActor)
+-- 0.573: the escort objective with aActor among its targets (the watch slot
+-- may hold something else of theirs)
+function foundry_EscortOf(aActor, k)
 local o = tFoundryWatch[k]
+if o and o.kind == 'escort' and not o.done then return o end
+for sName, e in pairs(tFoundryActive) do
+if e.kind == 'escort' and e.watching and not e.done then
+for j, a in ipairs(e.targets) do if Utility_GetActorAsInt(a) == k then return e end end
+end
+end
+return nil
+end
+function foundry_EscortIn(aActor, boundaryName, oSeen)
+local k = Utility_GetActorAsInt(aActor)
+local o = oSeen or foundry_EscortOf(aActor, k)
 if not o or o.kind ~= 'escort' or o.done or o.zone ~= boundaryName or o.inZone[k] then return end
 if o.foot and Ai_IsPassenger(aActor) then return end   -- 0.428 "on_foot": riding in doesn't count (the look each second finds them on foot)
 o.inZone[k] = true
 o.arrived = o.arrived + 1
+if oSeen then
+foundry_Note(o.name .. ': ' .. tostring(aActor) .. ' arrived (seen in the zone, no entry event) (' .. o.arrived .. ' there)')
+else
 foundry_Note(o.name .. ': ' .. tostring(aActor) .. ' reached ' .. boundaryName .. ' (' .. o.arrived .. ' there)')
+end
 foundry_EscortCheck(o)
 end
 function foundry_EscortTick()
@@ -3914,7 +3937,7 @@ if o.kind == 'escort' and o.watching and not o.done then
 waiting = true
 for j, a in ipairs(o.targets) do
 if not o.inZone[Utility_GetActorAsInt(a)] and Utility_DoesActorExist(a) and Actor_IsAlive(a)
-and foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end
+and foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone, o) end
 end
 if o.far then foundry_FarCheck(o) end
 if o.cbeyond then foundry_CatchUp(o) end

@@ -963,7 +963,7 @@ class MissionTests(unittest.TestCase):
         self.assertNotIn("foundry_Boarded", lua)
         arm = lua[lua.index("elseif o.kind == 'escort' then\no.arrived"):]
         self.assertLess(arm.index("Ai_CommandClearAll(a)"), arm.index("Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')"))
-        self.assertIn("foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone) end", lua)
+        self.assertIn("foundry_InZone(a, o.zone) then foundry_EscortIn(a, o.zone, o) end", lua)
         self.assertIn("if o.need and o.need < iWant then iWant = o.need end", lua)
         # the side change comes before the command
         order = lua[lua.index("function foundry_Order(o)"):]

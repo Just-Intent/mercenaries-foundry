@@ -612,6 +612,26 @@ class ContractTestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}], "orders": [o]})
 
+    def test_an_escort_counts_with_a_dies_fail_armed_as_it_starts(self):
+        # 0.573 (Gaza's sw_allies21): a bonus "dies" on the hostages from the
+        # moment the escort starts took the escort's watch, so reaching the zone
+        # was never counted and hold_completion waited for ever
+        doc = {"objectives": [
+            {"type": "goto", "text": "Go", "zone": "lz"},
+            {"type": "escort", "text": "Out", "targets": ["doc"], "zone": "lz", "bonus": 150000,
+             "reveal": "done:1", "hold_completion": True},
+            {"type": "goto", "text": "Leave", "zone": "lz"}],
+            "fail": [{"type": "dies", "targets": ["doc"], "from": "done:1", "until": "done:2", "bonus": 2,
+                      "text": "Killed."}]}
+        scripts, world = build(doc)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        self.assertFalse(ct.play(g), g.notes[-6:])
+        notes = " | ".join(g.notes)
+        self.assertIn("foundry2 done", notes)
+        self.assertRegex(notes, r"COMPLETE, earned 150000 in bonuses; last objective done at [\d.]+ s, "
+                                r"completed at [\d.]+ s \|")
+
     def test_hold_completion_waits_for_a_started_bonus(self):
         # 0.572 (Gaza's sw_allies21): the last primary done while the hostages'
         # escort (a bonus) is still under way: with "hold_completion" the end
