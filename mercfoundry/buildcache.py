@@ -5,7 +5,8 @@ compression take most of a big mod's build. Their results depend only on
 their input bytes and on the code that makes them, so they're kept:
 
 - in memory for the build (a model decoded ten times is decompressed once),
-- on disk between builds (configure(folder)): a mod built again after an
+- on disk between builds (configure(folder); 0.569: default_folder() unless
+  a caller configures it first): a mod built again after an
   edit or a toolkit update re-encodes only what changed. `mod sync` keeps it
   in the game's foundry/cache, so the launcher's next preparation, and a
   playtest package that carries the folder, start warm.
@@ -28,9 +29,13 @@ stats = {"hits": 0, "disk_hits": 0, "misses": 0}
 PRUNE_DAYS = 60                          # disk entries not used for this long go
 
 
+_configured = False
+
+
 def configure(folder):
     """Keep results on disk in folder (None: memory only)."""
-    global _dir
+    global _dir, _configured
+    _configured = True
     _dir = Path(folder) if folder else None
     if _dir:
         try:
@@ -82,6 +87,11 @@ def cached(step, module, parts, make, disk=True):
         h.update(len(p).to_bytes(8, "little"))
         h.update(p)
     key = h.hexdigest()
+    if not _configured:
+        # 0.569: on disk by default for any caller (a mod's own tools that read
+        # a build: Gaza's check_collision and clear_routes decompressed the
+        # same 600 records each run, 17 s), in mod build's folder
+        configure(default_folder())
     hit = _memory.get(key)
     if hit is not None:
         stats["hits"] += 1
