@@ -1541,7 +1541,10 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     if (sample_playing) unseated_poll(u->wall_delta_seconds);
     if (sample_playing) traffic_watch_poll(u->wall_delta_seconds);
     if (sample_playing && hidden_count) hide_joints_update();
-    if (hud_hold && sample_playing) hud_hold_update(u->wall_delta_seconds);   /* 0.574: a pause doesn't end it; a level load does */
+    /* 0.574: a pause doesn't end it; a level load does. 0.575: kept and
+     * logged while out of gameplay too (an HQ chair's sit and stand take the
+     * player's control) */
+    if (hud_hold) hud_hold_update(u->wall_delta_seconds);
     if (sample_playing) hide_joints_publish();
     live_update(u->wall_delta_seconds);
     maptex_poll(u->wall_delta_seconds);
@@ -5830,6 +5833,12 @@ static int MERC_PLUGIN_CALL cmd_play_held(void *ud, uint32_t L)
  * Returns (bool, text). */
 #define MAP_HUD_HIDE  0x87BF06u
 #define MAP_HUD_SKIPS 0x87BF30u
+/* 0.575: HUD brushes the port drew while the hide was on: count, the last
+ * one's canvas, and why (1 a menu, the pause screen or a message window up;
+ * 2 not in game; 3 a canvas among the HUD's outside the F10 set) */
+#define MAP_HUD_DREW   0x87BF34u
+#define MAP_HUD_CANVAS 0x87BF38u
+#define MAP_HUD_WHY    0x87BF3Cu
 static int hud_hold;
 static char hud_hq[48];
 static double hud_log_timer;
@@ -5843,6 +5852,7 @@ static void hud_release(const char *why)
     hud_hold = 0;
     host->write_guest(host->context, MAP_HUD_HIDE, &z, 1);
     host->write_guest(host->context, MAP_HUD_SKIPS, &n, 4);
+    host->write_guest(host->context, MAP_HUD_DREW, &n, 4);
     snprintf(line, sizeof(line), "HUD: back (%s; HQ %s)", why, hud_hq);
     host->log(host->context, line);
 }
@@ -5864,6 +5874,20 @@ static void hud_hold_update(double dt)
         snprintf(line, sizeof(line), "HUD: hidden for HQ %s, but draw NOT skipped: no HUD brush skipped in the last "
                  "%.1f s (a menu up, or an exe older than 0.574)", hud_hq, hud_log_timer);
     host->log(host->context, line);
+    /* 0.575: any HUD brush drawn while hidden, with its canvas and why */
+    uint32_t drew = 0, canvas = 0, whyc = 0;
+    host->read_guest(host->context, MAP_HUD_DREW, &drew, 4);
+    if (drew) {
+        host->read_guest(host->context, MAP_HUD_CANVAS, &canvas, 4);
+        host->read_guest(host->context, MAP_HUD_WHY, &whyc, 4);
+        host->write_guest(host->context, MAP_HUD_DREW, &z, 4);
+        snprintf(line, sizeof(line), "HUD: %u HUD brushes DREW while hidden for HQ %s; the last on canvas %06X (%s)",
+                 drew, hud_hq, canvas,
+                 whyc == 1 ? "a menu, the pause screen or a message window was up" :
+                 whyc == 2 ? "not in game" :
+                 whyc == 3 ? "a HUD canvas outside the F10 set: not skipped" : "?");
+        host->log(host->context, line);
+    }
     hud_log_timer = 0;
 }
 
@@ -5887,6 +5911,7 @@ static int MERC_PLUGIN_CALL cmd_hud_hide(void *ud, uint32_t L)
         if (n >= 2) lua_arg_text(L, 2, hud_hq, sizeof(hud_hq));
         if (!hud_hq[0]) snprintf(hud_hq, sizeof(hud_hq), "?");
         host->write_guest(host->context, MAP_HUD_SKIPS, &z, 4);
+        host->write_guest(host->context, MAP_HUD_DREW, &z, 4);
         hud_hold = 1;
         hud_log_timer = 0;
         hud_hold_update(0);
