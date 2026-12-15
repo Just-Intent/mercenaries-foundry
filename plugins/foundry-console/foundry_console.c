@@ -583,6 +583,9 @@ static void MERC_PLUGIN_CALL path_add_before(void *ud, MercHookContext *c)
     host->log(host->context, msg);
 }
 
+static double extraction_later;
+static double maptexalias_fast;
+static void maptexalias_report(const char *who, char *out, size_t size);
 static void MERC_PLUGIN_CALL spawn_after(void *ud, MercHookContext *c)
 {
     (void)ud;
@@ -592,6 +595,15 @@ static void MERC_PLUGIN_CALL spawn_after(void *ud, MercHookContext *c)
     const char *name = template_name(hash);
     if (name) snprintf(buf, sizeof(buf), "%s", name);
     else snprintf(buf, sizeof(buf), "template 0x%08X", hash);
+    maptexalias_fast = 10.0;            /* 0.571: a vehicle streaming in may load a game texture again */
+    if (c->eax && !_stricmp(buf, "template_allies_blackhawkextr")) {
+        /* 0.571: what the extraction helicopter draws, now and 3 s on */
+        char what[700], line[800];
+        maptexalias_report(buf, what, sizeof(what));
+        snprintf(line, sizeof(line), "extraction: spawned %s (the game's allies_veh_blackhawk): %s", buf, what);
+        host->log(host->context, line);
+        extraction_later = 3.0;
+    }
     EnterCriticalSection(&lock);
     snprintf(recent[recent_count % 5], sizeof(recent[0]), "%s%s", buf, c->eax ? "" : " (failed)");
     recent_count++;
@@ -3772,6 +3784,25 @@ static MapTexAlias maptexalias[MAPTEXALIAS_MAX];
 static unsigned maptexalias_count;
 static double maptexalias_timer;
 
+/* 0.571: the names Foundry_MapTexture was given, for the log */
+#define TEXNAME_MAX 160
+static struct { uint32_t hash; char name[48]; } texname[TEXNAME_MAX];
+static unsigned texname_count;
+static void texname_add(uint32_t h, const char *n)
+{
+    for (unsigned i = 0; i < texname_count; i++) if (texname[i].hash == h) return;
+    if (texname_count == TEXNAME_MAX) return;
+    texname[texname_count].hash = h;
+    snprintf(texname[texname_count].name, sizeof(texname[0].name), "%s", n);
+    texname_count++;
+}
+static const char *texname_of(uint32_t h, char *buf, size_t size)
+{
+    for (unsigned i = 0; i < texname_count; i++) if (texname[i].hash == h) return texname[i].name;
+    snprintf(buf, size, "%08X", h);
+    return buf;
+}
+
 static int texture_slot(uint32_t key, uint32_t *values)
 {
     uint32_t count = 0, keys = 0, k = 0;
@@ -3801,7 +3832,10 @@ static int maptexalias_set(uint32_t key, uint32_t other)
         if (maptexalias_count == MAPTEXALIAS_MAX) return 0;
         maptexalias[maptexalias_count++] = (MapTexAlias){key, mine, theirs, other};
     } else {
-        maptexalias[i].replaced = theirs;            /* asked again: keep the first original */
+        /* asked again: keep the first original, unless the game has put another
+         * texture of its own there since (0.571: reloaded, a new object) */
+        if (mine != theirs && mine != maptexalias[i].replaced) maptexalias[i].original = mine;
+        maptexalias[i].replaced = theirs;
     }
     if (mine != theirs) host->write_guest(host->context, values + 4 * (uint32_t)at, &theirs, 4);
     return 1;
@@ -3879,19 +3913,64 @@ static void MERC_PLUGIN_CALL datapod_draw_before(void *ud, MercHookContext *c)
     host->write_guest(host->context, c->esp + 4, &to, 4);
 }
 
+/* 0.571: seconds left of looking every frame (after a spawn: a vehicle
+ * streaming in can load the game's texture again, as a new object) */
+static unsigned maptexalias_again;
 static void maptexalias_poll(double dt)
 {
     if (!maptexalias_count && !byname_wait_count) return;
     if (byname_wait_count) byname_wait_poll();     /* every frame: swapped the frame the game's loads */
-    if ((maptexalias_timer += dt) < 1.0) return;
+    if (maptexalias_fast > 0) maptexalias_fast -= dt;
+    if ((maptexalias_timer += dt) < 1.0 && maptexalias_fast <= 0) return;
     maptexalias_timer = 0;
     for (unsigned i = 0; i < maptexalias_count; i++) {
         uint32_t values = 0, now = 0;
         int at = texture_slot(maptexalias[i].key, &values);
-        if (at >= 0 && host->read_guest(host->context, values + 4 * (uint32_t)at, &now, 4) &&
-            now == maptexalias[i].original)
-            maptexalias_set(maptexalias[i].key, maptexalias[i].other);
+        /* 0.571: any texture of the game's there, not only the one first
+         * replaced: before, a texture the game loaded again (a new object, so not
+         * "original") kept the game's look for good (Gaza's extraction Black
+         * Hawk drew the game's skin and flag) */
+        if (at >= 0 && host->read_guest(host->context, values + 4 * (uint32_t)at, &now, 4) && now &&
+            now != maptexalias[i].replaced) {
+            int was_original = now == maptexalias[i].original;
+            if (maptexalias_set(maptexalias[i].key, maptexalias[i].other) && !was_original &&
+                ++maptexalias_again <= 40) {
+                char line[200], a[12], b[12];
+                snprintf(line, sizeof(line), "map texture: %s loaded again by the game; drawn as %s again",
+                         texname_of(maptexalias[i].key, a, sizeof(a)), texname_of(maptexalias[i].other, b, sizeof(b)));
+                host->log(host->context, line);
+            }
+        }
     }
+}
+
+/* 0.571: what each by-name map texture draws now (for the extraction line) */
+static void maptexalias_report(const char *who, char *out, size_t size)
+{
+    size_t n = 0;
+    out[0] = 0;
+    unsigned shown = 0;
+    for (unsigned i = 0; i < maptexalias_count && n + 80 < size; i++) {
+        char a[12], b[12];
+        const char *fn = texname_of(maptexalias[i].key, a, sizeof(a));
+        size_t L = strlen(fn);
+        if (L > 5 && !strcmp(fn + L - 5, "_face")) continue;          /* the PDA's card portraits */
+        uint32_t values = 0, now = 0;
+        int at = texture_slot(maptexalias[i].key, &values);
+        int ours = at >= 0 && host->read_guest(host->context, values + 4 * (uint32_t)at, &now, 4) &&
+                   now == maptexalias[i].replaced;
+        n += (size_t)snprintf(out + n, size - n, "%s%s %s %s", shown ? "; " : "", fn,
+                              ours ? "drawn as" : (at < 0 ? "not loaded; will draw as" : "drawn as the game's, NOT"),
+                              texname_of(maptexalias[i].other, b, sizeof(b)));
+        shown++;
+    }
+    for (unsigned i = 0; i < byname_wait_count && n + 80 < size; i++) {
+        char a[12], b[12];
+        n += (size_t)snprintf(out + n, size - n, "%s%s waiting (the game's not loaded) to draw as %s", shown ? "; " : "",
+                              texname_of(byname_wait[i].from, a, sizeof(a)), texname_of(byname_wait[i].to, b, sizeof(b)));
+        shown++;
+    }
+    if (!shown) snprintf(out, size, "no map texture asked for (%s draws the game's own)", who);
 }
 
 /* every frame: swap the sprites of textures now loaded, the frame each one
@@ -4214,6 +4293,12 @@ static void maptex_poll(double dt)
         host->log(host->context, line);
     }
     maptexalias_poll(dt);
+    if (extraction_later > 0 && (extraction_later -= dt) <= 0) {
+        char what[700], line[800];
+        maptexalias_report("template_allies_blackhawkextr", what, sizeof(what));
+        snprintf(line, sizeof(line), "extraction: 3 s after it spawned: %s", what);
+        host->log(host->context, line);
+    }
     maptemplate_poll(dt);
     any_captive_poll(dt);
     shop_poll(dt);
@@ -4230,9 +4315,13 @@ static void maptex_poll(double dt)
                 int now = maptexalias_set(p->from, p->to);
                 if (!now && byname_wait_count < BYNAME_WAIT_MAX)
                     byname_wait[byname_wait_count++] = (ByNameWait){p->from, p->to};
-                snprintf(line, sizeof(line), "map HUD art: %08X drawn by name as %08X: %s (loaded after %.1f s)",
-                         p->from, p->to, now ? "swapped" :
+            {
+                char a[12], b[12];
+                snprintf(line, sizeof(line), "map texture: %s drawn by name as %s, on every model and sprite "
+                         "drawing it: %s (loaded after %.1f s)",
+                         texname_of(p->from, a, sizeof(a)), texname_of(p->to, b, sizeof(b)), now ? "swapped" :
                          "the game's isn't loaded yet; swapped when it is", maptex_clock - p->since);
+            }
             }
         } else if (maptex_clock - p->since > 60.0) {
             uint32_t values = 0, tex = 0;
@@ -4266,6 +4355,8 @@ static int MERC_PLUGIN_CALL cmd_map_texture(void *ud, uint32_t L)
     if (!lua_arg_text(L, 1, from, sizeof(from)) || !lua_arg_text(L, 2, to, sizeof(to))) return 0;
     uint32_t want = hash_name(from), other = hash_name(to);
     if (!want || !other || maptex_pending_count == MAPTEX_PENDING_MAX) return 0;
+    texname_add(want, from);
+    texname_add(other, to);
     MercGuestCall c;
     uint32_t keep[2] = {other, 0};
     guest(TEXTURE_KEEP, 0, 2, keep, &c);
@@ -4537,6 +4628,8 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     mapsprite_restore();
     maptexalias_restore();
     byname_wait_count = 0;
+    maptexalias_again = 0;
+    extraction_later = 0;
     texreq_release();
     maptex_pending_count = 0;
     hq_mode_on = 0;               /* a new level has a new player */
