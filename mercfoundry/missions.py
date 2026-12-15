@@ -1363,6 +1363,101 @@ def _distlog_lua(doc, squad_members, zone_centre):
             f"  squads = {{ {', '.join(rows)} }} }}\n" + DISTLOG_LUA)
 
 
+DAMAGELOG_LUA = """
+function foundry_DamageLog()
+local d = tFoundryDmg
+d.hp, d.n, d.hits = {}, 0, {}
+foundry_Note('damage log: watching ' .. table.getn(d.who) .. ' (' .. d.names .. ')'
+             .. (d.after and (' until ' .. d.after .. ' ' .. d.kind) or ' to the end')
+             .. '; the game\\'s Lua sees health, not who fired: shots fired by one show as hits on the other side')
+foundry_DamageTick()
+end
+function foundry_DamageLook(final)
+local d = tFoundryDmg
+for i, a in ipairs(d.who) do
+if Utility_DoesActorExist(a) then
+local hp = Actor_GetHitPoints(a)
+local was = d.hp[a]
+if was and hp and hp < was then
+d.n = d.n + 1
+d.hits[a] = (d.hits[a] or 0) + 1
+if d.n <= 200 then
+foundry_Note('damage: ' .. a .. ' hit, health ' .. foundry_Tenths(was) .. ' -> ' .. foundry_Tenths(hp)
+             .. (hp <= 0 and ' (down)' or '') .. ' (by whom: not known)')
+end
+end
+d.hp[a] = hp
+end
+end
+end
+function foundry_DamageState(why)
+local d = tFoundryDmg
+if d.stopped then return end
+d.stopped = true
+foundry_DamageLook()
+foundry_Note('damage log: ' .. d.n .. ' hit(s) on the ' .. table.getn(d.who) .. ' watched, at ' .. why)
+for i, a in ipairs(d.who) do
+if Utility_DoesActorExist(a) then
+local alive = Actor_IsAlive(a)
+local hp, mx = Actor_GetHitPoints(a), Actor_GetMaxHitPoints and Actor_GetMaxHitPoints(a)
+local wpn = Actor_GetPrimaryEquipedItem and Actor_GetPrimaryEquipedItem(a)
+foundry_Note('damage log state: ' .. a .. ': faction ' .. tostring(Ai_GetFaction(a))
+             .. ', ' .. (alive and 'alive' or 'dead') .. ', health ' .. (hp and foundry_Tenths(hp) or '?')
+             .. (mx and (' of ' .. foundry_Tenths(mx)) or '')
+             .. ', weapon ' .. ((wpn and wpn ~= '') and tostring(wpn) or 'none')
+             .. ', command ' .. (tFoundryCmdOf[a] or 'none given by the contract')
+             .. (tFoundryCrouch[a] and ' (crouched)' or '')
+             .. ', hits ' .. (d.hits[a] or 0))
+else
+foundry_Note('damage log state: ' .. a .. ': not there (removed, or never came)')
+end
+end
+end
+function foundry_DamageTick()
+local d = tFoundryDmg
+if d.stopped then return end
+if bFoundryOver then foundry_DamageState('the contract\\'s end') return end
+if d.after then
+local o = tFoundryActive[d.after]
+if o and (d.kind == 'starts' or o.done) then foundry_DamageState(d.after .. ' ' .. d.kind) return end
+end
+foundry_DamageLook()
+Event_RelativeTimer('foundry_DamageTick', 'b', 0.5)
+end
+"""
+
+
+def _damagelog_lua(doc, squad_members):
+    """0.570: "damage_log": {"targets": [name or "encounter:squad", ...],
+    "until": "done:N" or "starts:N"}. Every half second, each hit (a fall in
+    health) on one of them, with the health before and after; at "until" (else
+    the contract's end) each one's faction, alive, health, weapon, the command
+    the contract last gave and its hits. The game's Lua has no event for who
+    fired: shots by one side show as hits on the other."""
+    dl = doc.get("damage_log")
+    if dl is None:
+        return "function foundry_DamageLog() end   -- no \"damage_log\"\nfunction foundry_DamageState() end\n"
+    what = "\"damage_log\""
+    if not isinstance(dl, dict):
+        raise ValueError(f"{what} is {{\"targets\": [name or \"encounter:squad\", ...], \"until\": \"done:N\"}}")
+    ts = dl.get("targets")
+    if not isinstance(ts, list) or not ts or not all(isinstance(t, str) and t for t in ts):
+        raise ValueError(f"{what}: \"targets\" is a list of names or \"encounter:squad\"")
+    names = [t for t in ts if ":" not in t]
+    squads = [t for t in ts if ":" in t]
+    after = ""
+    u = dl.get("until")
+    if u is not None:
+        m = re.fullmatch(r"(done|starts):(\d+)", str(u))
+        n = len(doc.get("objectives") or [])
+        if not m or not 1 <= int(m.group(2)) <= n:
+            raise ValueError(f"{what}: \"until\" is \"done:N\" or \"starts:N\", N an objective (1 to {n})")
+        after = f", after = 'foundry{m.group(2)}', kind = '{m.group(1)}'"
+    label = ", ".join(ts[:4]) + (" ..." if len(ts) > 4 else "")
+    return (f"tFoundryDmg = {{ who = {_roster_expr(names, squads, squad_members)}, names = {_lua_str(label)}{after} }}"
+            f"   -- 0.570: \"damage_log\"\n" + DAMAGELOG_LUA)
+
+
 def people_warnings(doc, squad_members):
     """0.471: the build's warnings about a contract's people: more of its own
     than "max_alive" (before any "clear"), and a "clear" of a squad a main
@@ -2317,6 +2412,15 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             row += f", act = '{act}', enc = {_lua_str(enc)}, squad = {_lua_str(sq)}"
         if wave:
             row += f", wave = {_lua_str(wave[1])}"
+        if o.get("stance") is not None:
+            # 0.570: "stance": "crouched" on a hold of named people: retail
+            # nw_allies3's inspectors (Ai_CommandDefault Wait, time, 'crouched'),
+            # set again when they wake; a later order or an escort ends it
+            if act != "hold" or str(o["stance"]).lower() != "crouched":
+                raise ValueError(f"{what}: \"stance\" is \"crouched\", on a \"hold\" order")
+            if not named:
+                raise ValueError(f"{what}: \"stance\" needs \"targets\" by name (not a squad)")
+            row += ", stance = 'crouched'"
         if act in ("move", "path"):
             if not o.get("to"):
                 raise ValueError(f"{what}: \"{act}\" needs \"to\" (a point set letter, or a path's name)")
@@ -2477,7 +2581,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
-    alive_lua = _alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
+    alive_lua = (_alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
+                 + _damagelog_lua(doc, squad_members))
     action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
                                                            squad_members, later_cbs, delay_of))
     later_lua_near = []
@@ -2798,6 +2903,7 @@ foundry_WatchNear(nil)
 foundry_SetupFail()
 foundry_CountAlive()      -- 0.471: "max_alive"
 foundry_DistLog()         -- 0.514: "distance_log"
+foundry_DamageLog()       -- 0.570: "damage_log"
 foundry_RosterStart()     -- 0.517: squads read as the mission runs
 foundry_PathCheck('start') -- 0.521: the contract's paths, as the game finds them
 Event_RelativeTimer('foundry_PathCheckLater', 'b', 10.0)
@@ -3024,7 +3130,7 @@ end
 o.given = true
 if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- not there yet
 -- 0.534: a new order ends their pacing (follow) and their path's speed control
-if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil foundry_RideOff(a, o.act) end end
+if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil foundry_RideOff(a, o.act) foundry_CrouchOff(a, 'order ' .. o.act) end end
 foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. o.squad)
 if o.enc then tFoundryLastOrder[o.enc .. ':' .. o.squad] = o.act .. (o.to and (' ' .. o.to) or '') end   -- 0.522: for the distance log
 -- 0.394: "faction": its members change sides first (retail's Ai_SetFaction), so
@@ -3059,7 +3165,9 @@ else
 for j, a in ipairs(o.members) do
 if Utility_DoesActorExist(a) then
 foundry_OrderEnds(a, o.act)
-if o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
+tFoundryCmdOf[a] = o.act .. (o.to and (' ' .. o.to) or '') .. (o.stance and (' ' .. o.stance) or '')
+if o.act == 'hold' and o.stance == 'crouched' then foundry_Crouch(a)
+elseif o.act == 'hold' then Ai_CommandQueue(a, 'Wait', 'hiPri')
 -- a vehicle takes it itself, its crew driving or flying (retail's convoys and helicopters)
 elseif o.act == 'path' and o.oneway then
 -- 0.498: from the path's nearest node, as retail's drive-ins (SpawnVeh, APCDrop)
@@ -4022,6 +4130,7 @@ o.down = 0
 tFoundryActive[o.name] = o
 if o.skip then foundry_Note(o.name .. ' skipped') foundry_Done(o) return end
 foundry_Note((o.bonus and 'bonus ' or '') .. o.name .. ' (' .. o.kind .. ') starts')
+foundry_DamageAt(o.name, 'starts')
 -- its targets arrive with a later layer (a "waves" entry, loaded at this
 -- very moment, perhaps): wired up once they're there (foundry_WavesUp)
 local sWave = o.targets and foundry_WaitsFor(o.targets)
@@ -4186,6 +4295,8 @@ tFoundryWatch[Utility_GetActorAsInt(a)] = o
 -- 0.425: their earlier orders (board, exit) cleared first, as the "follow"
 -- order does (0.396): a low-priority default waited behind them
 if Utility_DoesActorExist(a) then
+foundry_CrouchOff(a, 'escort ' .. o.name)
+tFoundryCmdOf[a] = 'escort (Follow player0)'
 Ai_CommandClearAll(a)
 Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')
 -- 0.534: they keep up (no "catch_up" given)
@@ -4500,6 +4611,45 @@ function foundry_RideAdd(a, o)
 tFoundryRide[a] = {{ seat = o.seat, expect = o.vexpect }}
 foundry_Note('board: ' .. a .. ' rides with the player (boards whatever the player drives)')
 if not bFoundryRideTick then bFoundryRideTick = true Event_RelativeTimer('foundry_RideTick', 'b', 1.0) end
+end
+-- 0.570: a crouched hold (Gaza's sw_allies21 hostages): retail nw_allies3's
+-- inspectors, Ai_CommandDefault Wait 10 min 'crouched' medPri, set again each
+-- time they wake (Event_ActorIsDormant, rescue_InspectorCower); a later order
+-- or an escort ends it
+tFoundryCrouch = tFoundryCrouch or {{}}
+tFoundryCmdOf = tFoundryCmdOf or {{}}
+function foundry_Crouch(a)
+tFoundryCrouch[a] = true
+Ai_CommandClearAll(a)
+Ai_CommandDefault(a, 'Wait', 600, 'crouched', 'medPri')
+foundry_Note('hold: ' .. a .. ' crouched (Wait default)')
+Event_ActorIsDormant('foundry_CrouchWake', 'b', a, not Actor_IsDormant(a))
+end
+function foundry_CrouchWake(actor)
+local I = Utility_GetActorAsInt
+for a, on in pairs(tFoundryCrouch) do
+if on and I(a) == I(actor) and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+local dormant = Actor_IsDormant(a)
+if not dormant then
+Ai_CommandDefault(a, 'Wait', 600, 'crouched', 'medPri')
+local n = (tFoundryCrouch.woke or 0) + 1
+tFoundryCrouch.woke = n
+if n <= 20 then foundry_Note('hold: ' .. a .. ' awake, crouched again (Wait default)') end
+end
+Event_ActorIsDormant('foundry_CrouchWake', 'b', a, not dormant)
+end
+end
+end
+function foundry_DamageAt(name, kind)
+local d = tFoundryDmg
+if d and d.after == name and d.kind == kind and d.hp then foundry_DamageState(name .. ' ' .. kind) end
+end
+function foundry_CrouchOff(a, why)
+if a ~= 'woke' and tFoundryCrouch[a] then
+tFoundryCrouch[a] = nil
+if Utility_DoesActorExist(a) then Ai_CommandDefault(a, 'Wait', 'loPri') end
+foundry_Note('hold: ' .. a .. ' no longer crouched (' .. why .. ')')
+end
 end
 function foundry_RideOff(a, act)
 if tFoundryRide[a] and act ~= 'board' then
@@ -5285,6 +5435,7 @@ end
 function foundry_Done(o)
 o.done = true
 foundry_Note(o.name .. ' done')
+foundry_DamageAt(o.name, 'done')      -- 0.570: "damage_log" "until", at that moment
 foundry_EndFail(o.name)
 local sMsg, iIdx = foundry_Kind(o)
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'CMPL', vIdx = iIdx, sObjective = o.name }}

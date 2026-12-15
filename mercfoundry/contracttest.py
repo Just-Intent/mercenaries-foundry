@@ -586,7 +586,10 @@ class ContractGame(Game):
                 LuaTable({i: Handle(w) for i, w in enumerate(sorted(
                     w for w, x in G.riding.items() if x == _s(v)
                     and truthy({"driver": d, "gunner": g}.get(G.seats.get(w, "passenger"), p))), 1)}),),
-            "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else 100.0,),
+            "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else G.hp.get(_s(a), 100.0),),
+            # 0.570: awake (retail's cower re-arms on waking); no weapon unless given one
+            "Actor_IsDormant": lambda *_: (False,),
+            "Actor_GetPrimaryEquipedItem": lambda a=None, *_: (G.weapons.get(_s(a)),),
             "Actor_GetMaxHitPoints": lambda *_: (100.0,),
             "Actor_IsDetectedByFaction": lambda a=None, f=None, *_: (_s(f) in G.detected,),
             "Boundary_GetEnclosingBoundaries": zones_of,
@@ -832,6 +835,8 @@ class ContractGame(Game):
     WENT_BACK = False
     PLAYER_CAR = "sim_player_car"   # 0.550: the stand-in player's own car (someone rides with them)
     on_foot = False                 # 0.568: the player out of it (at a hold's zone)
+    hp = {}                         # 0.570: health below 100 (a test's hits)
+    weapons = {}                    # 0.570: who carries what (Actor_GetPrimaryEquipedItem)
 
     def where(self, a):
         """0.522: where an actor is: moved by the sim, else where it's placed."""

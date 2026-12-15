@@ -579,6 +579,39 @@ class ContractTestTests(unittest.TestCase):
         notes = " | ".join(g2.notes)
         self.assertIn("m, out of the zone -- FLAGGED (over 6 m, out of the zone)", notes)
 
+    def test_a_crouched_hold_and_the_damage_log(self):
+        # 0.570 (Gaza's sw_allies21 hostages): held crouched (retail's cower),
+        # ended by the escort; every hit on them logged, then their state
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "escort", "text": "Out", "targets": ["doc"], "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["doc"], "do": "hold", "stance": "crouched"}],
+               "damage_log": {"targets": ["doc", "tank1"], "until": "done:1"}}
+        scripts, world = build(doc)
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("stance = 'crouched'", src)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        g.hp["tank1"] = 60.0
+        g.advance(1)
+        self.assertFalse(ct.play(g), g.notes[-4:])
+        notes = " | ".join(g.notes)
+        self.assertIn("hold: doc crouched (Wait default)", notes)
+        self.assertIn("damage log: watching 2 (doc, tank1) until foundry1 done", notes)
+        self.assertIn("damage: tank1 hit, health 100 -> 60 (by whom: not known)", notes)
+        self.assertNotIn("damage: doc", notes)
+        self.assertIn("damage log: 1 hit(s) on the 2 watched, at foundry1 done", notes)
+        self.assertRegex(notes, r"damage log state: doc: faction \S+, alive, health 100 of 100, weapon none, "
+                                r"command hold crouched \(crouched\), hits 0")
+        self.assertIn("hold: doc no longer crouched (escort foundry2)", notes)
+        self.assertIn("Ai_CommandDefault(a, 'Wait', 600, 'crouched', 'medPri')", src)   # retail's cower
+
+    def test_a_stance_needs_a_hold_of_named_people(self):
+        for o in ({"when": "start", "targets": ["doc"], "do": "move", "to": "A", "stance": "crouched"},
+                  {"when": "start", "targets": ["doc"], "do": "hold", "stance": "prone"}):
+            with self.assertRaises(ValueError):
+                build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}], "orders": [o]})
+
     def test_a_driverless_follower_gets_its_crew_back_in(self):
         # 0.565 (Gaza's sw_sk21 truck 2): its civilian driver stood behind it; the
         # follow seats him (Operate 'driver'); with nobody by it, a problem
