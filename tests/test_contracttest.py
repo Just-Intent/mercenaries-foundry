@@ -2029,6 +2029,36 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(rep.problems, [])
         self.assertNotIn("skipped", " | ".join(rep.notes))
 
+    def test_contract_guard_keeps_ambient_strikes_off_its_people(self):
+        """0.584 (Gaza's sw_china22: a map airstrike killed the courier the
+        player was after): Foundry_ContractGuard(x, z, r) names the nearest
+        live actor the contract needs within r m, nil once it is over."""
+        doc = {"objectives": [{"type": "destroy", "text": "Kill", "targets": ["tank1"]},
+                              {"type": "deliver", "text": "Drive", "vehicle": "van", "zone": "lz"}],
+               "fail": [{"type": "dies", "targets": ["doc"]}],
+               "orders": [{"when": "start", "targets": ["tank2"], "do": "hold"}]}
+        scripts, world = build(doc)
+        world.actors |= {"van"}
+        src = scripts[name_hash("sw_sk30")]
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("tFoundryGuard = { 'tank1', 'van', 'doc', 'tank2' }", src)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        guard = g.mission.globals["Foundry_ContractGuard"]
+        for a, at in {"tank1": (500.0, 0.0, 0.0), "van": (900.0, 0.0, 900.0),
+                      "doc": (100.0, 0.0, 30.0), "tank2": (-900.0, 0.0, 0.0)}.items():
+            g.positions[a] = at
+        def ask(x, z, r=70.0):
+            got = guard(x, z, r)
+            got = got if isinstance(got, (list, tuple)) else (got,)
+            return got[0], (round(float(got[1])) if len(got) > 1 and got[1] is not None else None)
+        self.assertEqual(ask(100.0, 0.0), ("doc", 30))
+        self.assertEqual(ask(300.0, 300.0), (None, None))
+        g.dead.add("doc")
+        self.assertEqual(ask(100.0, 0.0), (None, None))        # the dead aren't guarded
+        self.assertEqual(ask(480.0, 0.0), ("tank1", 20))
+
     def test_timed_legs_logged_and_driven_briskly(self):
         """0.583 (Gaza's Lifeline): a timer from one deliver to the next logs
         its leg made (with time spare) or missed (how far the truck still was);

@@ -2715,6 +2715,33 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             row += f", lose = 'foundry{n}'"
         fails.append(f"{{ {row} }}")
     fail_table = ",\n".join("  " + r for r in fails)
+    # 0.584 (Gaza's sw_china22: a map ambient airstrike killed the courier the
+    # player was after): who the contract needs alive, for a map script to keep
+    # its ambient strikes off (Foundry_ContractGuard): objectives' and fail
+    # conditions' targets and vehicles, and those orders move or board
+    guard = []
+    def _guard_add(item):
+        if not isinstance(item, dict):
+            return
+        for key in ("targets", "vehicles"):
+            for t in item.get(key) or []:
+                if isinstance(t, str) and t not in guard and re.fullmatch(r"[A-Za-z0-9_\-]+", t):
+                    guard.append(t)
+        for key in ("vehicle",):
+            t = item.get(key)
+            if isinstance(t, str) and t not in guard and t != "player" and re.fullmatch(r"[A-Za-z0-9_\-]+", t):
+                guard.append(t)
+        sq = item.get("squad")
+        if isinstance(sq, str) and sq:
+            try:
+                for t in squad_members(sq):
+                    if t not in guard:
+                        guard.append(t)
+            except (ValueError, KeyError, TypeError):
+                pass
+    for item in list(objs) + list(doc.get("fail") or []) + list(doc.get("orders") or []):
+        _guard_add(item)
+    guard_table = ", ".join(_lua_str(t) for t in guard[:400])
     # 0.579 (The Crossroads): who's watched to be "stopped" (an escapes target,
     # a verify target): killed or subdued, logged where, how far from the
     # zone they ran for, on foot or aboard what; the contract's vehicles named
@@ -3248,6 +3275,24 @@ tFoundryBonus = {{         -- bonus objectives, shown at the start or on their "
 }}
 tFoundryStops = {{ {stop_table} }}     -- 0.579: watched for "stopped:" (escapes, verify targets)
 tFoundryStopVeh = {{ {veh_table} }}    -- (the contract's vehicles: what one's aboard)
+-- 0.584: who the contract needs alive; a map script asks Foundry_ContractGuard(x, z, r)
+-- before an ambient strike there (Gaza's: a strike killed sw_china22's courier)
+tFoundryGuard = {{ {guard_table} }}
+function Foundry_ContractGuard(x, z, r)
+if bFoundryOver then return nil end
+local best, bestD = nil, nil
+for i, a in ipairs(tFoundryGuard) do
+if Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+local ax, ay, az = Actor_GetPosition(a)
+if ax then
+local d2 = (ax - x) * (ax - x) + (az - z) * (az - z)
+if d2 < r * r and (not bestD or d2 < bestD) then best = a bestD = d2 end
+end
+end
+end
+if best then return best, foundry_Root(bestD) end
+return nil
+end
 tFoundryFail = {{          -- the mission fails if one happens (until its objective is done)
 {fail_table}
 }}

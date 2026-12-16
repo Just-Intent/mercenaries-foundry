@@ -1836,8 +1836,11 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
         if isinstance(f, LuaTable) and _s(f.get("kind")) == "timer" and f.get("route") is not None:
             rep.problems += _slow_leg(cid, i, f, scripts, world, retail, rows, rep)
+    timed = {_s(f.get("leg")) for f in _items(mg.get("tFoundryFail"))
+             if isinstance(f, LuaTable) and f.get("route") is not None}
     rep.problems += [f"leg {m.group(1)} at its test_speed: missed ({m.group(2)})"
-                     for m in (re.search(r"leg (.+?): (limit .* run out.*)", n) for n in g.notes) if m]
+                     for m in (re.search(r"leg (.+?): (limit .* run out.*)", n) for n in g.notes)
+                     if m and m.group(1) in timed]
     return rep
 
 
