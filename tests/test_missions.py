@@ -159,7 +159,7 @@ class MissionTests(unittest.TestCase):
                       "zone = 'lz', x = 1.00, y = 2.00, z = 3.00, lost = 'sw.allies11.obj.foundry1.lost', pace = 'match' }", lua)
         self.assertIn("Ai_CommandDefault(a, 'Follow', 'player0', 'medPri')", lua)
         self.assertIn("{ kind = 'dies', reason = 'sw.allies11.fail.foundry1', cb = 'foundry_Failed1', targets = { 'Doc' } }", lua)
-        self.assertIn("{ kind = 'timer', reason = 'sw.allies11.fail.foundry2', cb = 'foundry_Failed2', seconds = 300, untilObj = 'foundry1' }", lua)
+        self.assertIn("{ kind = 'timer', reason = 'sw.allies11.fail.foundry2', cb = 'foundry_Failed2', seconds = 300, leg = 'start->done:1', untilObj = 'foundry1' }", lua)
         self.assertIn("{ kind = 'leave', reason = 'sw.allies11.fail.foundry3', cb = 'foundry_Failed3', zone = 'valley' }", lua)
         self.assertIn("Utility_LoadUtilityScript('hud')", lua)
         self.assertIn("HUD_AddTrayDisplay{ { DisplayClock = true", lua)
@@ -655,7 +655,7 @@ class MissionTests(unittest.TestCase):
                         {"type": "leave", "zone": "base", "from": "zone:base"},
                         {"type": "spotted", "faction": "sk", "from": "start"}]}
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: [])
-        self.assertIn("seconds = 120, from = 'starts', after = 'foundry2' }", lua)
+        self.assertIn("seconds = 120, leg = 'starts:2->end', from = 'starts', after = 'foundry2' }", lua)
         self.assertIn("zone = 'base', from = 'zone', fzone = 'base' }", lua)
         self.assertIn("cb = 'foundry_Failed3', faction = 'sk' }", lua)          # "start" is the default
         self.assertIn("if not f.from then foundry_ArmFail(f)", lua)

@@ -916,6 +916,7 @@ class ContractGame(Game):
     # its first 10 s: the take-off) the nearest each came to another aircraft
     # or the player, and its lowest height over the ground (GROUND_Y), are kept.
     AIR_FLY = False
+    LEG_SLOW = {}                 # 0.583: {fail condition k: slower by} (a timed leg's half-speed run)
     AIR_TOP, AIR_ACCEL, GROUND_Y = 40.0, 8.0, 0.0
 
     def is_aircraft(self, v):
@@ -1288,6 +1289,7 @@ def _act(g, o):
                 g.get_out(t)
             g.enter(t, zone)
     elif kind == "deliver":
+        _drive_leg(g, o)
         if targets:       # 0.538: several vehicles: the live ones, the first "need" of them
             for t in live[:int(o.get("need") or len(live))]:
                 g.enter(t, zone)
@@ -1461,6 +1463,28 @@ def _held_moments(g):
             if f"{_s(r.get('aw'))}:{_s(r.get('an'))}" not in done:
                 held.add((_s(r.get("when")), _s(r.get("after"))))
     return held
+
+
+def _drive_leg(g, o):
+    """0.583 (Lifeline): a deliver a timer with "route_m" times takes the
+    route at its "test_speed" (g.LEG_SLOW[k]: that leg slower by so much)."""
+    if truthy(o.get("legDriven")):
+        return
+    fails = _tbl(g.mission_globals().get("tFoundryFail"))
+    for k, f in enumerate(_items(fails) if fails else [], 1):
+        if not isinstance(f, LuaTable) or _s(f.get("kind")) != "timer" or f.get("route") is None:
+            continue
+        if _s(f.get("untilObj")) != _s(o.get("name")) or not truthy(f.get("armed")) or truthy(f.get("off")):
+            continue
+        o.set("legDriven", True)
+        slow = g.LEG_SLOW.get(k, 1.0)
+        secs = float(f.get("route")) / float(f.get("tspeed")) * slow
+        # timed from the leg's start (its clock): the sim's own steps since aren't the drive
+        spent = g.time - float(f.get("t0")) if f.get("t0") is not None else 0.0
+        g.notes.append(f"[sim] leg {_s(f.get('leg'))}: {float(f.get('route')):g} m at "
+                       f"{float(f.get('tspeed')) / slow:g} m/s, {secs:.0f} s from its start ({spent:.0f} s gone)")
+        g.advance(max(0.5, secs - spent))
+        return
 
 
 def _active(g):
@@ -1810,7 +1834,31 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     # each fail condition on a run of its own
     for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
+        if isinstance(f, LuaTable) and _s(f.get("kind")) == "timer" and f.get("route") is not None:
+            rep.problems += _slow_leg(cid, i, f, scripts, world, retail, rows, rep)
+    rep.problems += [f"leg {m.group(1)} at its test_speed: missed ({m.group(2)})"
+                     for m in (re.search(r"leg (.+?): (limit .* run out.*)", n) for n in g.notes) if m]
     return rep
+
+
+def _slow_leg(cid, i, f, scripts, world, retail, rows, rep):
+    """0.583 (Lifeline): a timed leg driven at half its test_speed must be
+    missed; made, its clock isn't brisk."""
+    g = _new_game(scripts, world, retail)
+    g.LEG_SLOW = {i: 2.0}
+    if start(g, cid, rows):
+        return []
+    g.advance(5.0)
+    play(g)
+    leg = _s(f.get("leg"))
+    route, speed, secs = float(f.get("route")), float(f.get("tspeed")), float(f.get("seconds"))
+    if not any(f"leg {leg}: limit" in n and "run out" in n for n in g.notes):
+        made = [n.split(": ", 1)[-1] for n in g.notes if f"leg {leg}: limit" in n]
+        return [f"leg {leg}: made at half its test_speed ({route:g} m at {speed / 2:g} m/s, "
+                f"{2 * route / speed:.0f} s, limit {secs:g} s): not brisk"
+                + (f" [{made[0]}]" if made else " (never timed: its deliver never came at half speed)")]
+    rep.notes.append(f"leg {leg}: at {speed:g} m/s {route / speed:.0f} s of {secs:g} s; missed at half speed")
+    return []
 
 
 def _stalled_drops(g):

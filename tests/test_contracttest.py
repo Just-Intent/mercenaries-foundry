@@ -2029,6 +2029,48 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(rep.problems, [])
         self.assertNotIn("skipped", " | ".join(rep.notes))
 
+    def test_timed_legs_logged_and_driven_briskly(self):
+        """0.583 (Gaza's Lifeline): a timer from one deliver to the next logs
+        its leg made (with time spare) or missed (how far the truck still was);
+        test-contracts drives a leg with "route_m" at its "test_speed" (it must
+        be made) and at half (it must be missed)."""
+        def doc(seconds, legs=True):
+            fail = {"type": "timer", "seconds": seconds, "from": "done:1", "until": "done:2"}
+            if legs:
+                fail.update({"leg": "Gate->Shati", "route_m": 1000, "test_speed": 20})
+            return {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                                   {"type": "deliver", "text": "Drive", "vehicle": "van", "zone": "lz2"}],
+                    "fail": [fail]}
+        def run(d):
+            scripts, world = build(d)
+            world.actors |= {"van"}
+            world.zones |= {"lz2"}
+            self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
+            return ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        # 1000 m at 20 m/s: 50 s; at half, 100 s. A 75 s limit is brisk
+        rep = run(doc(75))
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("leg Gate->Shati: on, limit 75 s, van ", steps)
+        self.assertRegex(steps, r"leg Gate->Shati: limit 75 s, made in 5\d(\.\d)? s \(2\d(\.\d)? s spare\)")
+        self.assertIn("leg Gate->Shati: at 20 m/s 50 s of 75 s; missed at half speed", " | ".join(rep.notes))
+        # 120 s: made at half speed too, not brisk
+        rep = run(doc(120))
+        self.assertTrue(any("leg Gate->Shati: made at half its test_speed" in p and "not brisk" in p
+                            for p in rep.problems), rep.problems)
+        # 40 s: missed at full speed, with how far the van still was
+        rep = run(doc(40))
+        self.assertTrue(any(p.startswith("leg Gate->Shati at its test_speed: missed (limit 40 s run out, van still ")
+                            for p in rep.problems), rep.problems)
+        # no "leg": named from its moments, logged all the same
+        scripts, world = build(doc(75, legs=False))
+        self.assertIn("leg = 'done:1->done:2'", scripts[name_hash("sw_sk30")])
+        for bad in ({"route_m": 1000}, {"route_m": 0, "test_speed": 20}, {"leg": ""}):
+            d = doc(75, legs=False)
+            d["fail"][0].update(bad)
+            with self.assertRaises(ValueError):
+                build(d)
+
     def test_mails_and_popups_in_mid_contract(self):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
                "actions": [{"when": "start", "do": "mail", "subject": "Change of plan", "body": "Go north."},

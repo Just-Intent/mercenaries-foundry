@@ -2625,6 +2625,31 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if seconds <= 0:
                 raise ValueError(f"fail condition {k}: a timer needs \"seconds\"")
             row += f", seconds = {seconds:g}"
+            # 0.583 (Gaza's Lifeline): each leg's time logged, made or missed,
+            # with what was left; "route_m" / "test_speed" let test-contracts
+            # drive the leg at that pace (it must be made) and at half (missed)
+            label = c.get("leg")
+            if label is not None and (not isinstance(label, str) or not label.strip()):
+                raise ValueError(f"fail condition {k}: \"leg\" is the leg's name, e.g. \"Gate->Shati\"")
+            label = label or f"{c.get('from') or 'start'}->{c.get('until') or 'end'}"
+            row += f", leg = {_lua_str(label)}"
+            rm, ts = c.get("route_m"), c.get("test_speed")
+            if (rm is None) != (ts is None):
+                raise ValueError(f"fail condition {k}: \"route_m\" and \"test_speed\" go together")
+            if rm is not None:
+                for key, v in (("route_m", rm), ("test_speed", ts)):
+                    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+                        raise ValueError(f"fail condition {k}: \"{key}\" is a number over 0")
+                if not c.get("until"):
+                    raise ValueError(f"fail condition {k}: \"route_m\" needs the leg\'s \"until\" (the deliver it times)")
+                row += f", route = {float(rm):g}, tspeed = {float(ts):g}"
+            mu = re.fullmatch(r"done:(\d+)", str(c.get("until") or ""))
+            if mu and 1 <= int(mu.group(1)) <= len(objs):
+                lo = objs[int(mu.group(1)) - 1]
+                veh = lo.get("vehicle") or (lo.get("vehicles") or [None])[0]
+                if lo.get("type") == "deliver" and veh and lo.get("zone") and zone_centre:
+                    at = zone_centre(lo["zone"])
+                    row += f", lveh = {_lua_str(veh)}, lzone = {_lua_str(lo['zone'])}, lx = {at[0]:.1f}, lz = {at[2]:.1f}"
         elif kind == "casualties":
             # 0.440: so many of some kinds killed, however they die (retail's nw_allies2 civilians)
             kinds = c.get("kinds")
@@ -4240,6 +4265,7 @@ local sWave = f.targets and foundry_WaitsFor(f.targets)
 if sWave then f.waitFor = sWave foundry_Note('fail condition ' .. f.kind .. ' waits for ' .. sWave) return end
 f.armed = true
 foundry_Note('fail condition on: ' .. f.kind)
+if f.kind == 'timer' then foundry_LegOn(f) end
 if f.kind == 'dies' then
 for j, a in ipairs(f.targets) do
 -- 0.573: never in place of an objective watching them (foundry_Died looks at
@@ -4474,9 +4500,48 @@ end
 end
 end
 end
+-- 0.583: a timed leg (Lifeline): its clock from when it began, made with
+-- so much to spare, or missed with the vehicle so far (straight line) from its zone
+function foundry_LegOn(f)
+f.t0 = Mission_GetTime()
+if f.lveh and Utility_DoesActorExist(f.lveh) then
+local x, y, z = Actor_GetPosition(f.lveh)
+f.sx = x f.sz = z
+end
+foundry_Note('leg ' .. f.leg .. ': on, limit ' .. foundry_Tenths(f.seconds) .. ' s'
+             .. (f.lveh and (', ' .. f.lveh .. ' ' .. foundry_Tenths(foundry_LegLeft(f) or 0) .. ' m (straight line) from ' .. f.lzone) or ''))
+end
+function foundry_LegLeft(f)
+if not f.lveh or not Utility_DoesActorExist(f.lveh) then return nil end
+local x, y, z = Actor_GetPosition(f.lveh)
+return foundry_Root((x - f.lx) * (x - f.lx) + (z - f.lz) * (z - f.lz))
+end
+function foundry_LegMade(f)
+local t = Mission_GetTime() - (f.t0 or Mission_GetTime())
+foundry_Note('leg ' .. f.leg .. ': limit ' .. foundry_Tenths(f.seconds) .. ' s, made in ' .. foundry_Tenths(t)
+             .. ' s (' .. foundry_Tenths(f.seconds - t) .. ' s spare)')
+end
+function foundry_LegMissed(f)
+local left = foundry_LegLeft(f)
+local s = 'leg ' .. f.leg .. ': limit ' .. foundry_Tenths(f.seconds) .. ' s run out'
+if left then
+s = s .. ', ' .. f.lveh .. ' still ' .. foundry_Tenths(left) .. ' m (straight line) from ' .. f.lzone
+if f.sx then
+local x, y, z = Actor_GetPosition(f.lveh)
+local gone = foundry_Root((x - f.sx) * (x - f.sx) + (z - f.sz) * (z - f.sz))
+local from = foundry_Root((f.sx - f.lx) * (f.sx - f.lx) + (f.sz - f.lz) * (f.sz - f.lz))
+local made = from - left
+if made > 1 and f.seconds > 0 then
+s = s .. '; missed by about ' .. foundry_Tenths(left * f.seconds / made) .. ' s at its pace so far ('
+      .. foundry_Tenths(made / f.seconds) .. ' m/s closing, ' .. foundry_Tenths(gone) .. ' m from its start)'
+else s = s .. '; it got no closer' end
+end
+elseif f.lveh then s = s .. ', ' .. f.lveh .. ' not in the world' end
+foundry_Note(s)
+end
 function foundry_TimeUp(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT then return end
-if tFoundryTimer and not tFoundryTimer.off then foundry_FailCond(tFoundryTimer) end
+if tFoundryTimer and not tFoundryTimer.off then foundry_LegMissed(tFoundryTimer) foundry_FailCond(tFoundryTimer) end
 end
 function foundry_Left(playerActor, boundaryName)
 for i, f in ipairs(tFoundryFail) do
@@ -4487,6 +4552,7 @@ end
 function foundry_EndFail(sName)
 for i, f in ipairs(tFoundryFail) do
 if f.untilObj == sName then
+if f.kind == 'timer' and f.armed and not f.off then foundry_LegMade(f) end
 f.off = true
 if f == tFoundryTimer then foundry_StopTimer() end
 end
