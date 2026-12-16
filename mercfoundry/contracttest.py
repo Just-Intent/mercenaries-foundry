@@ -634,7 +634,7 @@ class ContractGame(Game):
             "Ai_GetFaction": lambda a=None, *_: (G.factions.get(_s(a), "civ"),),
             "Utility_GetDistantSpawnPointOnPath": lambda path=None, x=0.0, y=0.0, z=0.0, d=0.0, *_: (
                 () if G.DRIVE_IN_NO_POINT else (True, float(x) + float(d), float(y), float(z), 90.0)),
-            "Actor_GetPosition": lambda a=None, *_: G.positions.get(_s(a), (0.0, 0.0, 0.0)),
+            "Actor_GetPosition": lambda a=None, *_: G.where(_s(a)),
             # 0.507: put somewhere (a reporter on his post)
             "Actor_SetPosition": lambda a=None, x=0.0, y=0.0, z=0.0, *_: (G.positions.__setitem__(_s(a), (float(x), float(y), float(z))), ())[1],
             # 0.578: the drive model's speed (0 without it, as before)
@@ -668,8 +668,8 @@ class ContractGame(Game):
             # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z
             # 0.512: a point behind the player (toward -z), the ground at 0
             "Utility_GetPointBehindPlayer": lambda d=0.0, h=0.0, *_: (
-                G.positions.get("player0", (0.0, 0.0, 0.0))[0], G.positions.get("player0", (0.0, 0.0, 0.0))[1] + float(h or 0),
-                G.positions.get("player0", (0.0, 0.0, 0.0))[2] - float(d or 0)),
+                G.where("player0")[0], G.where("player0")[1] + float(h or 0),
+                G.where("player0")[2] - float(d or 0)),
             "Utility_GetTerrainHeightAtXZ": lambda *_: (float(G.GROUND_Y),),
             "Foundry_RemoveUnseen": lambda a=None, *r: rec("Foundry_RemoveUnseen", _s(a), *r) or (True,),
             # 0.517: squads gain men as it runs
@@ -878,17 +878,17 @@ class ContractGame(Game):
 
     def drive_step(self, dt):
         import math
-        px, _, pz = self.positions.get("player0", (0.0, 0.0, 0.0))
+        px, _, pz = self.where("player0")
         for v in list(self.drive_default):
             if v in self.dead or v in self.removed:
                 continue
             mode = self.drive_cmd.get(v) or self.drive_default.get(v)
-            x, y, z = self.positions.get(v, (0.0, 0.0, 0.0))
+            x, y, z = self.where(v)
             s = self.speeds.get(v, 0.0)
             h = self.heading.get(v)
             want = 0.0
             if mode and v not in self.anchored:
-                tx, _, tz = self.positions.get(mode[1], (0.0, 0.0, 0.0))
+                tx, _, tz = self.where(mode[1])
                 d = math.hypot(tx - x, tz - z)
                 if d > mode[3]:
                     want = self.DRIVE_TOP * mode[2]
@@ -941,7 +941,7 @@ class ContractGame(Game):
                 # to its path's end (a oneway path order's "pend", as the script has it)
                 end = self.path_ends().get(_s(args[2]) or "")
                 if end:
-                    y = self.positions.get(v, (0.0, 0.0, 0.0))[1]
+                    y = self.where(v)[1]
                     self.air_cmd[v] = ("point", (end[0], max(y, self.GROUND_Y + 40.0), end[1]), 5.0)
         elif name == "Ai_CommandClearAll":
             self.air_cmd.pop(v, None)
@@ -959,8 +959,8 @@ class ContractGame(Game):
         flying = [v for v in self.air_cmd if v not in self.dead and v not in self.removed]
         for v in flying:
             mode = self.air_cmd[v]
-            x, y, z = self.positions.get(v, (0.0, 0.0, 0.0))
-            tx, ty, tz = mode[1] if mode[0] == "point" else self.positions.get(mode[1], (0.0, 0.0, 0.0))
+            x, y, z = self.where(v)
+            tx, ty, tz = mode[1] if mode[0] == "point" else self.where(mode[1])
             if mode[0] == "attack":
                 ty = y
             dx, dy, dz = tx - x, ty - y, tz - z
@@ -987,7 +987,7 @@ class ContractGame(Game):
             if agl < self.air_low.get(v, (1e9,))[0]:
                 self.air_low[v] = (agl, round(self.time, 1))
             for u in up[i + 1:] + ["player0"]:
-                ux, uy, uz = self.positions.get(u, (0.0, 0.0, 0.0))
+                ux, uy, uz = self.where(u)
                 d = math.sqrt((ux - x) ** 2 + (uy - y) ** 2 + (uz - z) ** 2)
                 key = (v, u)
                 if d < self.air_close.get(key, (1e9,))[0]:
@@ -1076,7 +1076,7 @@ class ContractGame(Game):
                     self.going_back.add(t)
                     self.notes.append(f"[sim] {t} turns back toward where it was held")
                 if t in self.going_back:
-                    x = self.positions.get(t, (0.0, 0.0, 0.0))[0]
+                    x = self.where(t)[0]
                     self.positions[t] = (max(x - 6.0, 0.0), 0.0, 0.0)   # running home
                 else:
                     self.positions[t] = (max(px - 3.0 - n, 0.0), 0.0, 0.0)
@@ -1157,7 +1157,7 @@ class ContractGame(Game):
 
             def back():
                 self.going_back.discard(who)
-                px = self.positions.get("player0", (0.0, 0.0, 0.0))[0]
+                px = self.where("player0")[0]
                 self.positions[who] = (px - 2.0, 0.0, 0.0)
             at(self.AI_MOVE_SECONDS, back)
         elif cmd == "movetoactor" and len(args) > 2 and _s(args[2]).lower() == "player0" and self.ESCORT_FAR:
@@ -1231,7 +1231,7 @@ class ContractGame(Game):
         if who in self.riding:          # 0.518: a seated crewman gets out by the vehicle
             v = self.riding.pop(who)
             self.seats.pop(who, None)
-            self.positions[who] = self.positions.get(v, (0.0, 0.0, 0.0))
+            self.positions[who] = self.where(v)
         if who in self.passengers:
             self.passengers.discard(who)
             self.pulses.append(("out", who))
@@ -1299,7 +1299,7 @@ def _act(g, o):
             if truthy(o.get("landed")):
                 # 0.547: "landed" (0.539): the player sets the aircraft down in
                 # the zone (on the ground, or the zone's own height), still
-                x, _y, z = g.positions.get(v, (0.0, 0.0, 0.0))
+                x, _y, z = g.where(v)
                 if o.get("x") is not None:
                     x, z = float(o.get("x")), float(o.get("z") or 0.0)
                 g.positions[v] = (x, float(o.get("y") or 0.0), z)

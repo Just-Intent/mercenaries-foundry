@@ -2029,6 +2029,19 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(rep.problems, [])
         self.assertNotIn("skipped", " | ".join(rep.notes))
 
+    def test_placed_actors_stand_where_the_build_put_them(self):
+        """0.585 (Gaza's Air Superiority, wings on a placed marker): an actor no
+        command has moved reads its placed position, not the origin."""
+        scripts, world = build(DOC)
+        world.placed = {"tank1": (1816.0, 66.7, -1654.0)}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        pos = g.mission.globals["Actor_GetPosition"]("tank1")
+        self.assertEqual(tuple(pos)[:3], (1816.0, 66.7, -1654.0))
+        self.assertEqual(tuple(g.mission.globals["Actor_GetPosition"]("tank2"))[:3], (0.0, 0.0, 0.0))
+        g.positions["tank1"] = (1.0, 2.0, 3.0)                  # once moved, where it went
+        self.assertEqual(tuple(g.mission.globals["Actor_GetPosition"]("tank1"))[:3], (1.0, 2.0, 3.0))
+
     def test_contract_guard_keeps_ambient_strikes_off_its_people(self):
         """0.584 (Gaza's sw_china22: a map airstrike killed the courier the
         player was after): Foundry_ContractGuard(x, z, r) names the nearest

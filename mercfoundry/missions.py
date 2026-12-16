@@ -1488,24 +1488,35 @@ end
 end
 local w = tFoundryWings[v]
 local tv = w and Utility_GetActorsVehicle and Utility_GetActorsVehicle(w.o.target)
-if tv and Utility_GetActorAsInt(tv) ~= Utility_GetActorAsInt(v) then
+if tv and Utility_GetActorAsInt(tv) ~= Utility_GetActorAsInt(v) and Utility_GetActorAsInt(tv) ~= Utility_GetActorAsInt(w.o.target) then
 local d = foundry_WingDist(v, tv)
 if d and (not bd or d < bd) then best, bd = w.o.target .. '\\'s aircraft', d end
 end
 return best, bd
 end
+-- 0.585: a foe another wing is not already on, if there is one (two on one
+-- foe flew into each other in test-contracts); shared only when none is left
 function foundry_WingFoe(v, w)
 local o = w.o
 if not o.foes then return nil end
-local best, bd = nil, nil
+local taken = {}
+for u, x in pairs(tFoundryWings) do
+if u ~= v and not x.dead and x.state == 'attack' and x.foe then taken[x.foe] = true end
+end
+local best, bd, shared, sd = nil, nil, nil, nil
 for k, f in ipairs(o.foes) do
 if Utility_DoesActorExist(f) and Actor_IsAlive(f) then
 local d = foundry_WingDist(v, f)
 local dt = foundry_WingDist(o.target, f)
-if d and d <= o.range and (not dt or dt <= o.leash) and (not bd or d < bd) then best, bd = f, d end
+if d and d <= o.range and (not dt or dt <= o.leash) then
+if taken[f] then
+if not sd or d < sd then shared, sd = f, d end
+elseif not bd or d < bd then best, bd = f, d end
 end
 end
-return best, bd
+end
+if best then return best, bd end
+return shared, sd
 end
 function foundry_WingLost(v, w)
 w.dead = true
@@ -1536,7 +1547,16 @@ w.t = w.t + 1
 local x, y, z = Actor_GetPosition(v)
 w.x, w.y, w.z = x, y, z
 w.agl = foundry_WingAgl(x, y, z)
+local pnear, pnd = w.near, w.nd
 w.near, w.nd = foundry_WingNearest(v)
+-- 0.585: where the nearest will be in 2 s at the rate they close (test-contracts:
+-- two crossing to new slots went from 35 m to 11 m in a second; 3 s ahead)
+w.soon = w.nd
+if w.nd and pnd and pnear == w.near and pnd > w.nd and pnd - w.nd < 60 then w.soon = w.nd - 3 * (pnd - w.nd) end   -- (no aircraft closes 60 m/s: a jump)
+if w.soon and w.soon < 0 then w.soon = 0 end
+local nw = w.near and tFoundryWings[w.near]
+-- the later wing gives way (stops where it is and climbs, breaks off); the earlier goes on, so they part
+w.yield = w.soon and w.soon < w.o.sep and (not nw or nw.dead or (nw.j or 0) < (w.j or 0)) or false
 if not Utility_DoesActorExist(o.target) then return end
 local tx, ty, tz = Actor_GetPosition(o.target)
 -- the target's heading, from how it moved (kept while it hovers)
@@ -1563,6 +1583,7 @@ local why = nil
 if not Utility_DoesActorExist(f) or not Actor_IsAlive(f) then why = 'down'
 elseif td and td > o.leash then why = 'breaking off: ' .. o.target .. ' ' .. foundry_Tenths(td) .. ' m away'
 elseif fd and fd > o.range * 1.5 then why = 'breaking off: out of reach, ' .. foundry_Tenths(fd) .. ' m'
+elseif w.yield then why = 'breaking off: within ' .. foundry_Tenths(w.nd) .. ' m of ' .. tostring(w.near) .. ', closing'   -- 0.585
 elseif w.t - w.ft >= 40 then why = 'breaking off: not down in 40 s' end
 if Utility_DoesActorExist(f) and Actor_GetHitPoints then
 local hp = Actor_GetHitPoints(f)
@@ -1576,8 +1597,9 @@ w.state, w.foe, w.cmd = 'form', nil, nil
 w.next = w.t + 3
 else return end
 end
--- a foe in reach: attack it
-if o.foes and w.t >= (w.next or 0) then
+-- a foe in reach: attack it (0.585: not while still on its way to the target,
+-- beyond the leash, nor while too near another aircraft)
+if o.foes and w.t >= (w.next or 0) and (not td or td <= o.leash) and not w.yield then
 local f, fd = foundry_WingFoe(v, w)
 w.next = w.t + 2
 if f then
@@ -1598,13 +1620,21 @@ local g = Utility_GetTerrainHeightAtXZ and Utility_GetTerrainHeightAtXZ(sx, sz) 
 local sy = g + o.alt
 if ty > sy then sy = ty end
 sy = sy + w.up
-if w.nd and w.nd < o.sep then
-sy = sy + 15
+if w.yield or (w.close and w.nd and w.nd < o.sep + 10) then
+-- 0.585: only the later of two climbs (both climbing kept them level), and
+-- before they meet: at the rate they close, within the separation in 3 s;
+-- it holds where it is meanwhile (crossing to its slot is what brought them together)
+if w.yield then
+sx, sz = x, z
+if y > sy then sy = y end
+end
+sy = sy + 20
 if not w.close then
 w.close = true
-foundry_Note('wing: ' .. v .. ' within ' .. foundry_Tenths(w.nd) .. ' m of ' .. tostring(w.near) .. ': its slot 15 m higher')
+foundry_Note('wing: ' .. v .. ' within ' .. foundry_Tenths(w.nd) .. ' m of ' .. tostring(w.near)
+             .. (w.soon < w.nd and (', ' .. foundry_Tenths(w.soon) .. ' m in 3 s at this rate') or '') .. ': holding and climbing 20 m')
 end
-elseif w.close and w.nd and w.nd > o.sep + 10 then w.close = false end
+elseif w.close then w.close = false end
 if Utility_DoesActorExist(w.mark) then
 Actor_SetPosition(w.mark, sx, sy, sz)
 local moved = w.cx and foundry_Root((sx - w.cx) * (sx - w.cx) + (sy - w.cy) * (sy - w.cy) + (sz - w.cz) * (sz - w.cz)) or 999
