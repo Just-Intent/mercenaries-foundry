@@ -268,6 +268,21 @@ class ContractTestTests(unittest.TestCase):
         rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
 
+    def test_civilian_ai_escorts_and_followers_fail(self):
+        """0.587 (Tunnel Rat: hostages from template_civ_prisoner ran back to
+        their cell): an escort's or follower's built aiType civilian fails."""
+        doc = {"objectives": [{"type": "escort", "text": "Bring", "targets": ["doc"], "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["tank2"], "do": "follow"}]}
+        scripts, world = build(doc)
+        world.aitypes = {"doc": ("civilian", "civ_hum_prisoner"), "tank2": ("civilian", "civ_hum_a")}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(len(rep.problems), 2, rep.problems)
+        self.assertTrue(rep.problems[0].startswith("escort foundry1: doc has the civilian AI (aiType civilian, model civ_hum_prisoner)"))
+        self.assertIn('"aiType": "general"', rep.problems[0])
+        self.assertTrue(rep.problems[1].startswith("order 1 (follow): tank2 has the civilian AI"))
+        world.aitypes = {"doc": ("general", "civ_hum_prisoner"), "tank2": ("general", "")}
+        self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
+
     def test_a_dies_fail_says_where(self):
         """0.586 (Air Superiority: where the Apache went down): a "dies" fail
         logs who was lost, killed or destroyed, where, before FAILED."""
@@ -488,11 +503,11 @@ class ContractTestTests(unittest.TestCase):
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
         for line in ("nurse following, ", " m from the player, ", " m from where they were freed, command status none (Follow)",
-                     "doc went back toward where they were held (", "), command status none (Follow), re-ordered: PathMove tun_out",
+                     "escort doc strayed ", " m toward (", "), where they were freed (", "called back: PathMove tun_out (alert ", ", order status none (Follow))",
                      "doc caught up", "COMPLETE"):
             self.assertIn(line, steps)
-        self.assertNotIn("nurse went back", steps)
-        self.assertLess(steps.index("went back"), steps.index("doc caught up"))
+        self.assertNotIn("escort nurse strayed", steps)
+        self.assertLess(steps.index("strayed"), steps.index("doc caught up"))
         # no path: MoveToActor; and an escort with no catch_up still re-orders one that went back
         doc["objectives"][0].pop("catch_up")
         scripts, world = build(doc)
@@ -502,7 +517,7 @@ class ContractTestTests(unittest.TestCase):
             rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for line in ("re-ordered: MoveToActor player0", "doc caught up", "COMPLETE"):
+        for line in ("called back: MoveToActor player0 (", "doc caught up", "COMPLETE"):
             self.assertIn(line, steps)
         with self.assertRaises(ValueError):
             build({"objectives": [{"type": "escort", "text": "B", "targets": ["doc"], "zone": "lz",

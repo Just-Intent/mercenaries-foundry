@@ -8463,6 +8463,7 @@ if o.logT and now - o.logT < 3 then return end
 o.logT = now
 if not o.home then o.home = {} end
 if not o.last then o.last = {} end
+if not o.hitSince and Foundry_PlayerHit then o.hitSince = Foundry_PlayerHit() or 0 end
 for j, a in ipairs(o.targets) do
 local k = Utility_GetActorAsInt(a)
 if not o.inZone[k] and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
@@ -8479,16 +8480,26 @@ elseif o.cu and o.cu[k] then st = 'catching up' end
 foundry_Note(o.name .. ': ' .. tostring(a) .. ' ' .. st .. ', ' .. foundry_Tenths(d) .. ' m from the player, '
 .. foundry_Tenths(hm) .. ' m from where they were freed, command status ' .. foundry_EscortStatus(o, a, k))
 local l = o.last[k]
+local hp = Actor_GetHitPoints and Actor_GetHitPoints(a)
 if l and l.h and hm and l.d and d and st == 'following' and l.h - hm > 4 and d > l.d then
-foundry_Note(o.name .. ': ' .. tostring(a) .. ' went back toward where they were held (' .. foundry_Tenths(hm)
-.. ' m from it, player ' .. foundry_Tenths(d) .. ' m), command status ' .. foundry_EscortStatus(o, a, k)
-.. ', re-ordered: ' .. (o.cpath and ('PathMove ' .. o.cpath) or 'MoveToActor player0'))
+-- 0.587 (Tunnel Rat: placed civilians run home under fire): what the Lua can
+-- see of why: their alert, hits since the last look, the player aboard, the order
+local why = 'alert ' .. tostring(Foundry_AiAlert and Foundry_AiAlert(a) or '?')
+if l.hp and hp and hp < l.hp then why = why .. ', hit (health ' .. foundry_Tenths(l.hp) .. ' to ' .. foundry_Tenths(hp) .. ')' end
+if Foundry_PlayerHit and o.hitSince and Foundry_PlayerHit(a, o.hitSince) then why = why .. ', hit by the player' end
+local pv = Utility_GetActorsVehicle and Utility_GetActorsVehicle('player0')
+if pv and Utility_DoesActorExist(pv) then why = why .. ', the player aboard ' .. foundry_Name(pv) end
+why = why .. ', order status ' .. foundry_EscortStatus(o, a, k)
+foundry_Note(o.name .. ': escort ' .. tostring(a) .. ' strayed ' .. foundry_Tenths(l.h - hm) .. ' m toward ('
+.. foundry_Tenths(o.home[k].x) .. ', ' .. foundry_Tenths(o.home[k].z) .. '), where they were freed (' .. foundry_Tenths(hm)
+.. ' m from it, the player ' .. foundry_Tenths(d) .. ' m), called back: ' .. (o.cpath and ('PathMove ' .. o.cpath) or 'MoveToActor player0')
+.. ' (' .. why .. ')')
 if not o.cbeyond then o.cbeyond, o.cspeed, o.cevery = 10, 1, 3 end
 if not o.cu then o.cu = {} end
 foundry_EscortGo(o, a, k)
 o.cu[k] = { t = now, d = d, n = 1 }
 end
-o.last[k] = { h = hm, d = d }
+o.last[k] = { h = hm, d = d, hp = hp }
 end
 end
 end

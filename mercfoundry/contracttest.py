@@ -106,6 +106,7 @@ class BuildWorld:
         self.types = {}             # 0.565: name (lower) -> objectType (lower), templates included
         self.obj_layer = {}         # 0.568: name (lower) -> its layer (lower)
         self.placed = {}            # 0.522: name (lower) -> (x, y, z) where it's placed
+        self.aitypes = {}           # 0.587: name (lower) -> its built aiType (lower), and its model
 
     @classmethod
     def read(cls, folder):
@@ -124,6 +125,8 @@ class BuildWorld:
                 props = {str(k).lower(): str(v) for k, v in obj.get("properties") or []}
                 if props.get("objecttype"):
                     w.types[obj["name"].lower()] = props["objecttype"].strip().lower()
+                if props.get("aitype"):
+                    w.aitypes[obj["name"].lower()] = (props["aitype"].strip().lower(), obj.get("model") or "")
                 kind = VEHICLE_TYPES.get(props.get("objecttype", "").lower())
                 if kind:
                     w.vehicles[obj["name"].lower()] = kind
@@ -1821,6 +1824,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     # wreck in the lane a vehicle has to drive out by)
     rep.problems += [m.group(0) for m in (re.search(r"remove: zone \S+ NOT clear: .*", n) for n in g.notes) if m]
     rep.problems += _mail_problems(g)
+    rep.problems += _civilian_followers(mg, world)
     rep.problems += _names(mg, world, g.spawned)
     rep.problems += _code_problems(g, retail["engine"])
     if g.missing_text:
@@ -1862,6 +1866,34 @@ def _slow_leg(cid, i, f, scripts, world, retail, rows, rep):
                 + (f" [{made[0]}]" if made else " (never timed: its deliver never came at half speed)")]
     rep.notes.append(f"leg {leg}: at {speed:g} m/s {route / speed:.0f} s of {secs:g} s; missed at half speed")
     return []
+
+
+def _civilian_followers(mg, world):
+    """0.587 (Gaza's Tunnel Rat: hostages placed from template_civ_prisoner
+    kept running back to their cell): an escort's targets and a follow
+    order's followers whose built aiType is civilian. The game's civilian AI
+    flees home under fire, so they don't stay with the player; "aiType":
+    "general" in their "set" keeps them. The model can't show it: static."""
+    ai = getattr(world, "aitypes", {})
+    if not ai:
+        return []
+    seen, out = set(), []
+    def look(who, what):
+        for t in who:
+            k = _s(t).lower()
+            got = ai.get(k)
+            if got and got[0] == "civilian" and (k, what) not in seen:
+                seen.add((k, what))
+                out.append(f"{what}: {_s(t)} has the civilian AI (aiType civilian, model {got[1] or '?'}): "
+                           f"it runs home under fire instead of following; give it \"set\": {{\"aiType\": \"general\"}}")
+    for t in ("tFoundryObjectives", "tFoundryBonus"):
+        for o in _items(_tbl(mg.get(t)) or LuaTable()):
+            if isinstance(o, LuaTable) and _s(o.get("kind")) == "escort":
+                look(_items(o.get("targets")), f"escort {_s(o.get('name'))}")
+    for i, o in enumerate(_items(_tbl(mg.get("tFoundryOrders")) or LuaTable()), 1):
+        if isinstance(o, LuaTable) and _s(o.get("act")) == "follow":
+            look(_items(o.get("members")) if o.get("members") is not None else _items(o.get("targets")), f"order {i} (follow)")
+    return out
 
 
 def _stalled_drops(g):
@@ -2064,7 +2096,8 @@ def contract_key(cid, scripts, world, rows, names, ids, opts):
         if theirs(lay):
             add("name", n)
         else:
-            add("obj", n, lay, world.placed.get(n), world.vehicles.get(n), world.crews.get(n), world.types.get(n))
+            add("obj", n, lay, world.placed.get(n), world.vehicles.get(n), world.crews.get(n), world.types.get(n),
+                getattr(world, "aitypes", {}).get(n))
     add(sorted(world.crews.items()), sorted(world.types.items()), sorted(world.vehicles.items()))
     add(sorted(world.zones), sorted(world.paths), sorted(world.squads), sorted(world.layers))
     add(sorted(world.strings.items()), world.mission_ini, repr(world.emails))
