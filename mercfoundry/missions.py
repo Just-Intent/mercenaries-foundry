@@ -4561,7 +4561,7 @@ elseif w.kind == 'deliver' and w.targets then
 if not w.done then foundry_DeliverLost(w, id) return end
 elseif w.kind == 'deliver' or w.kind == 'board' then
 if not w.done then foundry_ObjLost(w, foundry_TargetName(w, id) .. ' destroyed') return end
-elseif not w.off then foundry_FailCond(w) return end
+elseif not w.off then foundry_DiedAt(w, aActor) foundry_FailCond(w) return end
 end
 -- 0.477: a "dies" fail condition on them too: the watch holds one thing per
 -- actor, and an objective on the same person (a board, once done) took its
@@ -4570,7 +4570,7 @@ if bFoundryOver then return end
 for i, f in ipairs(tFoundryFail) do
 if f.kind == 'dies' and f ~= w and f.armed and not f.off then
 for j, a in ipairs(f.targets) do
-if Utility_GetActorAsInt(a) == id then foundry_FailCond(f) return end
+if Utility_GetActorAsInt(a) == id then foundry_DiedAt(f, a) foundry_FailCond(f) return end
 end
 end
 end
@@ -7211,6 +7211,22 @@ if o.vehicle and Utility_GetActorAsInt(o.vehicle) == id then return o.vehicle en
 return tostring(id)
 end
 -- A fail condition happened: the contract fails, or (0.440, "bonus") a bonus is lost.
+-- 0.586 (Air Superiority: where the Apache went down): who a fail condition
+-- lost, killed or destroyed, and where, said before it fails the contract
+function foundry_DiedAt(f, aActor)
+if not f or f.off or bFoundryOver then return end
+local n = foundry_Name(aActor)
+local x, y, z = nil, nil, nil
+if Utility_DoesActorExist(aActor) then x, y, z = Actor_GetPosition(aActor) end
+local ty = Utility_DoesActorExist(aActor) and Actor_GetType and Actor_GetType(aActor)
+local how = 'destroyed'
+if ty == 'TYPE_VEHICLE_HUMAN_GENERAL' then how = 'killed' end
+local px, py, pz = Actor_GetPosition('player0')
+local d = (x and px) and foundry_Root((x - px) * (x - px) + (z - pz) * (z - pz))
+foundry_Note('fail condition ' .. f.kind .. ': ' .. tostring(n) .. ' ' .. how
+             .. (x and (' at (' .. foundry_Tenths(x) .. ', ' .. foundry_Tenths(z) .. '), ' .. foundry_Tenths(y) .. ' m up') or ' (where not known: gone from the world)')
+             .. (d and (', the player ' .. foundry_Tenths(d) .. ' m off') or ''))
+end
 function foundry_FailCond(f)
 if not f or f.off or bFoundryOver then return end
 if f.lose then

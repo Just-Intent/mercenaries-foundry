@@ -268,6 +268,23 @@ class ContractTestTests(unittest.TestCase):
         rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
 
+    def test_a_dies_fail_says_where(self):
+        """0.586 (Air Superiority: where the Apache went down): a "dies" fail
+        logs who was lost, killed or destroyed, where, before FAILED."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "fail": [{"type": "dies", "targets": ["tank1"]}]}
+        scripts, world = build(doc)
+        world.vehicles = {"tank1": "TYPE_VEHICLE_HELICOPTER_GENERAL"}
+        world.placed = {"tank1": (1816.0, 80.0, -1654.0)}
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        g.kill("tank1")
+        g.advance(1.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("fail condition dies: tank1 destroyed at (1816, -1654), 80 m up, the player 2456.3 m off", notes)
+        self.assertLess(notes.index("fail condition dies: tank1"), notes.index("FAILED:"))
+
     def test_path_ordered_vehicle_watched(self):
         # 0.501: a placed vehicle (its objectType) given a oneway path is kept
         # awake and watched; a person given the same order isn't; no math.mod
