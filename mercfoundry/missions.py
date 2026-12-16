@@ -3031,6 +3031,12 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             end = pe(str(o.get("to"))) if (pe and o.get("oneway")) else None
             if end:
                 row += f", pend = {{ {float(end[0]):.2f}, {float(end[2]):.2f} }}"
+            # 0.588: its nodes (x, z pairs), for a runner's pacing to re-issue
+            # the path only with the nearest node ahead of him (Tunnel Rat)
+            pp = getattr(zone_centre, "path_points", None) if zone_centre else None
+            pts = pp(str(o.get("to"))) if pp else None      # (a looping one too: Signal, Zourob)
+            if pts and 2 <= len(pts) <= 300:
+                row += ", pts = { " + ", ".join(f"{float(q[0]):.1f}, {float(q[2]):.1f}" for q in pts) + " }"
         if act == "wing":
             # 0.580 (Air Superiority: wingmen flew low, into each other, and
             # never fought): aircraft keep a slot each behind the target, a
@@ -7780,13 +7786,54 @@ end
 -- has a path order, and at most every 3 s.
 tFoundryPathOf = tFoundryPathOf or {}
 function foundry_PathOf(a, o)
-tFoundryPathOf[a] = { to = o.to, speed = tonumber(o.speed) or 1, mode = o.pargs[1] or 'oneway', pri = o.pargs[3] }
+tFoundryPathOf[a] = { to = o.to, speed = tonumber(o.speed) or 1, mode = o.pargs[1] or 'oneway', pri = o.pargs[3], pts = o.pts, pend = o.pend }
+end
+-- 0.588 (Tunnel Rat: the ace ran out, then back): the node of his path
+-- nearest him, how many, and whether he is past it toward the next (a
+-- PathMove from the closest node then sends him back to it)
+function foundry_FleeNode(a, po)
+if not po or not po.pts then return nil end
+local x, y, z = Actor_GetPosition(a)
+if not x then return nil end
+local n = table.getn(po.pts) / 2
+local best, bd = nil, nil
+for i = 1, n do
+local dx, dz = po.pts[i * 2 - 1] - x, po.pts[i * 2] - z
+local d2 = dx * dx + dz * dz
+if not bd or d2 < bd then best, bd = i, d2 end
+end
+local past = false
+local nxt = best + 1
+if nxt > n and po.mode ~= 'oneway' then nxt = 1 end   -- a looping path goes on to its first node
+if nxt <= n and nxt ~= best then
+local nx, nz = po.pts[nxt * 2 - 1] - po.pts[best * 2 - 1], po.pts[nxt * 2] - po.pts[best * 2]
+if (x - po.pts[best * 2 - 1]) * nx + (z - po.pts[best * 2]) * nz > 0 then past = true end
+end
+return best, n, past
+end
+-- 0.588: one getting further from the end of his oneway path for 2 s or
+-- more is said, once each time (how far, which node is nearest)
+function foundry_FleeBack(a, p, po)
+if not po or not po.pend then return end
+local x, y, z = Actor_GetPosition(a)
+if not x then return end
+local de = foundry_Root((x - po.pend[1]) * (x - po.pend[1]) + (z - po.pend[2]) * (z - po.pend[2]))
+if not p.best or de < p.best then p.best = de p.back = 0 p.saidBack = false return end
+if de > p.best + 2 then p.back = (p.back or 0) + 1 else p.back = 0 end
+if p.back >= 2 and not p.saidBack then
+p.saidBack = true
+local k, n, past = foundry_FleeNode(a, po)
+foundry_Note('flee: ' .. tostring(a) .. ' turned back: ' .. foundry_Tenths(de - p.best) .. ' m further from the end of '
+             .. po.to .. ' than at his closest (' .. foundry_Tenths(de) .. ' m)'
+             .. (k and (', nearest node ' .. k .. ' of ' .. n .. (past and ', behind him' or ', ahead')) or ''))
+end
 end
 function foundry_FleeStep(a, p)
 local d, own, ps = foundry_PaceLook(a, p)
 local po = tFoundryPathOf[a]
 p.since = p.since + 1
 p.told = p.told + 1
+foundry_FleeBack(a, p, po)
 if not d or not po or d > 150 or ps < 2 or own < 0.5 then return end   -- (one standing: subdued, waiting, arrived)
 local foot = foundry_OnFoot(a)
 local base = po.speed
@@ -7802,8 +7849,16 @@ if foot and p.f == 1 and base < 1 and new < 1 then new = 1 end   -- faster than 
 elseif cur < base then new = base end
 if new > top then new = top end
 if new < 0.3 then new = 0.3 end
-if p.since >= 3 and (new > cur * 1.08 or new < cur * 0.92) then
+local k, n, past = foundry_FleeNode(a, po)
+if p.since >= 3 and (new > cur * 1.08 or new < cur * 0.92) and past then
+-- 0.588: not now: the nearest node is behind him (closestnode would turn him back)
+if not p.heldSaid then
+p.heldSaid = true
+foundry_Note('flee: ' .. tostring(a) .. ' speed change held: nearest node ' .. k .. ' of ' .. n .. ' is behind him')
+end
+elseif p.since >= 3 and (new > cur * 1.08 or new < cur * 0.92) then
 p.since = 0
+p.heldSaid = false
 p.f = new / po.speed
 Ai_CommandClearAll(a)
 Ai_Command(a, 'PathMove', po.to, new, po.mode, 'closestnode', po.pri)

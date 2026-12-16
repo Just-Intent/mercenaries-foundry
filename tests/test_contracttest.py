@@ -1541,6 +1541,51 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, fail=[dict(doc["fail"][0], flee_speed="slow")]))
 
+    def test_a_runners_speed_change_never_turns_him_back(self):
+        """0.588 (Tunnel Rat: the ace ran out, then back): a catchable runner's
+        PathMove from the closest node is re-issued only with that node ahead
+        of him; one getting further from his path's end for 2 s is logged."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "path", "to": "flee_path", "oneway": True,
+                           "speed": 0.5}],
+               "fail": [{"type": "escapes", "targets": ["runner"], "zone": "lz"}]}
+        nodes = [[3.0 * i, 0.0, -40.0] for i in range(60)]
+        zc = lambda z: [1.0, 2.0, 3.0]
+        zc.path_end = lambda n: nodes[-1] if n == "flee_path" else None
+        zc.path_points = lambda n: nodes if n == "flee_path" else None
+        src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], zc)
+        self.assertIn("pts = { 0.0, -40.0, 3.0, -40.0, ", src)
+        scripts, world = build(doc)
+        scripts[name_hash("sw_sk30")] = src
+        self.assertEqual(luacheck.check(src), [])
+        world.actors |= {"runner"}
+        world.paths.add("flee_path")
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "runner": (0.5, 0.0, -40.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        for t in range(1, 12):                 # as fast as the player, always just past a node
+            g.positions["player0"] = (6.0 * t, 0.0, 0.0)
+            g.positions["runner"] = (6.0 * t + 0.5, 0.0, -40.0)
+            g.advance(1)
+        notes = " | ".join(g.notes)
+        self.assertIn("flee: runner speed change held: nearest node ", notes)
+        self.assertIn(" is behind him", notes)
+        self.assertNotIn("(path flee_path at speed 1, catchable)", notes)
+        for t in range(12, 30):                # now just short of the next node: changed
+            g.positions["player0"] = (6.0 * t, 0.0, 0.0)
+            g.positions["runner"] = (6.0 * t - 0.5, 0.0, -40.0)
+            g.advance(1)
+        notes = " | ".join(g.notes)
+        self.assertIn("(path flee_path at speed 1, catchable)", notes)
+        self.assertIn("(path flee_path at speed 0.6, catchable)", notes)
+        self.assertNotIn("turned back", notes)
+        for t in range(3):                     # he runs back 3 s
+            g.positions["runner"] = (g.positions["runner"][0] - 6.0, 0.0, -40.0)
+            g.advance(1)
+        self.assertRegex(" | ".join(g.notes), r"flee: runner turned back: \d+(\.\d)? m further from the end of flee_path "
+                                              r"than at his closest \(\d+(\.\d)? m\), nearest node \d+ of 60")
+
     def test_a_following_vehicle_slows_and_stops_behind(self):
         """0.578 (Gaza's Lifeline: the aid truck didn't slow, ran into the player or drove round him):
         the drive model fails the engine's own Follow, and the approach stops behind him at its ring."""

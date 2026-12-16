@@ -312,6 +312,17 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
         return None
     zone_centre.path_end = path_end
 
+    def path_points(name):
+        # 0.588: a path's points (a runner's speed change re-issued only with
+        # the nearest node ahead of him: closestnode turned him back)
+        for _, ldoc in layers:
+            p = (ldoc.get("paths") or {}).get(name)
+            pts = p.get("points") if isinstance(p, dict) else p if isinstance(p, list) else None
+            if pts and all(isinstance(q, list) and len(q) == 3 for q in pts):
+                return [list(q) for q in pts]
+        return None
+    zone_centre.path_points = path_points
+
     return squad_members, zone_centre, used, layers
 
 def check_mission(folder, asset_id, known=None):

@@ -1823,6 +1823,8 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     # 0.580: a remove action's "check_zone" still holding a named object (a
     # wreck in the lane a vehicle has to drive out by)
     rep.problems += [m.group(0) for m in (re.search(r"remove: zone \S+ NOT clear: .*", n) for n in g.notes) if m]
+    # 0.588: a runner getting further from the end of his oneway path (Tunnel Rat)
+    rep.problems += [m.group(0) for m in (re.search(r"flee: \S+ turned back: .*", n) for n in g.notes) if m]
     rep.problems += _mail_problems(g)
     rep.problems += _civilian_followers(mg, world)
     rep.problems += _names(mg, world, g.spawned)
