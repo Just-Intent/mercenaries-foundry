@@ -283,6 +283,123 @@ class ContractTestTests(unittest.TestCase):
         world.aitypes = {"doc": ("general", "civ_hum_prisoner"), "tank2": ("general", "")}
         self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
 
+    def test_civilian_ai_runner_fails_and_circling_is_logged(self):
+        """0.590 (Sanctuary: a courier ran three circles at the market's west end
+        before making for his bike): a runner an escapes fail watches, sent down
+        a path, with the civilian AI fails; one running round in place is logged."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "path", "to": "flee_path", "oneway": True}],
+               "fail": [{"type": "escapes", "targets": ["runner"], "zone": "lz"}]}
+        scripts, world = build(doc)
+        world.actors |= {"runner"}
+        world.paths.add("flee_path")
+        world.aitypes = {"runner": ("civilian", "civ_hum_civilian03")}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(len(rep.problems), 1, rep.problems)
+        self.assertTrue(rep.problems[0].startswith("order 1 (path flee_path): runner runner has the civilian AI "
+                                                   "(aiType civilian, model civ_hum_civilian03): it panics under fire"))
+        world.aitypes = {"runner": ("general", "civ_hum_civilian03")}
+        self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
+        src = scripts[name_hash("sw_sk30")]
+        self.assertEqual(luacheck.check(src), [])
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "runner": (0.0, 0.0, -40.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        ring = [(4.0, 0.0), (0.0, 4.0), (-4.0, 0.0), (0.0, -4.0)]   # 5.7 m a second, round a 4 m ring
+        for t in range(16):
+            dx, dz = ring[t % 4]
+            g.positions["runner"] = (dx, 0.0, -40.0 + dz)
+            g.advance(1)
+        self.assertRegex(" | ".join(g.notes), r"flee: runner circling: \d+(\.\d)? m run in 12 s, \d+(\.\d)? m got, "
+                                              r"at \(.*\) on flee_path")
+
+    def test_a_paced_runner_still_arrives_and_boards(self):
+        """0.590 (Sanctuary: courier3's bike waited on "arrived:", watched on his
+        first PathMove's handle; the pacing's re-issues left it on a cleared
+        command and he never boarded): each re-issue watches the new handle,
+        and at his path's end he has arrived whatever the status; the board
+        order is watched ("boarded" or "failed to board ...: why")."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "path", "to": "flee_path", "oneway": True},
+                          {"when": "arrived:runner", "targets": ["runner"], "do": "board", "vehicle": "bike",
+                           "seat": "driver"}],
+               "fail": [{"type": "escapes", "targets": ["runner"], "zone": "lz"}]}
+        nodes = [[3.0 * i, 0.0, -40.0] for i in range(20)]
+        zc = lambda z: [1.0, 2.0, 3.0]
+        zc.path_end = lambda n: nodes[-1] if n == "flee_path" else None
+        zc.path_points = lambda n: nodes if n == "flee_path" else None
+        src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], zc)
+        self.assertEqual(luacheck.check(src), [])
+        scripts, world = build(doc)
+        scripts[name_hash("sw_sk30")] = src
+        world.actors |= {"runner", "bike"}
+        world.vehicles.update({"bike": "TYPE_VEHICLE_CAR_GENERAL"})
+        world.paths.add("flee_path")
+        # the game: a path command's status never comes (as a cleared one's)
+        class NoStatus(ct.ContractGame):
+            def _ready(self, e, pulses):
+                if e["kind"] == "Event_AiCommandStatus" and e["args"] and str(e["args"][0]) == "runner":
+                    return None
+                return super()._ready(e, pulses)
+        g = NoStatus(scripts, world, set(), set())
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "runner": (0.5, 0.0, -40.0), "bike": (57.0, 0.0, -40.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        for t in range(1, 10):                 # just short of each next node, the player gaining
+            g.positions["player0"] = (6.0 * t, 0.0, 0.0)
+            g.positions["runner"] = (6.0 * t - 0.5, 0.0, -40.0)
+            g.advance(1)
+        arms = [e for e in g.events.values() if e["kind"] == "Event_AiCommandStatus" and str(e["args"][0]) == "runner"]
+        self.assertGreaterEqual(len(arms), 2, "each re-issue watched again")
+        notes = " | ".join(g.notes)
+        self.assertIn("(path flee_path at speed 0.6, catchable)", notes)
+        self.assertNotIn("order board", notes)
+        g.positions["runner"] = (56.0, 0.0, -40.0)   # at the end
+        g.advance(8)
+        notes = " | ".join(g.notes)
+        self.assertIn("flee: runner at the end of flee_path (1 m): arrived, its moment given", notes)
+        self.assertIn("board: runner told to board bike (driver), 1 m off", notes)
+        self.assertRegex(notes, r"board: runner boarded bike \(driver\) after \d+ s")
+        # the bike destroyed first: failed, and why
+        g2 = NoStatus(scripts, world, set(), set())
+        g2.positions.update(g.positions)
+        g2.positions["runner"] = (0.5, 0.0, -40.0)
+        ct.start(g2, "sw_sk30", {})
+        g2.advance(2)
+        g2.kill("bike")
+        g2.positions["runner"] = (56.0, 0.0, -40.0)
+        g2.advance(4)
+        self.assertIn("board: runner failed to board bike: bike is destroyed or gone", " | ".join(g2.notes))
+
+    def test_aboard_moment_and_boarded_by_an_npc_flagged(self):
+        """0.590 (Crossroads' face card, Sanctuary's courier: "boarded:" is the
+        player getting in): "aboard:<actor>:<vehicle>" comes when he is in it;
+        "boarded:<v>" keyed to a vehicle an NPC board order fills is a problem."""
+        orders = [{"when": "start", "targets": ["runner"], "do": "board", "vehicle": "bike", "seat": "driver"},
+                  {"when": "aboard:runner:bike", "targets": ["bike"], "do": "path", "to": "away", "oneway": True}]
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}], "orders": orders}
+        scripts, world = build(doc)
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("kind = 'aboard', name = 'runner:bike', cb = 'foundry_Moment1', who = 'runner', veh = 'bike'", src)
+        self.assertEqual(luacheck.check(src), [])
+        world.actors |= {"runner", "bike"}
+        world.vehicles.update({"bike": "TYPE_VEHICLE_CAR_GENERAL"})
+        world.paths.add("away")
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("aboard: runner is in bike", steps)
+        self.assertLess(steps.index("aboard: runner is in bike"), steps.index("order path to bike"))
+        bad = dict(doc, orders=[orders[0], dict(orders[1], when="boarded:bike")])
+        scripts, world2 = build(bad)
+        world2.actors, world2.vehicles, world2.paths = world.actors, world.vehicles, world.paths
+        rep = ct.test_contract("sw_sk30", scripts, world2, retail(scripts), {})
+        self.assertIn("boarded:bike is the player getting in, not runner (order 1 boards them): it never comes "
+                      "when they do; key on aboard:runner:bike", rep.problems)
+        with self.assertRaises(ValueError):
+            build(dict(doc, orders=[orders[0], dict(orders[1], when="aboard:runner")]))
+
     def test_a_dies_fail_says_where(self):
         """0.586 (Air Superiority: where the Apache went down): a "dies" fail
         logs who was lost, killed or destroyed, where, before FAILED."""

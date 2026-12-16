@@ -242,7 +242,7 @@ class _Interp(Interpreter):
             self.game.drive_order(name, args)
         if self.game.AIR_FLY:
             self.game.air_order(name, args)
-        if name == "Ai_CommandQueue":       # 0.438: a command's handle (Event_AiCommandStatus waits on it)
+        if name in ("Ai_CommandQueue", "Ai_Command"):   # 0.438: a command's handle (Event_AiCommandStatus waits on it); 0.590 Ai_Command too
             self.game.seq += 1
             return (self.game.seq,)
         return super().stub(name, args)
@@ -1185,10 +1185,13 @@ class ContractGame(Game):
             v = _s(args[2])
             at(self.AI_MOVE_SECONDS, lambda: self.seat_as(who, v, "driver"))
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
+            v = _s(args[2])
             def board():
                 if who not in self.dead:
                     self.passengers.add(who)
                     self.positions.pop(who, None)
+                    if v and v not in ("player0", self.PLAYER_CAR) and self.is_vehicle(v):
+                        self.riding[who] = v        # 0.590: in that vehicle (a board order's watch sees him)
             at(self.AI_MOVE_SECONDS, board)
 
     def enter(self, who, zone):
@@ -1836,7 +1839,8 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     # wreck in the lane a vehicle has to drive out by)
     rep.problems += [m.group(0) for m in (re.search(r"remove: zone \S+ NOT clear: .*", n) for n in g.notes) if m]
     # 0.588: a runner getting further from the end of his oneway path (Tunnel Rat)
-    rep.problems += [m.group(0) for m in (re.search(r"flee: \S+ turned back: .*", n) for n in g.notes) if m]
+    rep.problems += [m.group(0) for m in (re.search(r"flee: \S+ (turned back|circling): .*", n) for n in g.notes) if m]
+    rep.problems += _boarded_by_npc(mg)
     rep.problems += [m.group(0)[6:] for m in (re.search(r"\[sim\] deliver exit: .*", n) for n in g.notes) if m]
     rep.problems += _mail_problems(g)
     rep.problems += _civilian_followers(mg, world)
@@ -1908,6 +1912,45 @@ def _civilian_followers(mg, world):
     for i, o in enumerate(_items(_tbl(mg.get("tFoundryOrders")) or LuaTable()), 1):
         if isinstance(o, LuaTable) and _s(o.get("act")) == "follow":
             look(_items(o.get("members")) if o.get("members") is not None else _items(o.get("targets")), f"order {i} (follow)")
+    # 0.590 (Gaza's Sanctuary: a courier ran in circles at the market's west end
+    # before making for his motorcycle): one an "escapes" fail watches, sent
+    # down a path, panics with the civilian AI instead of running it
+    flee = set()
+    for f in _items(_tbl(mg.get("tFoundryFail")) or LuaTable()):
+        if isinstance(f, LuaTable) and _s(f.get("kind")) == "escapes":
+            flee |= {_s(t).lower() for t in _items(f.get("targets"))}
+    for i, o in enumerate(_items(_tbl(mg.get("tFoundryOrders")) or LuaTable()), 1):
+        if isinstance(o, LuaTable) and _s(o.get("act")) == "path":
+            who = _items(o.get("members")) if o.get("members") is not None else _items(o.get("targets"))
+            if o.get("squad") is not None and not who:
+                who = [o.get("squad")]
+            for t in who:
+                k = _s(t).lower()
+                got = ai.get(k)
+                if k in flee and got and got[0] == "civilian" and (k, "flee") not in seen:
+                    seen.add((k, "flee"))
+                    out.append(f"order {i} (path {_s(o.get('to'))}): runner {_s(t)} has the civilian AI (aiType civilian, "
+                               f"model {got[1] or '?'}): it panics under fire (runs in circles, or home) instead of "
+                               f"running its path; give it \"set\": {{\"aiType\": \"general\"}}")
+    return out
+
+
+def _boarded_by_npc(mg):
+    """0.590 (Crossroads' getaway, Sanctuary's bike): "boarded:<vehicle>" is the
+    PLAYER getting in (Event_AiInNamedVehicle on player0); keyed to a vehicle
+    an NPC board order puts someone in, it never comes when he does."""
+    boards = {}
+    for i, o in enumerate(_items(_tbl(mg.get("tFoundryOrders")) or LuaTable()), 1):
+        if isinstance(o, LuaTable) and _s(o.get("act")) == "board" and not truthy(o.get("vplayer")) and o.get("vehicle"):
+            who = [_s(t) for t in (_items(o.get("members")) or _items(o.get("targets")))] or [_s(o.get("squad"))]
+            boards.setdefault(_s(o.get("vehicle")).lower(), (i, who))
+    out = []
+    for m in _items(_tbl(mg.get("tFoundryMoments")) or LuaTable()):
+        if isinstance(m, LuaTable) and _s(m.get("kind")) == "boarded" and _s(m.get("name")).lower() in boards:
+            i, who = boards[_s(m.get("name")).lower()]
+            v = _s(m.get("name"))
+            out.append(f"boarded:{v} is the player getting in, not {', '.join(who)} (order {i} boards them): "
+                       f"it never comes when they do; key on aboard:{who[0]}:{v}")
     return out
 
 
