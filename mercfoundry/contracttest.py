@@ -1307,6 +1307,18 @@ def _act(g, o):
                     x, z = float(o.get("x")), float(o.get("z") or 0.0)
                 g.positions[v] = (x, float(o.get("y") or 0.0), z)
                 g.notes.append(f"[sim] {v} set down in {zone}")
+                if truthy(o.get("exit")):
+                    # 0.589 "exit": the player sits in it, landed, 3 s (not done
+                    # yet), then gets out and stands 6 m off
+                    g.riding["player0"] = v
+                    g.positions["player0"] = (x, float(o.get("y") or 0.0), z)
+                    seen = len(g.notes)
+                    g.advance(3.0)
+                    if any("deliver: player out of " in n or " done" in n and _s(o.get("name")) in n for n in g.notes[seen:]):
+                        g.notes.append(f"[sim] deliver exit: done with the player still aboard {v}: PROBLEM")
+                    g.riding.pop("player0", None)
+                    g.positions["player0"] = (x + 6.0, float(o.get("y") or 0.0), z)
+                    g.notes.append(f"[sim] the player gets out of {v}")
     elif kind == "subdue":
         for t in live:
             g.subdued.add(t)
@@ -1825,6 +1837,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     rep.problems += [m.group(0) for m in (re.search(r"remove: zone \S+ NOT clear: .*", n) for n in g.notes) if m]
     # 0.588: a runner getting further from the end of his oneway path (Tunnel Rat)
     rep.problems += [m.group(0) for m in (re.search(r"flee: \S+ turned back: .*", n) for n in g.notes) if m]
+    rep.problems += [m.group(0)[6:] for m in (re.search(r"\[sim\] deliver exit: .*", n) for n in g.notes) if m]
     rep.problems += _mail_problems(g)
     rep.problems += _civilian_followers(mg, world)
     rep.problems += _names(mg, world, g.spawned)

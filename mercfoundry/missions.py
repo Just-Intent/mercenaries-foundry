@@ -176,6 +176,9 @@ def text_plan(asset_id, doc, section):
         if o.get("type") == "subdue" and o.get("deliver"):
             # 0.404: shown once the captive is down ("deliver_text")
             strings[bring_key(asset_id, i)] = o.get("deliver_text") or BRING_TEXT
+        if o.get("type") == "deliver" and o.get("exit"):
+            # 0.589: shown once it has landed and the player is still aboard ("exit_text")
+            strings[exit_key(asset_id, i)] = o.get("exit_text") or EXIT_TEXT
         if o.get("type") == "defend" and o.get("on_foot"):
             # 0.428: shown while one of them is aboard a vehicle ("foot_text")
             strings[foot_key(asset_id, i)] = o.get("foot_text") or FOOT_TEXT
@@ -266,6 +269,12 @@ def bring_key(asset_id, i):
 
 
 FOOT_TEXT = "Get them out of the vehicle."
+EXIT_TEXT = "Get out of the helicopter."
+
+
+def exit_key(asset_id, i):
+    """0.589: a landed deliver "exit" objective's line while the player is still aboard."""
+    return objective_key(asset_id, i) + ".exit"
 
 
 def foot_key(asset_id, i):
@@ -2521,8 +2530,16 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 landed = o.get("landed", False)
                 if landed not in (True, False):
                     raise ValueError(f"objective {i}: \"landed\" is true (done only once it's set down in the zone) or false")
+                # 0.589 (Air Superiority: "require you get out of the apache"): "exit":
+                # done only once landed and the player is out of it
+                ex = o.get("exit", False)
+                if ex not in (True, False) or (ex and not landed):
+                    raise ValueError(f"objective {i}: \"exit\" is true (done once landed and the player is out of it), with \"landed\": true")
+                if o.get("exit_text") is not None and not (ex and isinstance(o["exit_text"], str) and o["exit_text"].strip()):
+                    raise ValueError(f"objective {i}: \"exit_text\" is the line shown while landed with the player aboard (with \"exit\": true)")
                 row = (f"{{ {head}, vehicle = {_lua_str(o['vehicle'])}, zone = {_lua_str(o['zone'])}{mark}, "
-                       f"lost = {_lua_str(escort_lost_key(asset_id, i))}{', landed = true' if landed else ''} }}")
+                       f"lost = {_lua_str(escort_lost_key(asset_id, i))}{', landed = true' if landed else ''}"
+                       f"{(', exit = true, exittext = ' + _lua_str(exit_key(asset_id, i))) if ex else ''} }}")
         elif kind == "morale":
             # 0.431: retail's Kaesong meter (sw_sk1): it drains, foes killed raise it,
             # friends killed, foes getting into "zone" and the player away from
@@ -4809,14 +4826,36 @@ if up < 0 then up = 0 - up end
 if sp < 1 and up < 3 then
 o.still = (o.still or 0) + 1
 if o.still >= 2 then
+if not o.setDown then
+o.setDown = true
 local d = 0
 if o.x then d = foundry_Root((x - o.x) * (x - o.x) + (z - o.z) * (z - o.z)) end
 foundry_Note('deliver: ' .. v .. ' landed at ' .. o.zone .. ', ' .. foundry_Tenths(d) .. ' m from the spot ('
 .. foundry_Tenths(sp) .. ' m/s, ' .. foundry_Tenths(up) .. ' m up)')
+end
+if not o.exit then foundry_Done(o) return end
+-- 0.589 "exit": done once the player is out of it, landed
+local pv = Utility_GetActorsVehicle and Utility_GetActorsVehicle('player0')
+local aboard = pv and Utility_GetActorAsInt(pv) == Utility_GetActorAsInt(v)
+if not aboard then
+local px, py, pz = Actor_GetPosition('player0')
+local pd = px and foundry_Root((px - x) * (px - x) + (pz - z) * (pz - z))
+foundry_Note('deliver: player out of ' .. v .. ' (' .. (foundry_OnFoot('player0') and 'on foot' or 'in another vehicle')
+.. (px and (' at (' .. foundry_Tenths(px) .. ', ' .. foundry_Tenths(pz) .. '), ' .. foundry_Tenths(pd) .. ' m from it') or '') .. ')')
 foundry_Done(o)
 return
 end
+if not o.exitSaid then
+o.exitSaid = true
+foundry_Note('deliver: ' .. v .. ' landed, the player still aboard: waiting for him to get out')
+util_ObjMsgPrint{{ sMsg = Utility_GetStringById(o.exittext), sType = 'GENERAL' }}
+end
+end
 else
+if o.setDown then
+o.setDown, o.exitSaid = nil, nil
+foundry_Note('deliver: ' .. v .. ' lifted off again: not landed (' .. foundry_Tenths(sp) .. ' m/s, ' .. foundry_Tenths(up) .. ' m up)')
+end
 o.still = 0
 if not o.flyLogged or Mission_GetTime() - o.flyLogged >= 5 then
 o.flyLogged = Mission_GetTime()
@@ -4825,6 +4864,10 @@ foundry_Note('deliver: ' .. v .. ' in ' .. o.zone .. ' still flying (' .. foundr
 end
 end
 else
+if o.setDown then
+o.setDown, o.exitSaid = nil, nil
+foundry_Note('deliver: ' .. v .. ' lifted off again: not landed (out of ' .. o.zone .. ')')
+end
 o.still, o.flyLogged = 0, nil
 end
 Event_RelativeTimer('foundry_LandTick', 'b', 0.5)

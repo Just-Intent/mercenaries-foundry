@@ -1790,6 +1790,45 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build({"objectives": [dict(doc["objectives"][0], landed="yes")]})
 
+    def test_deliver_landed_exit(self):
+        """0.589 (Air Superiority: "require you get out of the apache"): "exit":
+        landed with the player aboard isn't done (the line is shown); out, it
+        is; lifting off again before getting out resets the landing."""
+        doc = {"objectives": [{"type": "deliver", "text": "Land it", "zone": "pad", "vehicle": "heli1",
+                               "landed": True, "exit": True}]}
+        scripts, world = build(doc)
+        src = scripts[name_hash("sw_sk30")]
+        world.actors |= {"heli1"}
+        world.zones |= {"pad"}
+        self.assertIn("exit = true, exittext = 'sw.sk30.obj.foundry1.exit' }", src)
+        self.assertEqual(luacheck.check(src), [])
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        steps = " | ".join(rep.steps)
+        self.assertIn("deliver: heli1 landed at pad, ", steps)
+        self.assertIn("deliver: heli1 landed, the player still aboard: waiting for him to get out", steps)
+        self.assertRegex(steps, r"deliver: player out of heli1 \(on foot at \(.*\), 6 m from it\)")
+        self.assertLess(steps.index("still aboard"), steps.index("player out of"))
+        self.assertLess(steps.index("player out of"), steps.index("foundry1 done"))
+        # landed, aboard, then lifted off again: reset
+        g = ct._new_game(scripts, world, retail(scripts))
+        ct.start(g, "sw_sk30", {})
+        g.advance(2.0)
+        g.riding["player0"] = "heli1"
+        g.positions["heli1"] = (0.0, 0.0, 0.0)
+        g.enter("heli1", "pad")
+        g.advance(3.0)
+        g.positions["heli1"] = (0.0, 20.0, 0.0)
+        g.advance(1.0)
+        notes = " | ".join(g.notes)
+        self.assertIn("deliver: heli1 lifted off again: not landed (", notes)
+        self.assertNotIn("foundry1 done", notes)
+        for bad in ({"exit": "yes"}, {"landed": False}, {"exit_text": "Out!", "exit": False}):
+            with self.assertRaises(ValueError):
+                build({"objectives": [dict(doc["objectives"][0], **bad)]})
+        s2, _ = build({"objectives": [dict(doc["objectives"][0], exit_text="Out!")]})
+        self.assertIn("exittext = 'sw.sk30.obj.foundry1.exit'", s2[name_hash("sw_sk30")])
+
     def test_escape_aboard(self):
         """0.504: "aboard": only while in that vehicle; free and aboard fails."""
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
