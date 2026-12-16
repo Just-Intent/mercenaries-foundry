@@ -244,7 +244,9 @@ class _Interp(Interpreter):
             self.game.air_order(name, args)
         if name in ("Ai_CommandQueue", "Ai_Command"):   # 0.438: a command's handle (Event_AiCommandStatus waits on it); 0.590 Ai_Command too
             self.game.seq += 1
+            self.game.cmd_time[self.game.seq] = self.game.time
             return (self.game.seq,)
+
         return super().stub(name, args)
 
 
@@ -269,6 +271,7 @@ class ContractGame(Game):
         self.events = {}            # handle -> dict(kind, cb, args, lua, due)
         self.next_handle = 1
         self.seq = 0
+        self.cmd_time = {}          # 0.591: a command handle -> when it was given
         self.ids = {}
         self.dead, self.subdued, self.captured, self.verified = set(), set(), set(), set()
         self.passengers, self.removed, self.spawned = set(), set(), set()
@@ -704,6 +707,15 @@ class ContractGame(Game):
                      "Event_AiInNamedVehicle"):
             if name not in engine:
                 engine[name] = register(name)
+        # 0.591 "must_arrive": its path drive done (status 3) 6 s after it was
+        # given (2 before); any other command's status isn't known (nil)
+        def command_status(a=None, h=None, *_):
+            t0 = G.cmd_time.get(h)
+            if t0 is None or _s(a) not in _must_arrive(G):
+                return ()
+            return (3 if G.time - t0 >= 6.0 else 2,)
+        if "Ai_CommandStatus" not in engine:
+            engine["Ai_CommandStatus"] = command_status
         # 0.521: a call (other than Utility_DoesActorExist) given the handle of
         # a man no longer in the world is noted as a problem: Gaza asked that
         # nothing be asked of one who's gone (after the 0.518 crash)
@@ -1283,6 +1295,11 @@ def _act(g, o):
     if kind == "goto":
         g.enter("player0", zone)
     elif kind == "destroy" or kind == "verify":
+        # 0.591: one whose path order says "must_arrive" gets there first (up to 30 s)
+        for _ in range(30):
+            if not [t for t in live if t in _must_arrive(g) and not _arrived(g, t)]:
+                break
+            g.advance(1.0)
         for t in live:
             g.kill(t)
             if kind == "verify":
@@ -1415,6 +1432,8 @@ def _visit_moments(g):
             g.sees |= {_s(a) for a in _items(n.get("members"))}
         if not truthy(n.get("hit")):
             waiting |= {_s(a) for a in _items(n.get("members"))}
+    # 0.591 "must_arrive": a path order's vehicles kept whole until they've arrived
+    waiting |= {v for v in _must_arrive(g) if not _arrived(g, v)}
     for e in list(g.events.values()):
         if e["kind"] == "Event_ActorToActorProximity" and e["args"]:
             a = [_s(x) for x in e["args"][:2]]
@@ -1841,6 +1860,11 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     # 0.588: a runner getting further from the end of his oneway path (Tunnel Rat)
     rep.problems += [m.group(0) for m in (re.search(r"flee: \S+ (turned back|circling): .*", n) for n in g.notes) if m]
     rep.problems += _boarded_by_npc(mg)
+    if "post_MissionComplete" in g.flags:
+        for v in _must_arrive(g, mg):
+            if not _arrived(g, v):
+                rep.problems.append(f"{v}: its path order says \"must_arrive\", and it never arrived "
+                                    f"({'destroyed' if v in g.dead else 'still driving'} at COMPLETE)")
     rep.problems += [m.group(0)[6:] for m in (re.search(r"\[sim\] deliver exit: .*", n) for n in g.notes) if m]
     rep.problems += _mail_problems(g)
     rep.problems += _civilian_followers(mg, world)
@@ -1933,6 +1957,21 @@ def _civilian_followers(mg, world):
                                f"model {got[1] or '?'}): it panics under fire (runs in circles, or home) instead of "
                                f"running its path; give it \"set\": {{\"aiType\": \"general\"}}")
     return out
+
+
+def _must_arrive(g, mg=None):
+    """0.591: the vehicles of given path orders with "must_arrive"."""
+    out = []
+    if mg is None:
+        mg = g.mission_globals() if g.mission is not None else {}
+    for o in _items(_tbl(mg.get("tFoundryOrders")) or LuaTable()):
+        if isinstance(o, LuaTable) and _s(o.get("act")) == "path" and truthy(o.get("mustarrive")) and truthy(o.get("given")):
+            out += [_s(t) for t in (_items(o.get("members")) or _items(o.get("targets")))]
+    return out
+
+
+def _arrived(g, v):
+    return any(f"drive: {v} arrived" in n or f"moment: arrived {v}" in n for n in g.notes)
 
 
 def _boarded_by_npc(mg):

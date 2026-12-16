@@ -3045,6 +3045,14 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"{what}: \"node\" is closest (from the path's nearest point) or first")
             words = ["oneway" if o.get("oneway") else "loop", f"{node}node"] + ([f"{pri}Pri"] if pri != "none" else [])
             row += f", pargs = {{ {', '.join(_lua_str(w) for w in words)} }}" + (", now = true" if o.get("now") else "")
+            # 0.591 (Crossroads: the settler tech's driver got out mid-path):
+            # "keep_crew" locks the vehicle as retail's convoys are
+            # (ActorVehicle_Lock 'prokat', center.lua; the player can't take it
+            # either); "must_arrive": test-contracts fails a run it doesn't arrive in
+            for flag in ("keep_crew", "must_arrive"):
+                if o.get(flag) not in (None, True, False):
+                    raise ValueError(f"{what}: \"{flag}\" is true or false")
+            row += (", keepcrew = true" if o.get("keep_crew") else "") + (", mustarrive = true" if o.get("must_arrive") else "")
             # 0.580: a oneway path's last point: within 30 m of it counts as
             # arrived (Air Superiority: a helicopter's PathMove never reached
             # command status 3, its "arrived:" never came, and its follow never began)
@@ -3843,6 +3851,7 @@ local h = nil
 if o.now then h = Ai_Command(a, 'PathMove', o.to, o.speed, unpack(o.pargs))
 else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
 foundry_PathOf(a, o)
+if o.keepcrew then ActorVehicle_Lock(a, 'prokat') foundry_Note('drive: ' .. a .. ' locked (keep_crew: ActorVehicle_Lock prokat)') end
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
 foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)
 if o.pend and tFoundryDrives[a] then tFoundryDrives[a].pend = o.pend end   -- 0.580: arrived within 30 m of its end
@@ -4019,6 +4028,9 @@ if not drv then table.insert(bits, 'no driver')
 elseif not Actor_IsAlive(drv) then table.insert(bits, 'driver dead') end
 if Actor_IsDormant and Actor_IsDormant(v) then table.insert(bits, 'dormant') end
 if st ~= nil then table.insert(bits, 'command status ' .. tostring(st)) end
+-- 0.591: how hurt it is (a crew bails out of a wreck, and won't get back in)
+local hp, mhp = Actor_GetHitPoints and Actor_GetHitPoints(v), Actor_GetMaxHitPoints and Actor_GetMaxHitPoints(v)
+if hp and mhp and hp < mhp then table.insert(bits, 'health ' .. foundry_Tenths(hp) .. ' of ' .. foundry_Tenths(mhp)) end
 for i, b in ipairs(bits) do why = why .. (i > 1 and ', ' or '') .. b end
 if why == '' then why = 'no reason seen (driver in, awake)' end
 end
@@ -4038,6 +4050,7 @@ end
 d.going = going
 if d.drop then foundry_DropWatch(v, d, going) end
 foundry_CrewCheck(v, d, drv, x, y, z)
+foundry_DriveAgain(v, d, drv, going, why)
 end
 end
 end
@@ -4079,8 +4092,19 @@ end
 if d.crew and Utility_DoesActorExist(d.crew) and Actor_IsAlive(d.crew) and not Ai_IsPassenger(d.crew) then
 d.crewWait = (d.crewWait or 0) + 1
 if d.crewWait == 2 then
+Ai_CommandClearAll(d.crew)
 ActorVehicle_ReceiveRider(v, d.crew, 'DRIVER')
-foundry_Note('board: ' .. tostring(d.crew) .. ' put in ' .. v .. ' as driver (ActorVehicle_ReceiveRider; Operate did not take him in)')
+-- 0.591 (Crossroads' settler tech: put in, yet "driver nil" each look after):
+-- what the game says of its seats straight after
+local si = ActorVehicle_GetSeatInfo and ActorVehicle_GetSeatInfo(v)
+local tD = ActorVehicle_GetRiderList(v, true, false, false)
+local now = nil
+if type(tD) == 'table' then for i, r in pairs(tD) do now = r break end end
+local hp, mhp = Actor_GetHitPoints and Actor_GetHitPoints(v), Actor_GetMaxHitPoints and Actor_GetMaxHitPoints(v)
+foundry_Note('board: ' .. tostring(d.crew) .. ' put in ' .. v .. ' as driver (ActorVehicle_ReceiveRider; Operate did not take him in): '
+             .. 'driver now ' .. tostring(now) .. ', he ' .. (Ai_IsPassenger(d.crew) and 'riding' or 'NOT riding')
+             .. (type(si) == 'table' and (', seats ' .. tostring(si.iCurrentRiderCount) .. ' of ' .. tostring(si.iMaxRiders)) or '')
+             .. ((hp and mhp) and (', its health ' .. foundry_Tenths(hp) .. ' of ' .. foundry_Tenths(mhp)) or ''))
 return
 elseif d.crewWait < 2 then
 return
@@ -7859,6 +7883,37 @@ end
 end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_AboardTick', 'b', 0.5) else bFoundryAboardTick = false end
+end
+-- 0.591 (Crossroads: the settler tech stood with its driver back in, or
+-- in and awake, and never drove on): its PathMove given again from the
+-- nearest node ahead, once its driver is back after being gone, or after
+-- 6 s NOT moving with one in, up to 3 times; its arrival watched on the new
+-- command
+function foundry_DriveAgain(v, d, drv, going, why)
+local po = tFoundryPathOf[v]
+if not po or d.drop then return end
+if not drv then d.noDrv = true d.stuck = 0 return end
+local back = d.noDrv
+d.noDrv = nil
+if going then d.stuck = 0 if not back then return end end
+if not back then
+d.stuck = (d.stuck or 0) + 1
+if d.stuck < 2 then return end
+end
+d.again = (d.again or 0) + 1
+if d.again > 3 then
+if not d.againSaid then d.againSaid = true foundry_Note('drive: ' .. v .. ' given its path again 3 times; no more') end
+return
+end
+d.stuck = 0
+local k, n, past = foundry_FleeNode(v, po)
+local node = 'closestnode'
+Ai_CommandClearAll(v)
+local h = Ai_Command(v, 'PathMove', po.to, po.speed, po.mode, node, po.pri)
+d.h = h
+if h and tFoundryArriveCb[v] then Event_AiCommandStatus(tFoundryArriveCb[v], 'b', v, h, 3) end
+foundry_Note('drive: ' .. v .. (back and ' has a driver again' or (' NOT moving 6 s: ' .. tostring(why))) .. ', path ' .. po.to
+             .. ' given again (' .. d.again .. ')' .. (k and (', nearest node ' .. k .. ' of ' .. n .. (past and ' (passed)' or '')) or ''))
 end
 tFoundryBoardWatch = tFoundryBoardWatch or {}
 function foundry_BoardWatch(a, v, seat, h)

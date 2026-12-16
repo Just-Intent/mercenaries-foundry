@@ -400,6 +400,47 @@ class ContractTestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, orders=[orders[0], dict(orders[1], when="aboard:runner")]))
 
+    def test_must_arrive_keep_crew_and_drive_again(self):
+        """0.591 (Crossroads: the settler tech's driver got out mid-path and,
+        put back, it never drove on; the getaway "destroyed" by the model before
+        its drive): "must_arrive" fails a run it doesn't arrive in and keeps it
+        whole till then; "keep_crew" locks it; a stuck drive is given again."""
+        orders = [{"when": "start", "targets": ["tech"], "do": "path", "to": "in", "oneway": True,
+                   "must_arrive": True, "keep_crew": True}]
+        doc = {"objectives": [{"type": "destroy", "text": "Wreck it", "targets": ["tech"]}], "orders": orders}
+        scripts, world = build(doc)
+        src = scripts[name_hash("sw_sk30")]
+        self.assertIn("keepcrew = true, mustarrive = true", src)
+        self.assertEqual(luacheck.check(src), [])
+        world.actors |= {"tech"}
+        world.vehicles.update({"tech": "TYPE_VEHICLE_CAR_GENERAL"})
+        world.paths.add("in")
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        steps = " | ".join(rep.steps)
+        self.assertIn("drive: tech locked (keep_crew: ActorVehicle_Lock prokat)", steps)
+        self.assertEqual([p for p in rep.problems if "must_arrive" in p], [])
+        self.assertLess(steps.index("drive: tech arrived"), steps.index("foundry1 done"))
+        with self.assertRaises(ValueError):
+            build(dict(doc, orders=[dict(orders[0], keep_crew="yes")]))
+        # stuck with a driver in: given again; driverless, then back: given again
+        class Stuck(ct.ContractGame):
+            def _ready(self, e, pulses):
+                if e["kind"] == "Event_AiCommandStatus" and e["args"] and str(e["args"][0]) == "tech":
+                    return None
+                return super()._ready(e, pulses)
+        doc2 = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+                "orders": [dict(orders[0], must_arrive=False)]}
+        scripts, world2 = build(doc2)
+        world2.actors, world2.vehicles, world2.paths = world.actors, world.vehicles, world.paths
+        world2.crews = {"tech": [("driver", "template_x")]}
+        g = Stuck(scripts, world2, set(), set())
+        g.positions.update({"tech": (0.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(13)
+        notes = " | ".join(g.notes)
+        self.assertRegex(notes, r"drive: tech NOT moving 6 s: [^|]*, path in given again \(1\)")
+        self.assertNotIn("given again (4)", notes)
+
     def test_a_dies_fail_says_where(self):
         """0.586 (Air Superiority: where the Apache went down): a "dies" fail
         logs who was lost, killed or destroyed, where, before FAILED."""
