@@ -259,7 +259,7 @@ class ContractGame(Game):
         self.world = world
         self.ai_default = {}
         # 0.578: the drive model (FOLLOW_DRIVE)
-        self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, set(), {}, {}
+        self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, {}, {}, {}
         self.drive_goal = {}        # 0.592: where each MoveToActor was aimed when given (DRIVE_SNAPSHOT)
         self.drive_nearest, self.drive_turned, self.drive_ring = {}, {}, {}
         # 0.580: the air model (AIR_FLY)
@@ -671,6 +671,7 @@ class ContractGame(Game):
                 (False,) if _s(t) in G.not_loaded else
                 (G.spawned.add(_s(n)), G.positions.__setitem__(_s(n), (float(x), float(y), float(z))),
                  G.spawned_from.__setitem__(_s(n), _s(t)), (True,))[3]),
+            "Ai_EnableHornResponse": lambda a=None, on=True, *_: (rec("Ai_EnableHornResponse", _s(a), truthy(on)) or ())[:0],
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
             # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z
@@ -861,8 +862,11 @@ class ContractGame(Game):
     # vehicle with the engine's Follow default (flat out at its target until
     # within its distance, as the engine's does) or a MoveToActor (its speed
     # factor of 15 m/s, stopping at its radius) speeds up at 4 m/s2, brakes at
-    # 6, and turns at most 1.5 rad/s toward where it's going; anchored or with
-    # nothing to do it brakes. What each does near the player is kept: its
+    # 6, and turns at most 1.5 rad/s toward where it's going; with nothing to
+    # do it brakes. 0.595, as the game's code has it (0x678E0, 0x6B150): a
+    # clear leaves the default command running, an anchor doesn't stop a
+    # Follow, one over 1 m drives it back once it's further than that off, and
+    # one of 1 m or less stops moves and never drives it back. What each does near the player is kept: its
     # nearest pass, how far inside its stop it went, how much it turned there.
     FOLLOW_DRIVE = False
     DRIVE_SNAPSHOT = False        # 0.592: a MoveToActor goes to where the actor was when it was given
@@ -889,12 +893,15 @@ class ContractGame(Game):
             r = float(args[4]) if len(args) > 4 and isinstance(args[4], (int, float)) else 1.0
             self.drive_cmd[v] = ("moveto", _s(args[2]), f, r)
             self.drive_goal[v] = self.where(_s(args[2]))
+        elif name == "Ai_Command" and len(args) > 1 and (_s(args[1]) or "").lower() == "wait" and v in self.drive_default:
+            self.drive_cmd[v] = None
         elif name == "Ai_CommandClearAll":
             self.drive_cmd.pop(v, None)
         elif name == "Ai_Anchor":
-            self.anchored.add(v)
+            x, _, z = self.where(v)
+            self.anchored[v] = (x, z, max(1.0, float(args[1])) if len(args) > 1 else 1.0)
         elif name == "Ai_Unanchor":
-            self.anchored.discard(v)
+            self.anchored.pop(v, None)
 
     def drive_step(self, dt):
         import math
@@ -902,13 +909,18 @@ class ContractGame(Game):
         for v in list(self.drive_default):
             if v in self.dead or v in self.removed:
                 continue
-            mode = self.drive_cmd.get(v) or self.drive_default.get(v)
+            mode = self.drive_cmd[v] if v in self.drive_cmd else self.drive_default.get(v)
             x, y, z = self.where(v)
+            post = self.anchored.get(v)
+            if post and post[2] <= 1 and mode and mode[0] == "moveto":
+                mode = None
+            elif post and post[2] > 1 and not mode and math.hypot(x - post[0], z - post[1]) > post[2]:
+                mode = ("back", None, 0.45, 1.0)
             s = self.speeds.get(v, 0.0)
             h = self.heading.get(v)
             want = 0.0
-            if mode and v not in self.anchored:
-                tx, _, tz = self.drive_goal[v] if self.DRIVE_SNAPSHOT and mode[0] == "moveto" else self.where(mode[1])
+            if mode:
+                tx, _, tz = (post[0], 0.0, post[1]) if mode[0] == "back" else self.drive_goal[v] if self.DRIVE_SNAPSHOT and mode[0] == "moveto" else self.where(mode[1])
                 d = math.hypot(tx - x, tz - z)
                 if d > mode[3]:
                     want = self.DRIVE_TOP * mode[2]

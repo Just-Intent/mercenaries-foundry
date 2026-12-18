@@ -341,7 +341,7 @@ AFTER_MOMENTS = ("dead", "near", "spotted") + EVENT_MOMENTS
 # Actor_SetHitPoints, APCDrop's landing, Mission_Spawn)
 ACTION_TYPES = ("spawner", "alarm", "airstrike", "flyby", "traffic", "pay", "damage", "drop", "spawn", "mail", "popup",
                 "relation", "mood", "invincible", "zones", "jammer", "shop", "time", "complete", "lose", "clear",
-                "pursue", "drive_test", "smoke", "remove", "lock")
+                "pursue", "drive_test", "smoke", "remove", "lock", "horn")
 ALL_FACTIONS = ("allies", "china", "mafia", "sk", "nk")      # 0.440: a relation between two of them
 SPAWNER_STATES = ("on", "off", "danger", "normal", "reset")
 # retail's Mission_SpawnAirstrike and Mission_SpawnAirplaneFlyby values (the editor's lists; others are allowed)
@@ -685,6 +685,19 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             # get in (retail's ActorVehicle_Lock(v, 'prokat'), sw_mafia5's
             # helicopter), "on": false lets him again ('none')
             row += f", targets = {lua_list(names(a, 'targets', what))}, on = {'false' if a.get('on') is False else 'true'}"
+        elif act == "horn":
+            # 0.595 (The Exchange: IDF soldiers got into the player's truck when he
+            # honked): they answer the player's horn or not (Ai_EnableHornResponse),
+            # people, squads, and whoever is aboard the vehicles named
+            who = names(a, "targets", what, need=False)
+            squads = a.get("squads") or []
+            if not isinstance(squads, list) or not all(isinstance(q, str) and re.fullmatch(r"[A-Za-z0-9_-]+:[A-Za-z0-9_-]+", q) for q in squads):
+                raise ValueError(f"{what}: \"squads\" is a list of \"encounter:squad\"")
+            if not who and not squads:
+                raise ValueError(f"{what}: give \"targets\" (people or vehicles, their crews) or \"squads\"")
+            row += f", targets = {_roster_expr(who, squads, squad_members)}, on = {'true' if a.get('on') is True else 'false'}"
+            if squads:
+                row += f", rks = {lua_list(squads)}"
         elif act == "zones":
             # 0.440: zones' events on or off (Boundary_Enable): a trigger armed later
             row += f", zones = {lua_list(names(a, 'zones', what))}, on = {'false' if a.get('on') is False else 'true'}"
@@ -3871,18 +3884,22 @@ if o.pick then foundry_AttackPick(o) else foundry_AttackNext(o) end
 if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
 elseif o.act == 'attack' then foundry_AttackAt(o, o.target or 'player0')
 elseif o.act == 'hold' and o.enc then
+foundry_SquadFollowsEnd(o)
 Squad_Command(o.enc, o.squad, 'Wait', 'hiPri')
 foundry_Aboard(o.enc, o.squad, function(a) Ai_Command(a, 'Wait', 'hiPri') end, 'hold')
 elseif o.act == 'move' and o.mpri == false then
 -- 0.514: no priority, as retail's advances: they fight on the way
+foundry_SquadFollowsEnd(o)
 Squad_CommandQueue(o.enc, o.squad, 'TacticalMove', o.to)
 foundry_Note('order move: ' .. o.enc .. ':' .. o.squad .. ' TacticalMove ' .. o.to .. ', queued, no priority')
 foundry_Aboard(o.enc, o.squad, function(a) Ai_CommandQueue(a, 'TacticalMove', o.to) end, 'move')
 elseif o.act == 'move' then
+foundry_SquadFollowsEnd(o)
 Squad_Command(o.enc, o.squad, 'TacticalMove', o.to, o.mpri or 'hiPri')
 foundry_Note('order move: ' .. o.enc .. ':' .. o.squad .. ' TacticalMove ' .. o.to .. ', ' .. (o.mpri or 'hiPri'))
 foundry_Aboard(o.enc, o.squad, function(a) Ai_Command(a, 'TacticalMove', o.to, o.mpri or 'hiPri') end, 'move')
 elseif o.act == 'close' then
+foundry_SquadFollowsEnd(o)
 Squad_Command(o.enc, o.squad, 'MoveToActor', 'player0', 1.0, 1, 'hiPri')
 foundry_Aboard(o.enc, o.squad, function(a) Ai_Command(a, 'MoveToActor', 'player0', 1.0, 1, 'hiPri') end, 'close')
 elseif o.act == 'strike' then
@@ -3997,6 +4014,16 @@ end
 -- watched, and 0.565's driver pick would have taken someone near it); a
 -- follow's Follow default is replaced by a Wait one
 tFoundryOrderedOut = tFoundryOrderedOut or {{}}
+-- 0.595: a squad's own order to move or hold ends the follows its vehicles
+-- are under (one parked can't move until it's let off)
+function foundry_SquadFollowsEnd(o)
+local r = tFoundryRoster[o.enc .. ':' .. o.squad]
+if not r then return end
+for j, a in ipairs(r.list) do
+local n = foundry_Name(a)
+if tFoundryFollows and tFoundryFollows[n] then foundry_OrderEnds(n, o.act) end
+end
+end
 function foundry_OrderEnds(v, act)
 local f = tFoundryFollows and tFoundryFollows[v]
 local d = tFoundryDrives[v]
@@ -5853,6 +5880,8 @@ Actor_StopAnimation(a)
 end
 end
 function foundry_PostReleaseAll(why)
+foundry_FollowsOff()
+foundry_HornEnd()
 for a, h in pairs(tFoundryFilmHeld) do
 tFoundryFilmHeld[a] = nil
 foundry_Note('film: ' .. a .. ' released (' .. why .. '): cinematic control off')
@@ -6616,7 +6645,7 @@ end
 function foundry_RemoveRelease(s)
 local ended = {{}}
 if tFoundryPace and tFoundryPace[s] then tFoundryPace[s] = nil table.insert(ended, 'pace') end
-if tFoundryFollows and tFoundryFollows[s] then tFoundryFollows[s] = nil table.insert(ended, 'follow watch') end
+if tFoundryFollows and tFoundryFollows[s] then tFoundryFollows[s] = nil Ai_Unanchor(s) table.insert(ended, 'follow watch') end
 if tFoundryDrives and tFoundryDrives[s] then foundry_DriveEnd(s, 'watch ended (removed after COMPLETE)') table.insert(ended, 'drive watch') end
 if tFoundryCrouch and tFoundryCrouch[s] and foundry_CrouchOff then foundry_CrouchOff(s, 'removed after COMPLETE') table.insert(ended, 'crouched hold') end
 if tFoundryRide and tFoundryRide[s] and foundry_RideOff then foundry_RideOff(s, 'remove') table.insert(ended, 'ride watch') end
@@ -6708,6 +6737,8 @@ end
 function foundry_Cleanup()
 if bFoundryCleaned then return end
 bFoundryCleaned = true
+foundry_FollowsOff()
+foundry_HornEnd()
 local why = 'cancelled'
 if bFoundryOver then why = 'failed' end
 local I = Utility_GetActorAsInt
@@ -6852,6 +6883,76 @@ function foundry_AfterOk(r, what)
 if not r.aw or tFoundryHappened[r.aw .. ':' .. r.an] then return true end
 foundry_Note(what .. ' skipped: ' .. r.when .. ':' .. tostring(r.zone or r.after) .. ' came before ' .. r.atext)
 return false
+end
+-- 0.595: a horn action (The Exchange: soldiers got into the player's truck at
+-- his horn). The answer is a bit of the AI (+0x4E0, 0x100, read by 0x87756), so
+-- an AI made again (woken from hibernation, boarded later) has it back: given
+-- again every 2 s to everyone named who is there, squads' joiners and the
+-- vehicles' crews too. Back on when the contract ends.
+tFoundryHorn = {}            -- actor (as int) -> { its name, answers }
+tFoundryHornActs = {}
+function foundry_HornStart(a)
+table.insert(tFoundryHornActs, a)
+if not Ai_EnableHornResponse then foundry_Note('horn: no Ai_EnableHornResponse') return end
+local n, gone = foundry_HornGive(a)
+foundry_Note('horn: ' .. n .. (a.on and ' answer' or ' ignore') .. ' the horn of the player'
+             .. (gone > 0 and (', ' .. gone .. ' not in the world yet (given when they are)') or ''))
+if not bFoundryHornTick then bFoundryHornTick = true Event_RelativeTimer('foundry_HornTick', 'b', 2.0) end
+end
+function foundry_IsVehicle(s)
+local ty = Actor_GetType and Actor_GetType(s)
+return ty and tFoundryNotDriven[ty] == nil
+end
+-- who each action means now, the last one to name someone winning, then given
+-- to all; only = the action just started (its people counted, not each logged)
+function foundry_HornGive(only)
+local want, gone, n, me = {}, 0, 0, Utility_GetActorAsInt(Utility_GetActor('player0'))
+local function one(s, a, how)
+local id = foundry_Id(s)
+if id and id ~= me and Actor_IsAlive(s) then want[id] = { s = s, a = a, how = how } end
+end
+for i, a in ipairs(tFoundryHornActs) do
+local who = {}
+for j, s in ipairs(a.targets) do table.insert(who, s) end
+for j, k in ipairs(a.rks or {}) do
+local r = tFoundryRoster[k]
+if r then for m, s in ipairs(r.list) do table.insert(who, s) end end
+end
+for j, s in ipairs(who) do
+if not Utility_DoesActorExist(s) then
+if a == only then gone = gone + 1 end
+elseif Actor_IsAlive(s) then
+if not foundry_IsVehicle(s) then one(s, a)
+elseif ActorVehicle_GetRiderList then
+local t = ActorVehicle_GetRiderList(s, true, true, true)
+if type(t) == 'table' then for m, r in pairs(t) do one(r, a, 'aboard ' .. foundry_Name(s)) end end
+end
+end
+end
+end
+for id, w in pairs(want) do
+local h = tFoundryHorn[id]
+Ai_EnableHornResponse(w.s, w.a.on)
+if w.a == only then n = n + 1
+elseif not h or h.on ~= w.a.on then
+foundry_Note('horn: ' .. foundry_Name(w.s) .. (w.a.on and ' answers' or ' ignores') .. ' it too (' .. (w.how or 'here now') .. ')')
+end
+tFoundryHorn[id] = { a = w.s, on = w.a.on }
+end
+return n, gone
+end
+function foundry_HornTick()
+if bFoundryOver then bFoundryHornTick = false return end
+foundry_HornGive(nil)
+Event_RelativeTimer('foundry_HornTick', 'b', 2.0)
+end
+function foundry_HornEnd()
+local n = 0
+for id, h in pairs(tFoundryHorn) do
+if not h.on and Utility_DoesActorExist(h.a) and Actor_IsAlive(h.a) then Ai_EnableHornResponse(h.a, true) n = n + 1 end
+end
+tFoundryHorn, tFoundryHornActs = {}, {}
+if n > 0 then foundry_Note('horn: ' .. n .. ' answer the horn of the player again (the contract is over)') end
 end
 -- 0.594: an order's, action's or radio line's "unless": someone taken captive
 -- or dead. What was once seen stays so (a captive held, carried, seated or
@@ -7313,6 +7414,7 @@ ActorVehicle_Lock(t, a.on and 'prokat' or 'none')
 foundry_Note('lock: ' .. t .. (a.on and ' locked: the player cannot get in' or ' unlocked'))
 else foundry_Note('lock: ' .. t .. ' not in the world') end
 end
+elseif a.act == 'horn' then foundry_HornStart(a)
 elseif a.act == 'zones' then
 for j, z in ipairs(a.zones) do
 Boundary_Enable(z, a.on)
@@ -7757,9 +7859,56 @@ foundry_Note('follow: ' .. v .. ' slower, ' .. foundry_Tenths(d) .. ' m from ' .
 end
 f.tier, f.bx, f.bz = tier, bx, bz
 end
-function foundry_ApproachPark(v, f, d, why)
+-- 0.595: parked is stopped (The Exchange, user: the motorcycles drove round
+-- and round near him, the technical back and forth). Two causes, read from the
+-- game's code: Ai_CommandClearAll empties the queue only, so a Follow default
+-- went on under it; and an anchor over 1 m (it was 3) has the AI drive back to
+-- it (0x6B150), so a vehicle that rolled on 4 m turned round for it. Now no
+-- Follow under it, and an anchor of 0, as retail's roadblocks: that puts its
+-- move, tactical, cover and operate behaviours at 0 and never calls it back
+-- (0x678E0). Its attack stays, for its guns; not seen to drive (0x758E0).
+-- Ai_Unanchor puts them back: every way out of a follow has it.
+function foundry_FollowHold(v, f)
 Ai_CommandClearAll(v)
-Ai_Anchor(v, 3, 1)
+Ai_CommandDefault(v, 'Wait', 'loPri')
+Ai_Anchor(v, 0)
+Ai_Command(v, 'Wait', 'hiPri')
+f.px, f.pz, f.pt = nil, nil, 0
+end
+tFoundryActing = { [0] = 'nothing', [1] = 'nothing', [2] = 'Wait', [4] = 'a move', [5] = 'TacticalMove', [6] = 'a place', [7] = 'an enemy',
+                   [8] = 'Operate or someone watched', [9] = 'TakeCover', [11] = 'Patrol', [12] = 'Follow', [16] = 'Exit' }
+-- each second while parked: once it stands (or 15 s on), over 2 m from there
+-- is said, at most every 10 s, 40 lines a contract, and it's held again
+function foundry_ParkWatch(v, f, x, z, d, vs)
+f.pt = (f.pt or 0) + 1
+if not f.px then
+if vs < 0.5 or f.pt >= 15 then f.px, f.pz = x, z end
+return
+end
+local moved = foundry_FollowDist(x, z, f.px, f.pz)
+if moved <= 2 or (f.psaid and f.pt < f.psaid) then return end
+iFoundryParkSaid = (iFoundryParkSaid or 0) + 1
+if iFoundryParkSaid <= 40 then
+local act = 'unknown (no Foundry Console 0.594)'
+if Foundry_AiTarget then
+local level, kind, on, grudge, who = Foundry_AiTarget(v)
+if level then act = (tFoundryActing[kind] or 'type') .. ' (' .. tostring(kind) .. '), target ' .. tostring(who) .. ', alert ' .. tostring(level)
+else act = 'none (no AI)' end
+end
+foundry_Note('follow: ' .. v .. ' parked but moved ' .. foundry_Tenths(moved) .. ' m, at ' .. foundry_Tenths(vs) .. ' m/s, '
+             .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (its AI on: ' .. act .. '); held again where it is')
+end
+foundry_FollowHold(v, f)
+f.psaid = 10
+end
+-- a contract over, or cancelled: whoever is parked may move again
+function foundry_FollowsOff()
+for v, f in pairs(tFoundryFollows) do
+if f.state == 'parked' and Utility_DoesActorExist(v) and Actor_IsAlive(v) then Ai_Unanchor(v) end
+end
+end
+function foundry_ApproachPark(v, f, d, why)
+foundry_FollowHold(v, f)
 local x, y, z = Actor_GetPosition(v)
 local tx, ty, tz = Actor_GetPosition(f.t)
 local behind = d
@@ -7833,9 +7982,7 @@ return (x - x2) * (x - x2) + (z - z2) * (z - z2) <= m * m
 end
 function foundry_TrailHold(v, f, why, d, vs, ts)
 local r = f.tr
-Ai_CommandClearAll(v)
-Ai_Anchor(v, 3, 1)
-Ai_Command(v, 'Wait', 'hiPri')
+foundry_FollowHold(v, f)
 r.tier, r.off, r.drive = nil, 0, 0
 local x, y, z = Actor_GetPosition(v)
 r.stop = vs > 2 and { x, z, vs, 0 } or nil
@@ -8066,6 +8213,7 @@ for v, f in pairs(tFoundryFollows) do foundry_CrumbsFor(f.t) end
 for v, f in pairs(tFoundryFollows) do
 any = true
 if bFoundryOver then
+if f.state == 'parked' and Utility_DoesActorExist(v) and Actor_IsAlive(v) then Ai_Unanchor(v) end
 tFoundryFollows[v] = nil
 elseif not Utility_DoesActorExist(v) then
 foundry_Note('follow: ' .. v .. ' LOST: gone from the world (despawned or removed)')
@@ -8089,6 +8237,7 @@ local vs = Actor_GetVelocity and Actor_GetVelocity(v) or 0
 if type(vs) ~= 'number' then vs = 0 end
 local early = vs
 if early > 15 then early = 15 end
+if f.state == 'parked' then foundry_ParkWatch(v, f, x, z, d, vs) end
 if f.wait and f.wait > 0 then f.wait = f.wait - 1 end
 if f.put then
 -- 0.527: a catch-up checked 1 s on (The Exchange: put on the route, it was
@@ -8123,8 +8272,7 @@ end
 elseif f.state == 'approach' then
 -- 0.578: foundry_ApproachTick has it (every 0.25 s)
 elseif tspeed < 2 and d <= f.dist + 8 + early then
-Ai_CommandClearAll(v)
-Ai_Anchor(v, 3, 1)
+foundry_FollowHold(v, f)
 f.state, f.parkd, f.chase = 'parked', d, nil
 foundry_Note('follow: ' .. v .. ' parked at ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (' .. f.t .. ' at '
              .. foundry_Tenths(tspeed) .. ' m/s' .. (d > f.dist + 8 and (', it at ' .. foundry_Tenths(vs) .. ' m/s: parked early') or '')

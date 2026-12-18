@@ -2001,6 +2001,70 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
         self.assertLess(new.positions["truck"][2], new.positions["player0"][2] - 3, " | ".join(new.notes))
 
+    def test_horn_action(self):
+        """0.595 (The Exchange: soldiers got into the player's truck at his horn): people, squads and crews ignore
+        it, later arrivals too, the last action to name someone wins, and it's back on after the contract."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "do": "horn", "targets": ["car", "late"], "squads": ["enc:Party"], "on": False},
+                           {"when": "start", "delay": 6, "do": "horn", "targets": ["p1"], "on": True}]}
+        scripts, world = build(doc, squads={"enc:Party": ["p1", "p2"]})
+        world.actors |= {"car", "p1", "p2", "crew1", "crew2"}
+        world.vehicles.update({"car": "TYPE_VEHICLE_CAR_GENERAL"})
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.riding.update({"crew1": "car", "player0": "car"})
+        ct.start(g, "sw_sk30", {})
+        g.advance(1)
+        on = lambda: {a[0]: a[1] for n, a in g.calls if n == "Ai_EnableHornResponse"}
+        self.assertEqual(on(), {"p1": False, "p2": False, "crew1": False})
+        self.assertIn("horn: 3 ignore the horn of the player, 1 not in the world yet", " | ".join(g.notes))
+        world.actors.add("late")
+        g.riding["crew2"] = "car"
+        g.advance(20)
+        self.assertEqual(on(), {"p1": True, "p2": False, "crew1": False, "crew2": False, "late": False})
+        notes = " | ".join(n for n in g.notes if "horn: " in n)
+        self.assertEqual(notes.count("ignores it too"), 2, notes)       # once each, and no to and fro over p1
+        self.assertEqual(notes.count("answers it too"), 0, notes)
+        g.invoke(g.mission, "foundry_Fail", "test")
+        self.assertEqual(on(), dict.fromkeys(("p1", "p2", "crew1", "crew2", "late"), True))
+        for bad in ({}, {"squads": ["Party"]}, {"squads": "enc:Party"}):
+            with self.assertRaisesRegex(ValueError, "squads"):
+                build(dict(doc, actions=[{"when": "start", "do": "horn", **bad}]))
+
+    def test_a_parked_follower_stands_still(self):
+        """0.595 (The Exchange, user: "the two motorcycles and the technical still drive around when they get close"):
+        parked is stopped, however it came to park, until the player is off again."""
+        for trail in (False, True):
+            for start, brake in (((0.0, 0.0, -100.0), 1.5), ((0.0, 0.0, -9.0), 6.0), ((0.0, 0.0, -40.0), 2.0)):
+                with self.subTest(trail=trail, start=start):
+                    doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+                           "orders": [{"when": "start", "targets": ["bike"], "do": "follow", "ring": [14, 26], "resume": 40,
+                                       **({"trail": True} if trail else {})}]}
+                    scripts, world = build(doc)
+                    world.actors |= {"bike", missions.follow_marker_name("sw_sk30", 1)}
+                    world.vehicles.update({"bike": "TYPE_VEHICLE_MOTORCYCLE"})
+                    g = ct.ContractGame(scripts, world, set(), set())
+                    g.FOLLOW_DRIVE, g.DRIVE_BRAKE = True, brake
+                    g.positions.update({"player0": (0.0, 0.0, 0.0), "bike": start})
+                    ct.start(g, "sw_sk30", {})
+                    g.advance(25)
+                    was, run = g.positions["bike"], 0.0
+                    for _ in range(300):
+                        g.advance(.1)
+                        x, _, z = g.positions["bike"]
+                        run += math.hypot(x - was[0], z - was[2])
+                        was = (x, 0.0, z)
+                    notes = " | ".join(n for n in g.notes if "follow: " in n)
+                    self.assertLess(run, 1.0, notes)
+                    self.assertNotIn("parked but moved", notes)
+                    # shoved 5 m (a hit, the player's bumper): said, and it stays where it ended up
+                    g.positions["bike"] = (was[0] + 5.0, 0.0, was[2])
+                    g.advance(12)
+                    self.assertRegex(" | ".join(g.notes), r"follow: bike parked but moved 5 m, at 0 m/s")
+                    self.assertAlmostEqual(g.positions["bike"][0], was[0] + 5.0, delta=1.0)
+                    g.positions["player0"] = (0.0, 0.0, 90.0)        # off again
+                    g.advance(12)
+                    self.assertGreater(math.hypot(g.positions["bike"][0] - was[0] - 5, g.positions["bike"][2] - was[2]), 20)
+
     def test_a_trail_follower_keeps_to_the_route(self):
         """0.592 (Gaza's Lifeline: the second aid truck ran into the player or drove off in odd directions):
         "trail" drives the target's own route, stops short whatever he does, at either truck's brakes and top speed."""
