@@ -3111,6 +3111,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             park = o.get("park", True)
             if park not in (True, False):
                 raise ValueError(f"{what}: \"park\" is true (vehicles park round the target; the default) or false")
+            if not park and o.get("trail"):
+                raise ValueError(f"{what}: \"trail\" parks behind the target by itself: leave \"park\" out")
             if park:
                 ring = o.get("ring", [10, 20])
                 if (not isinstance(ring, list) or len(ring) != 2
@@ -3122,7 +3124,9 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                     raise ValueError(f"{what}: \"resume\" is metres (5 to 300): the target this far off, a parked one follows again")
                 if resume <= ring[1]:
                     raise ValueError(f"{what}: \"resume\" ({resume} m) must be beyond the ring ({ring[1]} m)")
-                catch = o.get("catch_up", 150)
+                # (0.592: a trail follower drives; a car's catch-up has never held
+                # in any of Gaza's logs, its body staying where it was)
+                catch = o.get("catch_up", False if o.get("trail") else 150)
                 if catch is not False and (not isinstance(catch, (int, float)) or isinstance(catch, bool) or catch < resume + 20):
                     raise ValueError(f"{what}: \"catch_up\" is metres behind before it's brought up behind the target "
                                      f"(more than \"resume\" + 20), or false")
@@ -3130,6 +3134,18 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                         f"catch = {float(catch) if catch is not False else 0:g}, nmembers = {len(members)}")
                 if act == "follow":
                     row += f", mark = {_lua_str(follow_marker_name(asset_id, k))}"     # 0.578: the approach's
+                # 0.592 (Lifeline: the second aid truck ran into the player or
+                # drove off in odd directions): "trail" keeps a ground vehicle on
+                # the target's own route, a gap behind, never aimed at the target
+                trail = o.get("trail", False)
+                if trail is not False and trail is not True and (
+                        isinstance(trail, bool) or not isinstance(trail, (int, float)) or not 12 <= trail <= 60):
+                    raise ValueError(f"{what}: \"trail\" is true (20 m behind on the target's own route), "
+                                     f"the metres behind (12 to 60), or false")
+                if trail is not False:
+                    if act != "follow" or len(members) != 1:
+                        raise ValueError(f"{what}: \"trail\" is for a follow order with one vehicle (one order each)")
+                    row += f", trail = {20.0 if trail is True else float(trail):g}"
         if act == "follow":
             # 0.534: how they keep up (foundry_Pace: people re-ordered to run or
             # sprint when behind; vehicles flat out when far behind)
@@ -7455,9 +7471,12 @@ Ai_CommandDefault(v, 'Follow', o.target, dist, 'medPri')
 local x, y, z = Actor_GetPosition(v)
 tFoundryFollows[v] = { o = o, t = o.target, dist = dist, state = 'following', lx = x, lz = z, still = 0,
                        pveh = foundry_FollowVehicle(o.target), mark = o.mark }
+if not o.trail then
 foundry_Note('follow: ' .. v .. ' following ' .. o.target .. ' at ' .. foundry_Tenths(dist) .. ' m (' .. tostring(ty)
              .. '; parks there when ' .. o.target .. ' is under 2 m/s, resumes past ' .. o.resume .. ' m'
              .. (o.catch > 0 and (', brought up from ' .. o.catch .. ' m behind') or '') .. ')')
+end
+if o.trail then foundry_TrailStart(v, tFoundryFollows[v]) end
 if not bFoundryFollowTick then bFoundryFollowTick = true Event_RelativeTimer('foundry_FollowTick', 'b', 1.0) end
 if not bFoundryApproachTick then bFoundryApproachTick = true Event_RelativeTimer('foundry_ApproachTick', 'b', 0.25) end
 return true
@@ -7481,6 +7500,7 @@ Ai_CommandClearAll(v)
 Ai_CommandDefault(v, 'Follow', f.t, f.dist, 'medPri')
 f.state, f.still = 'following', 0
 foundry_Note('follow: ' .. v .. ' ' .. why)
+if f.tr then foundry_TrailStart(v, f) end
 end
 -- the target's route: where it was each 2 s (the last 90), and its speed,
 -- kept by its own 1 s timer (0.512: a pursuit's too)
@@ -7592,6 +7612,239 @@ foundry_Note('follow: ' .. v .. ' slowing at ' .. foundry_Tenths(f.slowat) .. ' 
              .. ' m from ' .. f.t .. ', ' .. foundry_Tenths(behind) .. ' m behind (' .. why .. '; nearest '
              .. foundry_Tenths(f.mind) .. ' m)')
 end
+-- 0.592 "trail" (Lifeline's second aid truck ran into the player, or drove
+-- off in odd directions: the engine's Follow aims at him and picks its own
+-- road, and the approach above only begins with him under 4 m/s). The
+-- vehicle keeps to the route the target itself took: its points, 3 m apart,
+-- from the vehicle up to the target, dropped as it passes them, cut where
+-- the target comes back over them. It drives (MoveToActor) to the order's
+-- marker, at most 20 m or 3 s ahead of it on that route and never nearer
+-- the target than the gap, at no more than the speed it can stop from
+-- (3 m/s2, half a second to react) before the gap, whatever the target's
+-- speed; slower where the route bends. Stopped (orders cleared, anchored)
+-- when it's there, when the target comes back toward it, or when it couldn't
+-- stop short of 8 m; off again once the route is the gap + 6 m long and the
+-- target isn't coming its way.
+function foundry_TrailStart(v, f)
+local gap = f.o.trail
+f.dist = gap
+f.tr = { pts = {}, gap = gap, say = 0, drive = 0, full = (f.tr and f.tr.full) or 15 }
+f.state = 'trail'
+Ai_CommandDefault(v, 'Wait', 'loPri')       -- no Follow under it to aim at the target
+local x, y, z = Actor_GetPosition(v)
+local tx, ty, tz = Actor_GetPosition(f.t)
+-- the coarse route (a point each 2 s) from its point nearest the vehicle on
+local c = tFoundryCrumbs[f.t]
+local best, bd = nil, 30
+if c then
+for k = 1, table.getn(c.pts) do
+local m = foundry_FollowDist(x, z, c.pts[k][1], c.pts[k][3])
+if m <= bd then best, bd = k, m end
+end
+end
+if best then
+for k = best, table.getn(c.pts) do foundry_TrailAdd(f.tr, c.pts[k][1], c.pts[k][2], c.pts[k][3]) end
+end
+foundry_TrailAdd(f.tr, tx, ty, tz)
+foundry_Note('follow: ' .. v .. ' keeps to the route ' .. f.t .. ' takes, ' .. foundry_Tenths(gap) .. ' m behind ('
+             .. table.getn(f.tr.pts) .. ' points of it, ' .. foundry_Tenths(foundry_FollowDist(x, z, tx, tz)) .. ' m off'
+             .. ((f.mark and Utility_DoesActorExist(f.mark)) and '' or '; NO marker: it drives at ' .. f.t) .. ')')
+end
+function foundry_TrailAdd(r, x, y, z)
+local n = table.getn(r.pts)
+local l = 0
+if n > 0 then l = foundry_FollowDist(x, z, r.pts[n][1], r.pts[n][3]) end
+if n > 0 and l < 3 then return end
+-- back over his own route (within 12 m of a point over 30 m of it ago): what's between is cut
+local along = l
+for k = n, 1, -1 do
+if along > 30 and foundry_FollowNear(x, z, r.pts[k][1], r.pts[k][3], 12) then
+while table.getn(r.pts) > k do table.remove(r.pts) end
+n = k
+l = foundry_FollowDist(x, z, r.pts[n][1], r.pts[n][3])
+break
+end
+along = along + r.pts[k].l
+end
+local q = { x, y, z }
+q.l = l
+table.insert(r.pts, q)
+if table.getn(r.pts) > 400 then table.remove(r.pts, 1) end
+end
+function foundry_FollowNear(x, z, x2, z2, m)
+return (x - x2) * (x - x2) + (z - z2) * (z - z2) <= m * m
+end
+function foundry_TrailHold(v, f, why, d, vs, ts)
+local r = f.tr
+Ai_CommandClearAll(v)
+Ai_Anchor(v, 3, 1)
+Ai_Command(v, 'Wait', 'hiPri')
+r.tier, r.off, r.drive = nil, 0, 0
+local x, y, z = Actor_GetPosition(v)
+r.stop = vs > 2 and { x, z, vs, 0 } or nil
+f.state, f.parkd = 'parked', d
+foundry_Note('follow: ' .. v .. ' stopping, ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ' (' .. why .. '; it at '
+             .. foundry_Tenths(vs) .. ' m/s, ' .. f.t .. ' at ' .. foundry_Tenths(ts) .. ' m/s)')
+end
+function foundry_TrailStep(v, f, x, y, z, tx, ty, tz, d, vs)
+local r = f.tr
+-- the target's velocity over the last half second (looked at each 0.25 s)
+local a = f.tsh[table.getn(f.tsh) - 2] or f.tsh[1]
+local k = table.getn(f.tsh) - 1
+if k > 2 then k = 2 end
+local tvx, tvz = 0, 0
+if k > 0 then tvx, tvz = (tx - a[1]) / (k * 0.25), (tz - a[2]) / (k * 0.25) end
+local ts = foundry_Root(tvx * tvx + tvz * tvz)
+if ts > 60 then                              -- put somewhere else (a script's move): its route starts over
+r.pts = {}
+tvx, tvz, ts = 0, 0, 0
+end
+foundry_TrailAdd(r, tx, ty, tz)
+-- what the vehicle has passed is dropped: before the nearest of its first
+-- points, and that one too once it's beyond it
+local n = table.getn(r.pts)
+local best, bd = 1, nil
+local m = n
+if m > 12 then m = 12 end
+for i = 1, m do
+local q = r.pts[i]
+local d2 = (q[1] - x) * (q[1] - x) + (q[3] - z) * (q[3] - z)
+if not bd or d2 < bd then best, bd = i, d2 end
+end
+for i = 1, best - 1 do table.remove(r.pts, 1) end
+if r.pts[2] then
+local p, q = r.pts[1], r.pts[2]
+if (x - p[1]) * (q[1] - p[1]) + (z - p[3]) * (q[3] - p[3]) > 0 then table.remove(r.pts, 1) end
+end
+n = table.getn(r.pts)
+-- how long the route from it to the target is
+local off = foundry_FollowDist(x, z, r.pts[1][1], r.pts[1][3])
+local D = off + foundry_FollowDist(r.pts[n][1], r.pts[n][3], tx, tz)
+for i = 2, n do D = D + r.pts[i].l end
+-- how fast the target comes toward it (negative: goes away)
+local toward = 0
+if d > 0.5 then toward = (tvx * (x - tx) + tvz * (z - tz)) / d end
+local away = 0
+if toward < 0 then away = 0 - toward end
+-- close: said once each time, with who is moving
+if d < 8 then
+if not r.near then
+r.near = true
+foundry_Note('follow: ' .. v .. ' UNDER 8 m: ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ', it at ' .. foundry_Tenths(vs)
+             .. ' m/s, ' .. f.t .. ' at ' .. foundry_Tenths(ts) .. ' m/s' .. (toward > 1 and ' (coming toward it)' or ''))
+end
+elseif d > 11 then r.near = nil end
+if f.state == 'parked' then
+-- how far it really took to stop (Gaza's logs: 2 to 4 m/s2)
+if r.stop then
+r.stop[4] = r.stop[4] + 1
+local sd = foundry_FollowDist(x, z, r.stop[1], r.stop[2])
+if vs < 0.5 then
+foundry_Note('follow: ' .. v .. ' stood still ' .. foundry_Tenths(sd) .. ' m on from ' .. foundry_Tenths(r.stop[3]) .. ' m/s ('
+             .. foundry_Tenths(r.stop[4] * 0.25) .. ' s), ' .. foundry_Tenths(d) .. ' m from ' .. f.t)
+r.stop = nil
+elseif r.stop[4] >= 40 then
+foundry_Note('follow: ' .. v .. ' told to stop 10 s ago, STILL at ' .. foundry_Tenths(vs) .. ' m/s, ' .. foundry_Tenths(sd) .. ' m on')
+r.stop = nil
+end
+end
+if D > r.gap + 6 + vs * vs / 4 and d > 12 + vs * vs / 4 and toward < 1 then r.off = (r.off or 0) + 1 else r.off = 0 end
+if r.off < 2 then return end
+f.state, r.stop = 'trail', nil
+Ai_Unanchor(v)
+foundry_Note('follow: ' .. v .. ' off again, ' .. foundry_Tenths(D) .. ' m of route to ' .. f.t)
+end
+-- stop: it couldn't (3 m/s2) short of 8 m with the target braking hard (8); the
+-- target coming back; or it's there
+local room = vs * vs / 6 - away * away / 16
+if room < 0 then room = 0 end
+if d < 8 + vs * 0.25 + room then foundry_TrailHold(v, f, 'TOO CLOSE', d, vs, ts) return end
+if toward > 2 and d < 60 + vs * 2 then foundry_TrailHold(v, f, f.t .. ' coming back toward it', d, vs, ts) return end
+if D <= r.gap + 3 + vs * 0.25 + vs * vs / 6 and ts < 2 then foundry_TrailHold(v, f, 'at its place on the route', d, vs, ts) return end
+-- the speed: the target's, more or less as the gap (wider at speed) is too
+-- long or short, never more than it can stop from before the gap (the
+-- target itself needs some way to stop: 8 m/s2)
+local far = 8 + ts * 0.5 + ts * ts * 0.104   -- (what it needs to stop in, less what the target does)
+if far < r.gap + ts * 0.8 then far = r.gap + ts * 0.8 end
+local want = ts + (D - far) * 0.4
+local L = D - r.gap + ts * ts / 16
+if L < 0 then L = 0 end
+local most = foundry_Root(2.25 + 6 * L) - 1.5
+if want > most then want = most end
+-- the marker: 20 m or 3 s ahead on the route, short of the gap; a stretch
+-- with no points (before it reached the route) is left to the game's roads
+local ahead = vs * 3
+if ahead < 20 then ahead = 20 end
+ahead = ahead + (r.stuck or 0) * 20         -- (it wouldn't drive: somewhere further on)
+if ahead > D - r.gap then ahead = D - r.gap end
+if ahead < 1 then ahead = 1 end
+local px, py, pz = x, y, z
+local mx, my, mz = x, y, z
+local cov = 0                                -- the route's length up to (px, pz)
+for i = 1, n + 1 do
+local q = r.pts[i]
+local qx, qy, qz, seg = tx, ty, tz, off
+if q then
+qx, qy, qz = q[1], q[2], q[3]
+if i > 1 then seg = q.l end
+else seg = foundry_FollowDist(px, pz, tx, tz) end
+local upto = ahead
+if seg > 25 and D - r.gap > upto then upto = D - r.gap end
+if upto <= cov + seg or not q then
+local t = 1
+if seg > 0.1 then t = (upto - cov) / seg end
+if t > 1 then t = 1 end
+mx, my, mz = px + (qx - px) * t, py + (qy - py) * t, pz + (qz - pz) * t
+break
+end
+cov = cov + seg
+px, py, pz = qx, qy, qz
+end
+-- a bend in the route's next 12 points: 12 m/s past 30 degrees, 7 past 60
+local u, w, e = r.pts[1], r.pts[5], r.pts[9]
+if u and w and e then
+local ax, az, bx, bz = w[1] - u[1], w[3] - u[3], e[1] - w[1], e[3] - w[3]
+local la, lb = foundry_Root(ax * ax + az * az), foundry_Root(bx * bx + bz * bz)
+if la > 1 and lb > 1 then
+local c = (ax * bx + az * bz) / (la * lb)
+if c < 0.5 then if want > 7 then want = 7 end
+elseif c < 0.87 then if want > 12 then want = 12 end end
+end
+end
+-- what speed 1 is differs by vehicle (Gaza's trucks did 25 to 28 m/s flat
+-- out): 15 m/s until one held for 2 s has shown more
+if r.tier and r.drive >= 8 and vs > r.tier * r.full then r.full = vs / r.tier end
+if r.full > 30 then r.full = 30 end
+local s = want / r.full
+local tier = 0.3
+for j, q in ipairs({ 0.45, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0 }) do if s >= q then tier = q end end
+-- slower at once, faster only after a second
+r.drive = r.drive + 1
+if r.tier and tier > r.tier and r.drive < 4 then tier = r.tier end
+local to = f.mark
+if to and Utility_DoesActorExist(to) then Actor_SetPosition(to, mx, my, mz) else to = nil end
+-- given again when the speed changes, or the marker is 8 m on (3 m when it's
+-- nearly there)
+if r.tier ~= tier or not r.mx or not foundry_FollowNear(mx, mz, r.mx, r.mz, (ahead < 20 and 3) or 8) then
+if tier ~= r.tier then r.drive = 0 end
+Ai_CommandClearAll(v)
+Ai_Command(v, 'MoveToActor', to or f.t, tier, to and 2 or r.gap, 'hiPri')
+r.tier, r.mx, r.mz = tier, mx, mz
+end
+-- every 5 s: the gap, the speeds; not moving for 5 s: said, and given again
+r.say = r.say + 1
+if r.say >= 20 then
+r.say = 0
+local moved = r.sx and foundry_FollowDist(x, z, r.sx, r.sz) or 99
+r.sx, r.sz = x, z
+foundry_Note('follow: ' .. v .. ' on the route: ' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ', ' .. foundry_Tenths(D) .. ' m along it, it '
+             .. foundry_Tenths(vs) .. ' m/s (asked ' .. foundry_Tenths(tier * r.full) .. '), ' .. f.t .. ' ' .. foundry_Tenths(ts) .. ' m/s'
+             .. (off > 15 and (', ' .. foundry_Tenths(off) .. ' m OFF the route') or '')
+             .. (moved < 1 and '; NOT moving for 5 s, given again' or ''))
+if moved < 1 then r.tier, r.stuck = nil, (r.stuck or 0) + 1 else r.stuck = nil end
+if (r.stuck or 0) > 5 then r.stuck = 1 end
+end
+end
 -- every 0.25 s while anything follows: the target's speed from its own
 -- samples (the route's is a second or two behind), the approach begun inside
 -- 3x the ring's outer radius or the vehicle's braking distance at its speed
@@ -7617,7 +7870,9 @@ local vs = Actor_GetVelocity and Actor_GetVelocity(v) or 0
 if type(vs) ~= 'number' then vs = 0 end
 local close = f.o.ring1 * 0.6
 if close < 3 then close = 3 end
-if f.state == 'approach' then
+if f.tr then
+foundry_TrailStep(v, f, x, y, z, tx, ty, tz, d, vs)
+elseif f.state == 'approach' then
 if d < f.mind then f.mind = d end
 if ts >= 4 then f.moving = (f.moving or 0) + 1 else f.moving = 0 end
 if d < close then
@@ -7702,7 +7957,9 @@ foundry_Note('follow: ' .. v .. ' caught up but did NOT hold (' .. f.fails .. ')
 foundry_FollowGo(v, f, 'follow given again where it stands (' .. foundry_Tenths(d) .. ' m from ' .. f.t .. ')')
 end
 f.put = nil
-elseif f.state == 'parked' then
+elseif f.tr and not (f.o.catch > 0 and d > f.o.catch and not f.nocatch and not (f.wait and f.wait > 0)) then
+-- 0.592 "trail": foundry_TrailStep has it (every 0.25 s)
+elseif f.state == 'parked' and not f.tr then
 if d > f.o.resume and d > (f.parkd or 0) + 10 then
 foundry_FollowGo(v, f, 'resuming (' .. f.t .. ' ' .. foundry_Tenths(d) .. ' m off)')
 end

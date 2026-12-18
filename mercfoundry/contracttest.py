@@ -260,6 +260,7 @@ class ContractGame(Game):
         self.ai_default = {}
         # 0.578: the drive model (FOLLOW_DRIVE)
         self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, set(), {}, {}
+        self.drive_goal = {}        # 0.592: where each MoveToActor was aimed when given (DRIVE_SNAPSHOT)
         self.drive_nearest, self.drive_turned, self.drive_ring = {}, {}, {}
         # 0.580: the air model (AIR_FLY)
         self.air_cmd, self.air_vel, self.air_flown, self.air_close, self.air_low = {}, {}, {}, {}, {}
@@ -862,6 +863,7 @@ class ContractGame(Game):
     # nothing to do it brakes. What each does near the player is kept: its
     # nearest pass, how far inside its stop it went, how much it turned there.
     FOLLOW_DRIVE = False
+    DRIVE_SNAPSHOT = False        # 0.592: a MoveToActor goes to where the actor was when it was given
     DRIVE_STEP, DRIVE_TOP, DRIVE_ACCEL, DRIVE_BRAKE, DRIVE_TURN = 0.1, 15.0, 4.0, 6.0, 1.5
 
     def drive_order(self, name, args):
@@ -884,6 +886,7 @@ class ContractGame(Game):
             f = min(f, 1.0)             # (the vehicle's top speed: a factor over 1 is flat out, no faster)
             r = float(args[4]) if len(args) > 4 and isinstance(args[4], (int, float)) else 1.0
             self.drive_cmd[v] = ("moveto", _s(args[2]), f, r)
+            self.drive_goal[v] = self.where(_s(args[2]))
         elif name == "Ai_CommandClearAll":
             self.drive_cmd.pop(v, None)
         elif name == "Ai_Anchor":
@@ -903,7 +906,7 @@ class ContractGame(Game):
             h = self.heading.get(v)
             want = 0.0
             if mode and v not in self.anchored:
-                tx, _, tz = self.where(mode[1])
+                tx, _, tz = self.drive_goal[v] if self.DRIVE_SNAPSHOT and mode[0] == "moveto" else self.where(mode[1])
                 d = math.hypot(tx - x, tz - z)
                 if d > mode[3]:
                     want = self.DRIVE_TOP * mode[2]
@@ -921,7 +924,8 @@ class ContractGame(Game):
                 self.positions[v] = (x, y, z)
             self.speeds[v], self.heading[v] = s, h
             dp = math.hypot(px - x, pz - z)
-            if dp < self.drive_nearest.get(v, 1e9):
+            # (0.592: while it moves; a player driving past one that stands isn't its doing)
+            if dp < self.drive_nearest.get(v, 1e9) and (s > 0.5 or v not in self.drive_nearest):
                 self.drive_nearest[v] = dp
 
     # 0.580, for tests: aircraft fly (AIR_FLY). A helicopter or plane told to
@@ -1820,12 +1824,28 @@ def _new_game(scripts, world, retail):
     return ContractGame(scripts, world, retail["called"], retail["defined"])
 
 
+def _lost_markers(cid, scripts, world):
+    """0.592: the markers the build makes for a contract's orders and posts
+    (a follow's, a wing's, a post's, a drop's) that its script names and the
+    built layers don't have: without it a follower drives at the player
+    (Lifeline's second aid truck, its layer "unnamed")."""
+    if not world.known:
+        return []
+    text = scripts.get(name_hash(cid)) or ""
+    if isinstance(text, (bytes, bytearray)):
+        text = text.decode("latin-1")
+    names = set(re.findall(r"""["'](foundry_(?:follow|wing|post|watch|drop)_%s_[0-9_]+)["']""" % re.escape(cid.lower()), text))
+    return [f"marker {n!r} isn't in the build's layers by that name: what drives to it has nowhere to go"
+            for n in sorted(names) if n.lower() not in world.actors]
+
+
 def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     """One contract: started, played to completion, then a failure run for
     each fail condition. Returns a Report. stall_drops (0.522): every drop's
     path stalls, as Gaza's did when its paths weren't loaded; each must still
     land (its MoveToActor fallback)."""
     rep = Report(cid)
+    rep.problems += _lost_markers(cid, scripts, world)
     g = _new_game(scripts, world, retail)
     g.STALL_DROPS = stall_drops
     g.FOLLOW_DRIVE = True               # 0.578: following ground vehicles drive (drive_problems)

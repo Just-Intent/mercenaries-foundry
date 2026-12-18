@@ -853,6 +853,16 @@ class ModBuildTests(unittest.TestCase):
         recs = self.records("assets.dsk")
         paths = [v for (k, kind), v in recs.items() if k == name_hash("sw_sk20") and b"foundry_post_sw_sk20_1" in v]
         self.assertTrue(paths, [kind for (k, kind) in recs if k == name_hash("sw_sk20")])
+        # 0.592: in an "unnamed" layer too (Lifeline's follower had no marker: written without its name)
+        self.write("encounters/sw_sk20.json", json.dumps({"map": "swn", "unnamed": True, "objects": [
+            {"from": "jeep_template", "name": "sk20_rep", "named": True, "position": [0, 0, 0]},
+            {"from": "jeep_template", "name": "sk20_crate", "position": [5, 0, 0]}]}))
+        with unittest.mock.patch.object(_run, "STEPS", steps), \
+                unittest.mock.patch.object(_ms, "POST_MARKER_FROM", "jeep_template"):
+            modbuild.build(self.project, self.data, self.out)
+        body = b"".join(v for (k, kind), v in self.records("assets.dsk").items() if k == name_hash("sw_sk20"))
+        self.assertIn(b"foundry_post_sw_sk20_1", body)
+        self.assertNotIn(b"sk20_crate", body)
 
     def test_layer_name_limit(self):
         # more names than the game's named-object table can take are refused

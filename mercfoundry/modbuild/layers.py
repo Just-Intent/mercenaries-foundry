@@ -521,6 +521,9 @@ def _apply_encounters(data, folder, result):
             posts += _ms.drop_markers(layer.lower(), mission_docs[layer.lower()], doc.get("paths"))
             # 0.578: and each parking follow's marker, moved behind its target as its vehicles come in
             posts += _ms.follow_markers(layer.lower(), mission_docs[layer.lower()], doc)
+            # 0.592: named whatever the layer says: an "unnamed" one's was written without
+            # its name (Lifeline), so the script never found it and drove at the player
+            posts = [dict(p, named=True) for p in posts]
             if posts:
                 doc = dict(doc, objects=list(doc.get("objects") or []) + posts)
         if layer.lower() in mission_docs and mission_docs[layer.lower()].get("waves"):

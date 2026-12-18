@@ -5,6 +5,8 @@ queue), so a contract that stalls, never pays, posts a blank mail, names
 something the build doesn't have or calls a function the game lacks shows
 up without the retail archives."""
 
+import math
+import re
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -108,6 +110,13 @@ def build(doc=DOC, extra="", squads=None):
     return scripts, w
 
 
+def with_markers(scripts, world):
+    """0.592: the world with the markers every real build adds for the
+    contract's posts, drops, follows and wings (these worlds are made by hand)."""
+    world.actors |= set(re.findall(r"foundry_(?:follow|wing|post|watch|drop)_sw_sk30_[0-9_]+", scripts[name_hash("sw_sk30")]))
+    return world
+
+
 def retail(scripts, missing=()):
     """The game's names as the framework and the contract use them: every
     call no script defines is the engine's, except `missing`."""
@@ -130,7 +139,9 @@ def missions_defined(scripts):
 
 
 class ContractTestTests(unittest.TestCase):
-    def run_one(self, scripts, world, missing=()):
+    def run_one(self, scripts, world, missing=(), markers=True):
+        if markers:
+            with_markers(scripts, world)
         return ct.test_contract("sw_sk30", scripts, world, retail(scripts, missing), {})
 
     def test_a_contract_played_through(self):
@@ -275,13 +286,13 @@ class ContractTestTests(unittest.TestCase):
                "orders": [{"when": "start", "targets": ["tank2"], "do": "follow"}]}
         scripts, world = build(doc)
         world.aitypes = {"doc": ("civilian", "civ_hum_prisoner"), "tank2": ("civilian", "civ_hum_a")}
-        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        rep = ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {})
         self.assertEqual(len(rep.problems), 2, rep.problems)
         self.assertTrue(rep.problems[0].startswith("escort foundry1: doc has the civilian AI (aiType civilian, model civ_hum_prisoner)"))
         self.assertIn('"aiType": "general"', rep.problems[0])
         self.assertTrue(rep.problems[1].startswith("order 1 (follow): tank2 has the civilian AI"))
         world.aitypes = {"doc": ("general", "civ_hum_prisoner"), "tank2": ("general", "")}
-        self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
+        self.assertEqual(ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {}).problems, [])
 
     def test_civilian_ai_runner_fails_and_circling_is_logged(self):
         """0.590 (Sanctuary: a courier ran three circles at the market's west end
@@ -524,7 +535,7 @@ class ContractTestTests(unittest.TestCase):
         self.assertIn("touches a held filmer between 'held' and 'released': Actor_SetYaw on tank1", rep3.problems)
         # its path missing from the build's layers: said
         world.actors.discard("foundry_post_sw_sk30_2")
-        rep = self.run_one(scripts, world)
+        rep = self.run_one(scripts, world, markers=False)
         self.assertTrue(any("post marker 'foundry_post_sw_sk30_2'" in p for p in rep.problems), rep.problems)
 
     def _post_doc(self):
@@ -1356,7 +1367,7 @@ class RetailMechanicsTests(unittest.TestCase):
     def test_every_new_mechanic_played_through(self):
         scripts, world = build(MECHANICS)
         world.actors |= {"vip", "alarm1", "bunker1", "heli1"}
-        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        rep = ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
         for s in ("action spawner", "action flyby", "action traffic", "drop landed: heli1", "moment: arrived heli1",
@@ -1376,7 +1387,7 @@ class RetailMechanicsTests(unittest.TestCase):
         doc["actions"][7]["anchor"] = True
         scripts, world = build(doc)
         world.actors |= {"vip", "alarm1", "bunker1", "heli1"}
-        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        rep = ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
         for s in ("drive: heli1 ordered: drop along p1 (TYPE_VEHICLE_CAR_GENERAL, PathMove handle 4, kept awake, its crew too, "
@@ -1403,7 +1414,7 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn("dsq = { 'enc1', 'Riders' }, dnode = 'B', out = 'p2', ospeed = '0.6'", src)
         self.assertIn("vsq = { 'enc1', 'Vehicles' }", src)
         self.assertIn("Ai_CommandQueue(r, 'TacticalMove', a.dsq[1], a.dnode)", src)
-        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        rep = ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {})
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
         for s in ("drop: heli1's riders join enc1:Riders, then TacticalMove B",
@@ -1784,6 +1795,72 @@ class RetailMechanicsTests(unittest.TestCase):
                   player_route=[(0.0, 0.0, float(z)) for z in range(-60, 61, 12)])
         self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
         self.assertLess(new.positions["truck"][2], new.positions["player0"][2] - 3, " | ".join(new.notes))
+
+    def test_a_trail_follower_keeps_to_the_route(self):
+        """0.592 (Gaza's Lifeline: the second aid truck ran into the player or drove off in odd directions):
+        "trail" drives the target's own route, stops short whatever he does, at either truck's brakes and top speed."""
+        quarter = math.pi / 2
+        # (seconds, m/s2, turn rad/s, speed to reach)
+        routes = {
+            "brakes hard": [(15, 3, 0, 15), (3, -9, 0, 0)],
+            "stop and go": [(8, 3, 0, 15), (3, -8, 0, 0), (6, 0, 0, 0), (8, 3, 0, 15), (3, -8, 0, 0)],
+            "U-turn past it": [(10, 3, 0, 14), (1.5, -6, 0, 6), (2.5, 0, math.pi / 2.5, 6), (20, 3, 0, 14), (3, -6, 0, 0)],
+            "corners": [(8, 3, 0, 12), (1, 0, quarter, 9), (6, 3, 0, 12), (1, 0, -quarter, 9), (6, 3, 0, 12), (3, -6, 0, 0)],
+        }
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["truck"], "do": "follow", "ring": [12, 22], "resume": 35, "trail": True}]}
+        for (top, brake, turn, snapshot) in ((15.0, 6.0, 1.5, False), (25.0, 3.0, 1.0, True)):
+            for name, legs in routes.items():
+                with self.subTest(name, top=top):
+                    scripts, world = build(doc)
+                    world.actors |= {"truck", missions.follow_marker_name("sw_sk30", 1)}
+                    world.vehicles.update({"truck": "TYPE_VEHICLE_CAR_GENERAL"})
+                    g = ct.ContractGame(scripts, world, set(), set())
+                    g.FOLLOW_DRIVE, g.DRIVE_SNAPSHOT = True, snapshot
+                    g.DRIVE_TOP, g.DRIVE_BRAKE, g.DRIVE_TURN = top, brake, turn
+                    g.positions.update({"player0": (0.0, 0.0, 0.0), "truck": (0.0, 0.0, -60.0)})
+                    ct.start(g, "sw_sk30", {})
+                    x = z = h = v = 0.0
+                    route, off = [(0.0, float(k)) for k in range(-60, 1, 2)], 0.0
+                    for secs, a, rate, to in legs + [(15, 0, 0, 0)]:
+                        for _ in range(int(secs * 10)):
+                            v = min(to, v + a * .1) if a > 0 else max(to, v + a * .1) if a < 0 else v
+                            h += rate * .1
+                            x, z = x + math.sin(h) * v * .1, z + math.cos(h) * v * .1
+                            g.positions["player0"] = (x, 0.0, z)
+                            g.advance(.1)
+                            route.append((x, z))
+                            tx, _, tz = g.positions["truck"]
+                            off = max(off, min(math.hypot(tx - p, tz - q) for p, q in route))
+                    notes = " | ".join(n for n in g.notes if "follow: " in n)
+                    self.assertEqual(g.drive_problems(12), [], notes)
+                    self.assertGreaterEqual(g.drive_nearest["truck"], 8, notes)      # (while it moves)
+                    self.assertLess(off, 10, notes)                                  # no way of its own
+                    tx, _, tz = g.positions["truck"]
+                    self.assertLess(math.hypot(tx - x, tz - z), 35, notes)           # and it came along
+                    self.assertLess(g.speeds["truck"], 0.5, notes)
+                    self.assertRegex(notes, r"on the route: [\d.]+ m from player0")
+
+    def test_a_marker_the_layers_lack_is_reported(self):
+        """0.592: Lifeline's follow marker went into its "unnamed" layer without its name."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["truck"], "do": "follow"}]}
+        scripts, world = build(doc)
+        self.assertEqual(ct._lost_markers("sw_sk30", scripts, world) if not world.known else [], [])
+        world.known = True
+        self.assertRegex(" ".join(ct._lost_markers("sw_sk30", scripts, world)), "foundry_follow_sw_sk30_1' isn't in the build")
+        world.actors.add("foundry_follow_sw_sk30_1")
+        self.assertEqual(ct._lost_markers("sw_sk30", scripts, world), [])
+
+    def test_a_trail_is_one_ground_vehicles_follow(self):
+        def order(**kw):
+            return {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+                    "orders": [{"when": "start", "targets": ["truck"], "do": "follow", **kw}]}
+        build(order(trail=25))
+        for bad in ({"trail": 5}, {"trail": "yes"}, {"trail": True, "park": False},
+                    {"trail": True, "targets": ["truck", "jeep"]}):
+            with self.assertRaisesRegex(ValueError, "trail"):
+                build(order(**bad))
 
     def test_vehicle_follow_parks_resumes_catches_up(self):
         """0.511: vehicles following park round the target, resume when it's
@@ -2363,7 +2440,7 @@ class RetailMechanicsTests(unittest.TestCase):
             world.actors |= {"van"}
             world.zones |= {"lz2"}
             self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
-            return ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+            return ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {})
         # 1000 m at 20 m/s: 50 s; at half, 100 s. A 75 s limit is brisk
         rep = run(doc(75))
         self.assertEqual(rep.problems, [])
