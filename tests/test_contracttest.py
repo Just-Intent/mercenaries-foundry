@@ -2001,6 +2001,78 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
         self.assertLess(new.positions["truck"][2], new.positions["player0"][2] - 3, " | ".join(new.notes))
 
+    def crew_game(self, lost=(), crewed=True, facing=False, at=(0.0, 0.0, 60.0)):
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "start", "delay": 10, "do": "pursue", "targets": ["hum", "tank"], "faction": "nk",
+                            "spawn": [{"template": "template_hum", "count": 1}], "seconds": 60, "catch_up": False,
+                            **({} if crewed else {"crewed": False})}]}
+
+        def members(n):
+            return []
+        hum = {"d": "template_drv", "g": "template_gun"}
+        members.crew = lambda n, template=False: {"hum": hum, "template_hum": hum, "tank": {"d": "template_drv"}}.get(n, {})
+        _, world = build(doc)
+        src = missions.objectives_script("sw_sk30", doc, members, [], lambda z: [1.0, 2.0, 3.0])
+        scripts = {name_hash(k): v for k, v in FRAMEWORK.items()}
+        scripts[name_hash("sw_sk30")] = src
+        world.actors |= {"hum", "tank"}
+        world.vehicles.update({"hum": "TYPE_VEHICLE_CAR_GENERAL", "tank": "TYPE_VEHICLE_TANK_GENERAL",
+                               "sw_sk30_p1_1_1": "TYPE_VEHICLE_CAR_GENERAL"})
+        both = [("driver", "template_drv"), ("gunner", "template_gun")]
+        world.crews = {"hum": both, "template_hum": both, "tank": both[:1]}
+        lost = frozenset(lost)
+        Game = type("Game", (ct.ContractGame,), {"CREW_LOST": lost})
+        g = Game(scripts, world, set(), set())
+        g.facing = facing
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "hum": at, "tank": at})
+        ct.start(g, "sw_sk30", {})
+        return g
+
+    def seat(self, g, v, seat):
+        return [w for w, x in g.riding.items() if x == v and g.seats.get(w) == seat and w not in g.dead]
+
+    def test_chasing_vehicles_have_their_crew(self):
+        """0.596 (The Exchange, user: "the IDF Humvees that chase you need to have gunners in them"):
+        an empty gun or wheel filled before the chase, out of sight; a killed gunner stays killed."""
+        spawned = "sw_sk30_p1_1_1"
+        g = self.crew_game(lost={("hum", "gunner"), ("hum", "driver"), (spawned, "gunner")})
+        self.assertEqual(self.seat(g, "hum", "gunner"), [])
+        g.advance(5)
+        notes = lambda: " | ".join(n for n in g.notes if "crew: " in n)
+        self.assertEqual((len(self.seat(g, "hum", "driver")), len(self.seat(g, "hum", "gunner"))), (1, 1), notes())
+        self.assertRegex(notes(), r"crew: hum had no gunner: a new one \(template_gun\), 60 m from the player, before the chase; seated")
+        g.advance(20)
+        self.assertEqual(len(self.seat(g, spawned, "gunner")), 1, notes())
+        self.assertRegex(notes(), r"crew: hum at the start of the chase \(pursue\): driver guid: \S+, gunners 1")
+        self.assertEqual(self.seat(g, "tank", "gunner") + self.seat(g, "tank", "passenger"), [])      # no gun of its own
+        gunner = self.seat(g, "hum", "gunner")[0]
+        g.kill(gunner)
+        g.advance(10)
+        self.assertEqual(self.seat(g, "hum", "gunner"), [], notes())
+        self.assertIn("crew: hum: its gunner killed, not replaced", notes())
+        self.assertNotIn("foundry_crew_hum_g2", notes())
+        # one who got out is put back, not doubled
+        back = self.seat(g, spawned, "gunner")[0]
+        g.get_out(back)
+        g.advance(10)
+        self.assertEqual(self.seat(g, spawned, "gunner"), [back], notes())
+
+    def test_a_crew_is_not_filled_in_view(self):
+        g = self.crew_game(lost={("hum", "gunner")}, facing=True)
+        g.advance(9)
+        self.assertEqual(self.seat(g, "hum", "gunner"), [])             # he's looking at it
+        g.advance(8)
+        self.assertEqual(len(self.seat(g, "hum", "gunner")), 1)         # the chase is on: filled anyway
+        g = self.crew_game(lost={("hum", "gunner")}, facing=True, at=(0.0, 0.0, 400.0))
+        g.advance(5)
+        self.assertEqual(len(self.seat(g, "hum", "gunner")), 1)         # too far off to be seen
+        g = self.crew_game(lost={("hum", "gunner")}, crewed=False)
+        g.advance(30)
+        self.assertEqual(self.seat(g, "hum", "gunner"), [])
+        with self.assertRaisesRegex(ValueError, "crewed"):
+            self.crew_game(crewed=True) and build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}], "actions": [
+                {"when": "start", "do": "pursue", "targets": ["hum"], "crewed": "yes"}]})
+
     def test_horn_action(self):
         """0.595 (The Exchange: soldiers got into the player's truck at his horn): people, squads and crews ignore
         it, later arrivals too, the last action to name someone wins, and it's back on after the contract."""

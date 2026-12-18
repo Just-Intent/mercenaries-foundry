@@ -552,6 +552,14 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
     def lua_list(v):
         return "{ " + ", ".join(_lua_str(x) for x in v) + " }"
 
+    def crew_of(a, what, name, template=False):
+        """0.596: ", cd = driver's template, cg = gunner's" of a chasing vehicle ("crewed": false leaves it be)."""
+        if a.get("crewed", True) not in (True, False):
+            raise ValueError(f"{what}: \"crewed\" is true (a missing driver or gunner is put back, the default) or false")
+        find_crew = getattr(squad_members, "crew", None)
+        c = find_crew(name, template) if find_crew and a.get("crewed", True) else {}
+        return "".join(f", c{s} = {_lua_str(c[s])}" for s in "dg" if c.get(s))
+
     def moment(text, what, prefix=""):
         when = when_of_(text, len(objs), what)
         k = prefix + "When" if prefix else "when"
@@ -786,6 +794,9 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                     f"dmark = {_lua_str(drop_marker_name(asset_id, k))}, "
                     f"speed = {float(num(a, 'speed', what, 0.1, 0.8, 4)):g}" + (", attack = true" if a.get("attack") else "")
                     + _anchor_field(a, what))
+            c = crew_of(a, what, vehicle) if a.get("attack") else ""
+            if c:
+                row += f", crews = {{ {{ v = {_lua_str(vehicle)}{c} }} }}"
             # 0.516: retail's APCDrop_DropCallback: each rider Ai_SetSquad into
             # "squad", Exit, then TacticalMove to "node"; the vehicle then drives
             # "out" (PathMove out speed 'hiPri', as retail) and dies on hibernation
@@ -912,7 +923,8 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 air = s.get("air", False)
                 if air not in (True, False):
                     raise ValueError(f"{what}: a spawn's \"air\" is true (a helicopter, made flying) or false")
-                srows.append(f"{{ template = {_lua_str(st)}, count = {sc}, air = {'true' if air else 'false'} }}")
+                srows.append(f"{{ template = {_lua_str(st)}, count = {sc}, air = {'true' if air else 'false'}"
+                             + ("" if air else crew_of(a, what, st, True)) + " }")
             if not targets and not srows:
                 raise ValueError(f"{what}: a pursuit needs \"targets\" or \"spawn\"")
             ptarget = a.get("target", "player0")
@@ -928,6 +940,9 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             pcatch = a.get("catch_up", 300)
             if pcatch is not False and (not isinstance(pcatch, (int, float)) or isinstance(pcatch, bool) or pcatch < 100):
                 raise ValueError(f"{what}: \"catch_up\" is metres behind (100 or more) before a ground pursuer is brought up, or false")
+            crews = [f"{{ v = {_lua_str(n)}{c} }}" for n in targets for c in [crew_of(a, what, n)] if c]
+            if crews:
+                row += f", crews = {{ {', '.join(crews)} }}"
             later_cbs.append(f"function foundry_Pursue{k}() foundry_PursueTick(tFoundryActions[{k}]) end")
             row += (f", targets = {lua_list(targets)}, spawns = {{ {', '.join(srows)} }}, target = {_lua_str(ptarget)}, "
                     + (f"side = {_lua_str(side)}, " if side else "")
@@ -3663,6 +3678,7 @@ end
 foundry_WatchMoments()
 -- 0.512: a pursuit's ground vehicles come up on the player's route back
 for i, a in ipairs(tFoundryActions) do if a.act == 'pursue' then foundry_CrumbsFor('player0') end end
+foundry_CrewsStart()
 for i, w in ipairs(tFoundryWaves) do
 if w.when == 'zone' then Event_ActorInBoundary('foundry_WaveZone', 'b', 'player0', w.zone, true) end
 end
@@ -7474,6 +7490,7 @@ end
 Ai_CommandClearAll(a.vehicle)
 local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
 foundry_DriveStart(a.vehicle, h, 'drop along ' .. a.path, a.anchor)
+if a.crews then foundry_CrewHunt(a.vehicle, a.crews[1], nil, 'drop') end
 -- 0.522: watched for a stall (foundry_DropWatch), and its riders kept awake too
 if tFoundryDrives[a.vehicle] then tFoundryDrives[a.vehicle].drop = a end
 for j, r in pairs(ActorVehicle_GetRiderList(a.vehicle, true, true, true) or {}) do
@@ -8749,6 +8766,142 @@ end
 -- put on "side" (riders too), Attack hiPri again every "every" s while
 -- within "range", for "seconds"; a ground one past "catch" m is put on
 -- the route back. Every 3 s a line each: where, how far, its order, engaging.
+-- 0.596: chasing vehicles have their driver and gunner (The Exchange, user: "the
+-- IDF Humvees that chase you need to have gunners in them"; in the logs the
+-- ones placed far off had none, or nobody at all). A vehicle that goes to
+-- sleep writes its riders' own numbers over its RiderOccupant_X (0x163F30) and
+-- on waking seats whoever they still name (0x1673D0, 0x174400); one who can't
+-- be woken leaves the seat empty. So from the contract's start each vehicle a
+-- pursue, or a drop that attacks, will use is looked at every second, awake
+-- ones only: a seat empty 2 s gets its own man back if he's on foot within
+-- 15 m, else a new one from the vehicle's own template, out of the player's
+-- sight (150 m off or not faced) unless the chase has been on for 4 s. Made
+-- under the ground and seated at once, as retail's Spawn_VehicleWithRiders.
+-- ActorVehicle_ReceiveRider (0x117830) knows 'PASSENGER' only (the free seat
+-- with the highest riderPriority, never the driver's: the gunner's, 10); any
+-- other word is the driver's seat. One killed or taken captive is never
+-- replaced, nor one aboard in the chase and since gone.
+tFoundryCrews = {}
+function foundry_CrewsStart()
+for i, a in ipairs(tFoundryActions) do
+for j, c in ipairs(a.crews or {}) do foundry_CrewAdd(c.v, c) end
+end
+end
+function foundry_CrewAdd(v, c)
+if not tFoundryCrews[v] then
+tFoundryCrews[v] = { v = v, want = { d = c.cd, g = c.cg }, who = {}, lost = {}, miss = { d = 0, g = 0 }, made = 0, t = 0 }
+end
+if not bFoundryCrewTick then bFoundryCrewTick = true Event_RelativeTimer('foundry_CrewTick', 'b', 1.0) end
+return tFoundryCrews[v]
+end
+function foundry_CrewHunt(v, c, side, what)
+local q = foundry_CrewAdd(v, c)
+if side then q.side = side end
+if q.hunt then return end
+q.hunt, q.t, q.most, q.gave = what, 0, q.made + 6, nil      -- (the chase has its own 6)
+if Utility_DoesActorExist(v) and Actor_IsAlive(v) then
+foundry_Note('crew: ' .. v .. ' at the start of the chase (' .. what .. '): ' .. foundry_DriveRiders(v))
+end
+end
+function foundry_CrewSeat(v, k)
+local t = ActorVehicle_GetRiderList(v, k == 'd', k == 'g', false)
+if type(t) == 'table' then for i, r in pairs(t) do return r end end
+return nil
+end
+tFoundrySeatWord = { d = 'driver', g = 'gunner' }
+function foundry_CrewLost(q, k, why)
+q.lost[k] = true
+foundry_Note('crew: ' .. q.v .. ': its ' .. tFoundrySeatWord[k] .. ' ' .. why .. (q.hunt and '' or ' before the chase') .. ', not replaced')
+end
+function foundry_CrewPut(q, k, r, how)
+ActorVehicle_ReceiveRider(q.v, r, k == 'd' and 'DRIVER' or 'PASSENGER')
+if q.side then Ai_SetFaction(r, q.side) end
+if q.hunt then Utility_SetSporeAllowHibernation(r, false) end
+q.miss[k] = 0
+local now = foundry_CrewSeat(q.v, k)
+foundry_Note('crew: ' .. q.v .. ' had no ' .. tFoundrySeatWord[k] .. ': ' .. how .. ', '
+             .. foundry_Tenths(foundry_Apart(q.v, 'player0')) .. ' m from the player'
+             .. (q.hunt and (', ' .. q.t .. ' s into the chase') or ', before the chase') .. '; '
+             .. (now and 'seated' or 'NOT seated') .. ' (' .. foundry_DriveRiders(q.v) .. ')')
+end
+function foundry_CrewLook(q, k, unseen)
+local v, w = q.v, q.who[k]
+local r = foundry_CrewSeat(v, k)
+if r then
+if not Actor_IsAlive(r) then foundry_CrewLost(q, k, 'killed') return end
+q.who[k], q.miss[k] = { a = r, hunt = q.hunt }, 0
+return
+end
+if w and Utility_DoesActorExist(w.a) then
+if not Actor_IsAlive(w.a) then foundry_CrewLost(q, k, 'killed') return end
+if Actor_IsSubdued(w.a) then foundry_CrewLost(q, k, 'taken captive') return end
+elseif w and w.hunt then
+foundry_CrewLost(q, k, 'gone from the world in the chase')
+return
+end
+q.miss[k] = q.miss[k] + 1
+if q.miss[k] < 2 then return end
+local d = tFoundryDrives[v]
+if k == 'd' and d and d.crew then return end      -- someone is on his way to the wheel (foundry_CrewCheck)
+if not unseen and not (q.hunt and q.t >= 4) then return end
+if w and Utility_DoesActorExist(w.a) then
+local m = foundry_Apart(w.a, v)
+if m and m <= 15 and not Ai_IsPassenger(w.a) then
+Ai_CommandClearAll(w.a)
+foundry_CrewPut(q, k, w.a, 'its own, on foot ' .. foundry_Tenths(m) .. ' m off, put back')
+return
+end
+if q.hunt then return end                  -- (he got out and is further off: left to come back)
+end
+if q.made >= (q.most or 6) then
+if not q.gave then
+q.gave = true
+foundry_Note('crew: ' .. v .. ': NO ' .. tFoundrySeatWord[k] .. ' after ' .. q.made .. ' put in: given up')
+end
+return
+end
+q.made = q.made + 1
+local n = 'foundry_crew_' .. v .. '_' .. k .. q.made
+local x, y, z = Actor_GetPosition(v)
+Mission_Spawn(q.want[k], n, x, y - 30, z, 0)
+if not Utility_DoesActorExist(n) then
+foundry_Note('crew: ' .. v .. ' has no ' .. tFoundrySeatWord[k] .. ' and ' .. q.want[k] .. ' could NOT be made')
+return
+end
+table.insert(tFoundryMade, n)
+foundry_CrewPut(q, k, n, 'a new one (' .. q.want[k] .. ')')
+if foundry_CrewSeat(v, k) then q.who[k] = { a = n, hunt = q.hunt }
+elseif not Ai_IsPassenger(n) then Actor_Remove(n) end
+end
+function foundry_CrewTick()
+bFoundryCrewTick = false
+if bFoundryOver then return end
+local any = false
+local pv = Utility_GetActorsVehicle and Utility_GetActorsVehicle('player0')
+pv = pv and Utility_GetActorAsInt(pv)
+for v, q in pairs(tFoundryCrews) do
+if q.hunt then q.t = q.t + 1 end
+if not Utility_DoesActorExist(v) then
+any = true
+elseif not Actor_IsAlive(v) then
+tFoundryCrews[v] = nil
+elseif pv and Utility_GetActorAsInt(v) == pv then
+foundry_Note('crew: ' .. v .. ' taken by the player: no longer looked after')
+tFoundryCrews[v] = nil
+else
+any = true
+local ty = Actor_GetType(v)
+if ty ~= 'TYPE_VEHICLE_HELICOPTER_GENERAL' and ty ~= 'TYPE_VEHICLE_AIRPLANE_GENERAL'
+   and (q.hunt or not (Actor_IsDormant and Actor_IsDormant(v))) then
+local unseen = (foundry_Apart(v, 'player0') or 0) > 150 or not Actor_IsFacing('player0', v)
+if q.want.d and not q.lost.d then foundry_CrewLook(q, 'd', unseen) end
+if q.want.g and not q.lost.g then foundry_CrewLook(q, 'g', unseen) end
+end
+if q.hunt and q.t == 8 then foundry_Note('crew: ' .. v .. ' 8 s into the chase: ' .. foundry_DriveRiders(v)) end
+end
+end
+if any then bFoundryCrewTick = true Event_RelativeTimer('foundry_CrewTick', 'b', 1.0) end
+end
 function foundry_PursueSide(a, n)
 if not a.side then return end
 Ai_SetFaction(n, a.side)
@@ -8793,6 +8946,7 @@ Mission_Spawn(s.template, n, x, y, z, yaw)
 table.insert(tFoundryMade, n)
 table.insert(a.list, n)
 a.air[n] = s.air
+if s.cd or s.cg then foundry_CrewHunt(n, s, a.side, 'pursue') end
 foundry_Note('pursue: ' .. n .. ' (' .. s.template .. ') made ' .. how)
 end
 end
@@ -8805,6 +8959,7 @@ local ty = Actor_GetType(n)
 if ty == 'TYPE_VEHICLE_HELICOPTER_GENERAL' or ty == 'TYPE_VEHICLE_AIRPLANE_GENERAL' then a.air[n] = true end
 end
 end
+for j, c in ipairs(a.crews or {}) do foundry_CrewHunt(c.v, c, a.side, 'pursue') end
 foundry_Note('pursue: ' .. table.getn(a.list) .. ' after ' .. a.target .. (a.side and (' as ' .. a.side) or '') .. ' for '
              .. a.seconds .. ' s (Attack every ' .. a.every .. ' s within ' .. a.range .. ' m'
              .. (a.catch > 0 and (', ground ones brought up from ' .. a.catch .. ' m behind') or '') .. ')')

@@ -284,6 +284,8 @@ class ContractGame(Game):
         self.film_touches = set()   # calls other than reads that reached one held
         self.driven = set()         # 0.522: vehicles the sim drove to a MoveToActor target
         self.stood_by = {}          # 0.565: a civilian driver who got out, by his vehicle (name -> vehicle)
+        self.crew_seats = {}        # 0.596: vehicle -> {the seats its crew comes in}
+        self.facing = None          # 0.596, for tests: whether the player faces anyone (None: no one)
         self.crewed = set()         # 0.565: vehicles whose crew the sim knows (their template's or placement's)
         self.exists_fn = None
         for n in getattr(world, "crews", {}):    # 0.518: placed crewed vehicles have their crews aboard
@@ -638,7 +640,9 @@ class ContractGame(Game):
                 if (_s(ty) == "TYPE_VEHICLE_HUMAN_GENERAL" and G.near_people) or (G.stood_by and _s(ty) in (
                     "TYPE_VEHICLE_HUMAN_GENERAL", "TYPE_VEHICLE_HUMAN_CIVILIAN")) else (),
             # 0.565: seated at once, in the seat asked for
-            "ActorVehicle_ReceiveRider": lambda v=None, a=None, seat=None, *_: (G.seat_as(_s(a), _s(v), _s(seat)), ())[1],
+            # 0.596: as the game's (0x117830): 'PASSENGER' is the free seat with the highest
+            # priority (the gunner's, if it has one), any other word the driver's
+            "ActorVehicle_ReceiveRider": lambda v=None, a=None, seat=None, *_: (G.receive(_s(a), _s(v), _s(seat)), ())[1],
             "Ai_GetFaction": lambda a=None, *_: (G.factions.get(_s(a), "civ"),),
             "Utility_GetDistantSpawnPointOnPath": lambda path=None, x=0.0, y=0.0, z=0.0, d=0.0, *_: (
                 () if G.DRIVE_IN_NO_POINT else (True, float(x) + float(d), float(y), float(z), 90.0)),
@@ -671,6 +675,7 @@ class ContractGame(Game):
                 (False,) if _s(t) in G.not_loaded else
                 (G.spawned.add(_s(n)), G.positions.__setitem__(_s(n), (float(x), float(y), float(z))),
                  G.spawned_from.__setitem__(_s(n), _s(t)), (True,))[3]),
+            "Actor_IsFacing": lambda *_: (bool(G.facing),),
             "Ai_EnableHornResponse": lambda a=None, on=True, *_: (rec("Ai_EnableHornResponse", _s(a), truthy(on)) or ())[:0],
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
@@ -1239,8 +1244,11 @@ class ContractGame(Game):
         each rider <vehicle>_crew<k>, in its seat."""
         if self.world.crews.get((template or "").lower()):
             self.crewed.add(vehicle)
+            self.crew_seats[vehicle] = {seat for seat, _ in self.world.crews[template.lower()]}
         for k, (seat, occ) in enumerate(self.world.crews.get((template or "").lower(), ()), 1):
             r = f"{vehicle}_crew{k}"
+            if (vehicle, seat) in self.CREW_LOST:         # 0.596: an empty seat, as in Gaza's logs
+                continue
             self.spawned.add(r)
             if seat == "driver" and getattr(self.world, "types", {}).get(occ.lower()) == "type_vehicle_human_civilian":
                 # 0.565: as Gaza's sw_sk21 truck 2 in game: its civilian driver
@@ -1250,6 +1258,19 @@ class ContractGame(Game):
             self.riding[r] = vehicle
             self.seats[r] = seat
             self.passengers.add(r)
+
+    CREW_LOST = frozenset()       # 0.596, for tests: {(vehicle, "gunner")}: its crew came without him
+
+    def receive(self, who, vehicle, seat):
+        """0.596: ActorVehicle_ReceiveRider; a seat that's taken takes nobody."""
+        taken = {self.seats.get(w) for w, v in self.riding.items() if v == vehicle}
+        if seat == "PASSENGER":
+            seat = "gunner" if "gunner" in self.crew_seats.get(vehicle, ()) and "gunner" not in taken else "passenger"
+        elif "driver" in taken:
+            return
+        else:
+            seat = "driver"
+        self.seat_as(who, vehicle, seat)
 
     def seat_as(self, who, vehicle, seat):
         """0.565: one put in a vehicle's seat (Operate 'driver', ActorVehicle_ReceiveRider)."""
@@ -1864,6 +1885,16 @@ def _new_game(scripts, world, retail):
     return ContractGame(scripts, world, retail["called"], retail["defined"])
 
 
+def _crew_due(g, note):
+    """0.596: whether a vehicle in a crew note should have had who it lacks."""
+    v = note.split()[1].rstrip(":")
+    if " s into the chase" not in note:
+        return True
+    lost = {m.group(1) for n in g.notes for m in [re.search(rf"crew: {re.escape(v)}: its (\w+) .*not replaced", n)] if m}
+    seats = g.crew_seats.get(v, set())
+    return any(s in seats and s not in lost for s, short in (("driver", "driver none"), ("gunner", "gunners 0")) if short in note)
+
+
 def _lost_markers(cid, scripts, world):
     """0.592: the markers the build makes for a contract's orders and posts
     (a follow's, a wing's, a post's, a drop's) that its script names and the
@@ -1918,6 +1949,9 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     # wreck in the lane a vehicle has to drive out by)
     rep.problems += [m.group(0) for m in (re.search(r"remove: zone \S+ NOT clear: .*", n) for n in g.notes) if m]
     # 0.588: a runner getting further from the end of his oneway path (Tunnel Rat)
+    # 0.596: a chasing vehicle still short of its driver or gunner 8 s in (one killed or taken captive aside)
+    rep.problems += [m.group(0) for m in (re.search(r"crew: \S+( \d+ s into the chase: (driver none|.*gunners 0).*|.* could NOT be made"
+                                                    r"|: NO \w+ after .*)", n) for n in g.notes) if m and _crew_due(g, m.group(0))]
     rep.problems += [m.group(0) for m in (re.search(r"flee: \S+ (turned back|circling): .*", n) for n in g.notes) if m]
     rep.problems += _boarded_by_npc(mg)
     if "post_MissionComplete" in g.flags:

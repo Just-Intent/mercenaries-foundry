@@ -203,6 +203,52 @@ def _mission_names(doc):
     objects |= {o["vehicle"].lower() for o in objs if o.get("vehicle")}
     return zones, paths, objects
 
+def _crew_resolver(data, folder, layers):
+    """0.596: crew(name, template=False) -> {"d": template, "g": template}: who
+    a vehicle comes with at the wheel and at the gun (RiderOccupant_X by
+    RiderType_X), from where the mission's layers place it ("from", "set") or
+    from a template: the mod's own (its maps' "templates") over the game's."""
+    from .. import find
+    folder = Path(folder)
+    own = {}
+    for f in sorted((folder / "maps").glob("*.json")) if (folder / "maps").is_dir() else []:
+        for t in _doc(f).get("templates") or []:
+            if isinstance(t, dict) and t.get("as") and t.get("template"):
+                own[str(t["as"]).lower()] = t
+
+    def props(template, depth=0):
+        t = own.get(template.lower())
+        if t and depth < 8:
+            out = dict(props(str(t["template"]), depth + 1))
+            out.update({str(k).lower(): str(v) for k, v in (t.get("set") or {}).items()})
+            return out
+        if getattr(data, "_template_props", None) is None:
+            arcs = [data.archive(n) for n in ARCHIVES if (data.dir / n).exists()]
+            data._template_props = {}
+            for o in find.objects(arcs):
+                if o["name"].lower().startswith("template_"):
+                    data._template_props.setdefault(o["name"].lower(), {str(k).lower(): str(v) for k, v in o["properties"]})
+        return data._template_props.get(template.lower()) or {}
+
+    def crew(name, template=False):
+        if template:
+            p = props(name)
+        else:
+            p = {}
+            for _, ldoc in layers:
+                for o in ldoc.get("objects") or []:
+                    if str(o.get("name", "")).lower() == name.lower() and o.get("from"):
+                        p = dict(props(str(o["from"])))
+                        p.update({str(k).lower(): str(v) for k, v in (o.get("set") or {}).items()})
+        out = {}
+        for c in "abcdefg":
+            seat = {"driver": "d", "gunner": "g"}.get(p.get(f"ridertype_{c}", "").strip().lower())
+            occ = p.get(f"rideroccupant_{c}", "").strip()
+            if seat and occ.lower().startswith("template_"):
+                out.setdefault(seat, occ)
+        return out
+    return crew
+
 def mission_resolvers(folder, asset_id, map_, doc, fname):
     """(squad_members, zone_centre, used, layers) for writing a mission's
     script: squads and zones come from the mission's own layer or a layer of
@@ -526,6 +572,7 @@ def _apply_missions(data, folder, result, files=None):
             # Squads: in the mission's layer, or a layer of the mod that loads
             # with the map (there during the mission too).
             squad_members, zone_centre, used, _ = mission_resolvers(folder, asset_id, map_, doc, f.name)
+            squad_members.crew = _crew_resolver(data, folder, _)      # 0.596: who chasing vehicles come with
             missions.objectives_script(asset_id, doc, squad_members)          # finds the layers used
             body = missions.objectives_script(asset_id, doc, squad_members, sorted(used), zone_centre)
             data.new("assets.dsk", name_hash(asset_id), SCRIPT, script.encode(script.new(asset_id, body)))
@@ -772,6 +819,6 @@ def _apply_map_layers(data, result):
 
 
 # names from the build's other parts (imported last: the parts use each other)
-from ._base import (REGISTRY, SCRIPT, WORLD)  # noqa: E402
+from ._base import (ARCHIVES, REGISTRY, SCRIPT, WORLD)  # noqa: E402
 from .text import (_map_strings, _set_strings)  # noqa: E402
 from .objects import (_doc, _map_doc, _seated_allies_chair)  # noqa: E402
