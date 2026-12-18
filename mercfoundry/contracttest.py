@@ -297,6 +297,7 @@ class ContractGame(Game):
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
+        self.alerts = {}            # 0.594: actor -> Foundry_AiTarget's answer (level, type, on the player, grudge, who)
         self.sees = set()           # 0.494: actors that see the player (Foundry_Sees)
         self.squads = {}            # 0.517: "enc:squad" -> who's in it as it runs (Ai_SetSquad, Squad_GetAllActors)
         self.calls = []             # (name, args) of the calls the checks look at
@@ -688,6 +689,7 @@ class ContractGame(Game):
             # (G.sees: a watcher who sees anyone, or "watcher>target" for one pair: 0.515)
             "Foundry_Sees": lambda a=None, b=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
                                                 if _s(a) in G.sees or f"{_s(a)}>{_s(b)}" in G.sees else (None, "30.0 m off, in the cone, line blocked")),
+            "Foundry_AiTarget": lambda a=None, *_: G.alerts.get(_s(a), (0.0, 0.0, False, 0.0, "nobody")),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
                 (_s(a) in G.player_hits[int(since or 0):],)),
@@ -1451,9 +1453,14 @@ def _visit_moments(g):
     moments = _tbl(g.mission_globals().get("tFoundryMoments")) if g.mission is not None else None
     held = _held_moments(g)
     for m in _items(moments) if moments else []:
+        if isinstance(m, LuaTable) and _s(m.get("kind")) == "alerted" and not truthy(m.get("hit")):
+            waiting |= {_s(t) for t in _items(m.get("targets"))}        # kept alive until it has come
+    for m in _items(moments) if moments else []:
         if not isinstance(m, LuaTable) or truthy(m.get("hit")):
             continue
         kind, name = _s(m.get("kind")), _s(m.get("name"))
+        if kind == "alerted" and m.get("gw") is not None and not truthy(m.get("open")):
+            continue
         if (kind, _s(m.get("key")) or name) in held:
             continue
         if kind == "alarm":
@@ -1484,6 +1491,11 @@ def _visit_moments(g):
             g.pulses.append(("hostile", name))
         elif kind == "boarded":
             g.pulses.append(("boarded", name))
+        elif kind == "alerted":            # 0.594: a comrade's shout: at danger over the player, unseen
+            for t in (_s(t) for t in _items(m.get("targets"))):
+                if t not in g.dead and t not in g.subdued:
+                    g.alerts[t] = (2.0, 6.0, False, 20.0, "nobody")
+                    break
         elif kind == "entered":
             who = [_s(t) for t in _items(m.get("targets"))]
             if who and who[0] not in g.dead:
@@ -1773,6 +1785,15 @@ def _names(globals_, world, made=()):
                         ("tFoundryMusic", "music"), ("tFoundryWeather", "weather")):
         for i, r in enumerate(_items(globals_.get(tname)), 1):
             zone(_s(r.get("zone")), f"{what} {i}")
+    # 0.594: who an "unless" asks about, and who an "alerted:" moment watches
+    for tname, what in (("tFoundryRadio", "radio line"), ("tFoundryOrders", "order"), ("tFoundryActions", "action")):
+        for i, r in enumerate(_items(globals_.get(tname)), 1):
+            for u in _items(r.get("ul")):
+                actor(_s(u.get("a")), f"{what} {i}'s \"unless\"")
+    for m in _items(globals_.get("tFoundryMoments")):
+        if _s(m.get("kind")) == "alerted":
+            for t in _items(m.get("targets")):
+                actor(_s(t), "\"alerted:\" watches")
     for i, o in enumerate(_items(globals_.get("tFoundryOrders")), 1):
         for m in _items(o.get("members")):
             actor(_s(m), f"order {i} member")

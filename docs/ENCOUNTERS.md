@@ -542,6 +542,15 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
   (`starts:N`, `done:N`, or a moment), e.g. `"spotted:15:enc:Guards after starts:3"`: a guard seeing the player
   during objective 1 doesn't count. Use the same text everywhere it's meant (orders, actions, radio, a fail's
   `"from"`). The log says "watch spotted:15:enc:Guards after starts:3 starts". (The editor shows these as text only.)
+- 0.594 `alerted:<encounter:squad>` or `alerted:<actor>`: one of them is at danger (alert 2) over the player, whether or not
+  he ever saw them: the player is the enemy his AI found, or he was told of them (a comrade's shout) or hit by them and nobody
+  else is his enemy. Caution (1) doesn't count, nor danger over anything else (a strike, someone else's fight), logged
+  "alerted: not counted: ...". Looked at twice a second; one dead or captive doesn't count. Works with " after ". Log:
+  "alerted: <who>, alert 2, N m from the player, <why> (acting on type T, target <name>, grudge against the player G)".
+  Needs Foundry Console 0.594 (`Foundry_AiTarget`): without it the moment never comes, and the log says so.
+- 0.594 `"unless"` on an order, action or radio line: `"subdued:<actor>"` (taken captive, and since held, carried or delivered),
+  `"dead:<actor>"`, or a list of them. Looked at when its turn comes, after its "delay"; if one is true it's skipped for good,
+  logged "radio line <x> skipped: <actor> is a captive already". An `escapes` fail needs none: it ignores a captive.
 - 0.593 `unboarded:<actor>:<vehicle>`: his `board` order failed: 20 s on he's alive, free and not in it, and it is still there
   (send him on by foot). Not fired if the vehicle was destroyed first (`destroyed:` is), or he's dead or a captive. test-contracts
   doesn't count what's keyed to it as missed. A driverless vehicle is never given a captive for a driver, and once anyone has

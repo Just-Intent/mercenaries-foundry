@@ -329,7 +329,8 @@ EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
                  "trespass",     # 0.503: a faction spots the player trespassing (Event_ActorSpottedTrespassing)
                  "killed",       # 0.526: <actor> died and the player (or their vehicle) hit them (Foundry_PlayerHit)
                  "aboard",       # 0.590: "aboard:<actor>:<vehicle>", someone (not the player) is in that vehicle
-                 "unboarded")    # 0.593: "unboarded:<actor>:<vehicle>", his board order failed, he and it still there
+                 "unboarded",    # 0.593: "unboarded:<actor>:<vehicle>", his board order failed, he and it still there
+                 "alerted")      # 0.594: "alerted:<actor>" or ":<encounter:squad>", one at danger over the player, seen or not
 # 0.494: "spotted:<metres>:<encounter:squad>", one of a squad sees the player
 # (Foundry Console's Foundry_Sees: facing them within the metres, a 120
 # degree cone, or within 4 m any way), looked at twice a second
@@ -426,6 +427,8 @@ def when_of(text, count, what, own=0):
         return (when, rest)
     if when in ("aboard", "unboarded") and re.fullmatch(r"[A-Za-z0-9_\-]+:[A-Za-z0-9_\-]+", rest):
         return (when, rest)            # 0.590 (Sanctuary's courier, Crossroads' face card): an NPC got in
+    if when == "alerted" and re.fullmatch(r"[A-Za-z0-9_\-]+(:[A-Za-z0-9_\-]+)?", rest):
+        return (when, rest)            # 0.594 (The Informants): fighting the player, or looking for them
     if when == "entered" and re.fullmatch(r"[A-Za-z0-9_\-]+:[^:]+(:[^:]+)?", rest):
         return (when, rest)            # 0.440: "<zone>:<actor>" or "<zone>:<encounter>:<squad>"
     if when in ("detected", "trespass") and re.fullmatch(r"[A-Za-z]+", rest):
@@ -434,8 +437,26 @@ def when_of(text, count, what, own=0):
                      f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, trespass:<faction>, "
                      f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, killed:<actor>, hostile:<actor>, boarded:<vehicle> (the player), "
-                     f"aboard:<actor>:<vehicle>, unboarded:<actor>:<vehicle> (his board order failed) "
+                     f"aboard:<actor>:<vehicle>, unboarded:<actor>:<vehicle> (his board order failed), "
+                     f"alerted:<actor or encounter:squad> (after the player, seen or not) "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
+
+
+def unless_field(item, what):
+    """0.594: ', ul = {...}' for an order, action or radio line's "unless":
+    "subdued:<actor>" (taken captive, whatever became of him since) or
+    "dead:<actor>", or a list of them: any one true when its turn comes
+    (after its delay), it's skipped and logged."""
+    un = item.get("unless") if isinstance(item, dict) else None
+    if un is None:
+        return ""
+    out = []
+    for u in un if isinstance(un, list) and un else [un]:
+        m = re.fullmatch(r"(subdued|dead):([A-Za-z0-9_\-]+)", u) if isinstance(u, str) else None
+        if not m:
+            raise ValueError(f"{what}: \"unless\" is subdued:<actor> or dead:<actor>, or a list of them, not {u!r}")
+        out.append(f"{{ k = '{m.group(1)}', a = {_lua_str(m.group(2))} }}")
+    return f", ul = {{ {', '.join(out)} }}"
 
 
 def after_field(item, count, what):
@@ -944,7 +965,7 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
                 row += f", most = {int(most)}"
             if a.get("until"):
                 row += ", " + moment(a["until"], f"{what}: \"until\"", prefix="until")
-        row += after_field(a, len(objs), what)
+        row += after_field(a, len(objs), what) + unless_field(a, what)
         row += delay_of(a, what, "tFoundryActions", "foundry_Action", k, "A")
         rows.append(f"{{ {row} }}")
     return rows
@@ -1251,6 +1272,13 @@ if (o.foesquad == r.key or (o.fkeys and o.fkeys[r.key])) and o.given and not o.p
 o.hunting, o.cur, o.how = true, nil, nil
 foundry_Note('attack: ' .. r.key .. ' has someone again, the attack goes on')
 if not bFoundryAttackTick then bFoundryAttackTick = true Event_RelativeTimer('foundry_AttackTick', 'b', 3.0) end
+end
+end
+for i, m in ipairs(tFoundryMoments or {}) do      -- 0.594: "alerted:" a squad counts its joiners
+if m.kind == 'alerted' and m.rk == r.key then
+local there = false
+for j, t in ipairs(m.targets) do if foundry_Name(t) == foundry_Name(a) then there = true end end
+if not there then table.insert(m.targets, a) end
 end
 end
 for i, n in ipairs(tFoundryNear or {}) do
@@ -2872,7 +2900,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         else:
             raise ValueError(f"radio line {k}: give a \"sound\", a \"text\" or both")
         if when[0] != "end":
-            row += after_field(line, len(objs), f"radio line {k}")
+            row += after_field(line, len(objs), f"radio line {k}") + unless_field(line, f"radio line {k}")
             row += delay_of(line, f"radio line {k}", "tFoundryRadio", "foundry_Say", k, "R")
         radio.append(f"{{ {row} }}")
     radio_table = ",\n".join("  " + r for r in radio)
@@ -3242,7 +3270,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 row += f", members = {_roster_expr([], [o['squad']], squad_members)}"
             else:
                 row += f", members = {{ {', '.join(_lua_str(m) for m in members)} }}"
-        row += after_field(o, len(objs), what)
+        row += after_field(o, len(objs), what) + unless_field(o, what)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
@@ -3281,6 +3309,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             extra += f", zone = {_lua_str(zone)}, targets = {{ {', '.join(_lua_str(m) for m in members)} }}"
             if zone_centre:
                 zone_centre(zone)
+        if mk == "alerted":
+            if ":" in mn:
+                extra += f", rk = {_lua_str(mn)}, targets = {_roster_expr([], [mn], squad_members)}"
+            else:
+                extra += f", targets = {{ {_lua_str(mn)} }}"
         if mk in ("aboard", "unboarded"):
             who, _, veh = mn.partition(":")
             extra += f", who = {_lua_str(who)}, veh = {_lua_str(veh)}"
@@ -3820,6 +3853,7 @@ if o.delay and not o.due then
 if not o.waiting then o.waiting = true Event_RelativeTimer(o.cb, 'b', o.delay) end
 return
 end
+if foundry_Unless(o, 'order ' .. o.act .. ' to ' .. tostring(o.squad)) then o.given = true return end
 o.given = true
 if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- not there yet
 -- 0.534: a new order ends their pacing (follow) and their path's speed control
@@ -4388,6 +4422,7 @@ if r.delay and not r.due then
 if not r.waiting then r.waiting = true Event_RelativeTimer(r.cb, 'b', r.delay) end
 return
 end
+if foundry_Unless(r, 'radio line ' .. tostring(r.sound or r.text)) then r.said = true return end
 r.said = true
 -- 0.541: a voiced line shows only as the game's subtitle (the banter queue's
 -- Radio_QueueMessage, as retail's radio; the player's subtitle setting
@@ -6190,6 +6225,7 @@ end
 -- 0.404: the captive's down. Retail's subdue drops his ring, so mark him
 -- again and the zone (the deliver objective's way), and say where to go.
 function foundry_CaptiveTaken(sActor, bComplete, sObjName)
+foundry_TakenMark('subdued', foundry_Name(sActor))
 local o = tFoundryActive[sObjName]
 -- 0.504: retail's objective code keys its targets by actor, so another subdue
 -- objective on the same one calls this again for the same subdue: once only
@@ -6817,6 +6853,88 @@ if not r.aw or tFoundryHappened[r.aw .. ':' .. r.an] then return true end
 foundry_Note(what .. ' skipped: ' .. r.when .. ':' .. tostring(r.zone or r.after) .. ' came before ' .. r.atext)
 return false
 end
+-- 0.594: an order's, action's or radio line's "unless": someone taken captive
+-- or dead. What was once seen stays so (a captive held, carried, seated or
+-- delivered and gone): looked at each second, and when one is asked about.
+tFoundryTaken = {}
+function foundry_TakenMark(k, a)
+if a then tFoundryTaken[k .. ':' .. tostring(a)] = true end
+end
+function foundry_TakenLook(u)
+local key = u.k .. ':' .. u.a
+if not tFoundryTaken[key] and Utility_DoesActorExist(u.a) then
+if u.k == 'subdued' then
+if Actor_IsSubdued(u.a) then tFoundryTaken[key] = true end
+elseif not Actor_IsAlive(u.a) then tFoundryTaken[key] = true end
+end
+return tFoundryTaken[key]
+end
+function foundry_TakenStart()
+if bFoundryTakenTick or tFoundryUnless then return end
+tFoundryUnless = {}
+for i, t in ipairs({ tFoundryOrders, tFoundryActions, tFoundryRadio }) do
+for j, r in ipairs(t) do
+if r.ul then for k, u in ipairs(r.ul) do table.insert(tFoundryUnless, u) end end
+end
+end
+if table.getn(tFoundryUnless) > 0 then foundry_TakenTick() end
+end
+function foundry_TakenTick()
+if bFoundryOver then bFoundryTakenTick = false return end
+bFoundryTakenTick = true
+for i, u in ipairs(tFoundryUnless) do foundry_TakenLook(u) end
+Event_RelativeTimer('foundry_TakenTick', 'b', 1.0)
+end
+function foundry_Unless(r, what)
+if not r.ul then return false end
+for i, u in ipairs(r.ul) do
+if foundry_TakenLook(u) then
+foundry_Note(what .. ' skipped: ' .. u.a .. ' is ' .. (u.k == 'subdued' and 'a captive' or 'dead') .. ' already')
+return true
+end
+end
+return false
+end
+-- 0.594: "alerted:": one of them at danger (2) over the player, seen or not.
+-- The AI's own record says why: an enemy its perception found is the player
+-- (or their vehicle), or nobody is its enemy now and it holds a grudge against
+-- the player (a comrade's shout names who it's about: 0x6B070 adds 20). At
+-- danger over anything else (a strike, someone else's fight) isn't counted,
+-- and said, each at most every 10 s, 20 lines.
+function foundry_AlertTick()
+local any = false
+iFoundryAlertTicks = (iFoundryAlertTicks or 0) + 1
+for i, m in ipairs(tFoundryMoments) do
+if m.kind == 'alerted' and m.watching and not m.hit and not bFoundryOver then
+any = true
+for j, a in ipairs(m.targets) do
+if not m.hit and Utility_DoesActorExist(a) and Actor_IsAlive(a) and not Actor_IsSubdued(a) then
+local level, kind, on, grudge, who = Foundry_AiTarget(a)
+if level and level >= 2 then
+local how = nil
+if kind == 7 and on then how = 'his enemy is the player'
+elseif kind ~= 7 and grudge > 0 then how = 'told of the player or hit by them, no one else his enemy' end
+local s = foundry_Name(a) .. ', alert 2, ' .. foundry_Tenths(foundry_Apart(a, 'player0')) .. ' m from the player, '
+local more = ' (acting on type ' .. tostring(kind) .. ', target ' .. tostring(who) .. ', grudge against the player ' .. foundry_Tenths(grudge) .. ')'
+if how then
+foundry_Note('alerted: ' .. s .. how .. more)
+foundry_MomentHit(i, a)
+else
+m.said = m.said or {}
+iFoundryAlertSaid = iFoundryAlertSaid or 0
+if iFoundryAlertSaid < 20 and (not m.said[a] or iFoundryAlertTicks - m.said[a] >= 20) then
+m.said[a] = iFoundryAlertTicks
+iFoundryAlertSaid = iFoundryAlertSaid + 1
+foundry_Note('alerted: not counted: ' .. s .. 'not over the player as far as his AI says' .. more)
+end
+end
+end
+end
+end
+end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_AlertTick', 'b', 0.5) else bFoundryAlertTick = false end
+end
 -- 0.504: "<moment> after <moment>": its watch starts when the other happens
 -- (every moment ends in foundry_Actions, which calls this)
 function foundry_Gates(sWhen, sName)
@@ -6902,6 +7020,7 @@ foundry_Orders(sWhen, sName)
 foundry_Actions(sWhen, sName)
 end
 function foundry_WatchMoments()
+foundry_TakenStart()
 for i, m in ipairs(tFoundryMoments) do
 if not m.watching and (not m.gw or m.open) then
 if m.kind == 'filmed' then
@@ -6919,6 +7038,11 @@ m.watching = true
 if not bFoundryDetectTick then bFoundryDetectTick = true Event_RelativeTimer('foundry_DetectTick', 'b', 1.0) end
 elseif m.kind == 'arrived' then
 m.watching = true                -- its path order or drop watches it
+elseif m.kind == 'alerted' then
+m.watching = true                -- 0.594: looked at twice a second (foundry_AlertTick)
+if not Foundry_AiTarget then
+foundry_Note('alerted: ' .. m.name .. ' needs Foundry Console 0.594 (Foundry_AiTarget), so it never happens')
+elseif not bFoundryAlertTick then bFoundryAlertTick = true Event_RelativeTimer('foundry_AlertTick', 'b', 0.5) end
 elseif m.kind == 'unboarded' then
 m.watching = true                -- 0.593: the board order's own watch fires it (foundry_BoardOrderTick)
 elseif m.kind == 'aboard' then
@@ -7128,6 +7252,7 @@ if a.delay and not a.due then
 if not a.waiting then a.waiting = true Event_RelativeTimer(a.cb, 'b', a.delay) end
 return
 end
+if foundry_Unless(a, 'action ' .. a.act) then a.given = true return end
 a.given = true
 if bFoundryOver then return end
 foundry_Note('action ' .. a.act)

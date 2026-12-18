@@ -1070,6 +1070,7 @@ export function createMissions(ctx) {
                          ['boarded', 'When the player gets into a vehicle', 'vehicle'],
                          ['aboard', 'When someone (not the player) is in a vehicle', 'actor:vehicle'],
                          ['unboarded', 'When someone told to board a vehicle could not', 'actor:vehicle'],
+                         ['alerted', 'When someone is after the player, seen or not', 'actor or encounter:squad'],
                          ['entered', 'When someone enters a zone', 'zone:actor or zone:encounter:squad']];
   const WORLD_KINDS = new Set(WORLD_MOMENTS.map((w) => w[0]));
   const worldMoment = (old, v) => `${String(old || '').split(':')[0]}:${String(v || '').trim()}`;

@@ -1844,6 +1844,93 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertRegex(" | ".join(g.notes), r"flee: runner turned back: \d+(\.\d)? m further from the end of flee_path "
                                               r"than at his closest \(\d+(\.\d)? m\), nearest node \d+ of 60")
 
+    def informants(self):
+        """The Informants' shape: guards, an officer to grab, the unseen bonus."""
+        seen, heard = "spotted:15:enc:Guards after starts:1", "alerted:enc:Guards after starts:1"
+        doc = {"objectives": [{"type": "subdue", "text": "Grab him", "targets": ["officer"], "deliver": "home"},
+                              {"type": "unless", "text": "Unseen", "bonus": 25000}],
+               "fail": [{"type": "escapes", "targets": ["officer"], "zone": "away", "from": seen}],
+               "orders": [{"when": seen, "targets": ["officer"], "do": "path", "to": "run", "oneway": True, "delay": 4,
+                           "unless": ["subdued:officer", "dead:officer"]}],
+               "radio": [{"when": seen, "text": "They've seen you! Don't let him reach it!", "unless": "subdued:officer"}],
+               "actions": [{"when": seen, "do": "lose", "objective": 2}, {"when": heard, "do": "lose", "objective": 2}]}
+        scripts, world = build(doc, squads={"enc:Guards": ["guard1", "guard2"]})
+        world.actors |= {"officer", "guard1", "guard2"}
+        world.zones |= {"home", "away"}
+        world.paths.add("run")
+        self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
+        return doc, scripts, world
+
+    def play_informants(self):
+        _, scripts, world = self.informants()
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        return g
+
+    def test_unless_the_officer_is_already_taken(self):
+        """0.594 (The Informants, user: "he's already subdued"): a guard sees the
+        player after the officer is taken: no warning, no run, the bonus still lost."""
+        g = self.play_informants()
+        g.subdued.add("officer")
+        g.advance(2)
+        g.subdued.discard("officer")            # carried off and gone from the world: still taken
+        g.removed.add("officer")
+        g.sees.add("guard1")
+        g.advance(8)
+        notes = " | ".join(g.notes)
+        self.assertIn("player spotted: 15:enc:Guards after starts:1", notes)
+        self.assertRegex(notes, r"radio line \S+ skipped: officer is a captive already")
+        self.assertIn("order path to officer skipped: officer is a captive already", notes)
+        self.assertNotIn("text only, no recording", notes)
+        self.assertNotIn("order path to officer |", notes)
+        self.assertIn("foundry2 lost", notes)
+        # free, he runs and the line plays; taken during the order's 4 s delay, he doesn't run
+        for taken in (False, True):
+            g = self.play_informants()
+            g.sees.add("guard1")
+            g.advance(2)
+            if taken:
+                g.subdued.add("officer")
+            g.advance(8)
+            notes = " | ".join(g.notes)
+            self.assertIn("text only, no recording", notes)
+            self.assertEqual("order path to officer skipped: officer is a captive already" in notes, taken)
+
+    def test_alerted_without_being_seen(self):
+        """0.594 (The Informants, user: alerted by the officer, manning a gun,
+        "it still didn't count"): told of the player, with no line of sight, counts."""
+        told, strike = (2.0, 6.0, False, 20.0, "nobody"), (2.0, 6.0, False, 0.0, "nobody")
+        other, his = (2.0, 7.0, False, 20.0, "tank1"), (2.0, 7.0, True, 0.0, "player0")
+        for answer, lost in ((told, True), (his, True), (strike, False), (other, False), ((1.0, 6.0, False, 20.0, "nobody"), False)):
+            g = self.play_informants()
+            g.alerts["guard2"] = answer
+            g.advance(4)
+            notes = " | ".join(g.notes)
+            self.assertEqual("foundry2 lost" in notes, lost, notes)
+            self.assertNotIn("player spotted", notes)
+            if lost:
+                self.assertRegex(notes, r"alerted: guard2, alert 2, \S+ m from the player, ")
+                self.assertIn("moment: alerted enc:Guards after starts:1", notes)
+            elif answer[0] == 2:
+                self.assertIn("alerted: not counted: guard2, alert 2, ", notes)
+        g = self.play_informants()              # one already taken doesn't count
+        g.subdued.add("guard2")
+        g.alerts["guard2"] = told
+        g.advance(4)
+        self.assertNotIn("foundry2 lost", " | ".join(g.notes))
+
+    def test_informants_whole_run_and_bad_unless(self):
+        doc, scripts, world = self.informants()
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        self.assertIn("moment: alerted enc:Guards after starts:1", " | ".join(rep.steps))
+        world.actors.discard("officer")
+        self.assertTrue([p for p in ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems if "\"unless\"" in p])
+        for bad in ("officer", "seen:officer", [], ["subdued:officer", 3]):
+            with self.assertRaises(ValueError):
+                build(dict(doc, radio=[dict(doc["radio"][0], unless=bad)]), squads={"enc:Guards": ["guard1"]})
+
     def test_a_second_path_is_not_a_retreat(self):
         """0.593 (Signal: his car wrecked, the runner sent on down the car's road):
         how near he got to the first path's end says nothing about the second."""

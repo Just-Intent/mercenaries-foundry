@@ -5966,6 +5966,65 @@ static int MERC_PLUGIN_CALL cmd_is_engaging(void *ud, uint32_t L)
     return 1;
 }
 
+/* 0.594: the object handles of the player and of the vehicle they're in (0
+ * for none): the actor's +8 -> +0x28; a human's seat is at +0x768, whose
+ * first word's first word is the vehicle (as 0x6C090 follows it). */
+static void player_handles(uint32_t out[2])
+{
+    uint32_t actor = 0, p = 0;
+    const uint32_t obj = find_player();
+    out[0] = out[1] = 0;
+    if (!obj) return;
+    host->read_guest(host->context, obj + MF_OFF_WorldObject_handle, &out[0], 4);
+    if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4) || !actor) return;
+    if (!host->read_guest(host->context, actor + 0x768, &p, 4) || !p) return;
+    if (!host->read_guest(host->context, p, &p, 4) || !p) return;
+    if (!host->read_guest(host->context, p, &p, 4) || !p) return;
+    if (!host->read_guest(host->context, p + 8, &p, 4) || !p) return;
+    host->read_guest(host->context, p + MF_OFF_WorldObject_handle, &out[1], 4);
+}
+
+/* 0.594: Foundry_AiTarget(actor): what its AI's alert is about, only read.
+ * Returns the level (Foundry_AiAlert's), what it is acting on (the record at
+ * AI +0x2E0, its type at +8: 7 an enemy its perception found, built only by
+ * 0x69D90; 8 something it looks at, others places and sounds), whether its
+ * target (+0x418, set by 0x6C020 from that record) is the player or their
+ * vehicle, its grudge against either (+0x434: a base, then four (handle,
+ * value); Ai_AddEnemy and being hit add to it), and the target's name.
+ * Nothing for something with no AI. */
+static int MERC_PLUGIN_CALL cmd_ai_target(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t args[2] = {L, 1};
+    if ((int)lua_call(MF_FN_lua_gettop, 1, args) < 1 || !guest(MF_FN_Lua_ArgAi, 0, 2, args, &c) || !c.eax) return 0;
+    const uint32_t ai = c.eax;
+    uint32_t level = 0xFFFFFFFFu, act = 0, kind = 0, target = 0, me[2], table[9] = {0};
+    if (!host->read_guest(host->context, ai + 0x20, &level, 4) || level > 2) return 0;
+    if (host->read_guest(host->context, ai + 0x2E0, &act, 4) && act) host->read_guest(host->context, act + 8, &kind, 4);
+    host->read_guest(host->context, ai + 0x418, &target, 4);
+    host->read_guest(host->context, ai + 0x434, table, sizeof(table));
+    player_handles(me);
+    const int on = target && (target == me[0] || target == me[1]);
+    float grudge = 0;
+    for (int i = 0; i < 4; i++) {
+        const uint32_t h = table[1 + 2 * i];
+        float v;
+        memcpy(&v, &table[2 + 2 * i], 4);
+        if (h && (h == me[0] || h == me[1]) && v > grudge) grudge = v;
+    }
+    char label[96];
+    if (target) attention_label(kind, target, label, sizeof(label));
+    else snprintf(label, sizeof(label), "nobody");
+    push_number(L, (double)level);
+    push_number(L, (double)kind);
+    uint32_t b[2] = {L, on ? 1u : 0u};
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    push_number(L, (double)grudge);
+    push_text(L, label);
+    return 5;
+}
+
 static int MERC_PLUGIN_CALL cmd_move_object(void *ud, uint32_t L)
 {
     (void)ud;
@@ -8154,6 +8213,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_FindPlaced", cmd_find_placed, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiAlert", cmd_ai_alert, NULL) ||
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_AiTarget", cmd_ai_target, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MoveObject", cmd_move_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_OwnerlessZone", cmd_ownerless_zone, NULL) ||
         !h->add_lua_command(h->context, "Foundry_PlayerHit", cmd_player_hit, NULL) ||
