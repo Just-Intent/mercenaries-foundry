@@ -1059,6 +1059,7 @@ class ContractGame(Game):
     # to the player brings them to 2 m (an escort's "catch_up")
     ESCORT_FAR = False
     # 0.507, for tests: a post's run stops this many metres off the post (x)
+    no_board = ()                    # 0.593: who never gets in when told to (Operate)
     near_people = ()                 # 0.509: who Utility_GetActorsInRange finds
     factions = {}                    # 0.509: Ai_GetFaction's answers
     DRIVE_IN_NO_POINT = False      # 0.508: no point on a drive-in's path
@@ -1199,6 +1200,8 @@ class ContractGame(Game):
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "driver":
             # 0.565: told to drive a vehicle: at the wheel a few seconds on
             v = _s(args[2])
+            if who in self.no_board:
+                return
             at(self.AI_MOVE_SECONDS, lambda: self.seat_as(who, v, "driver"))
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
             v = _s(args[2])
@@ -1677,12 +1680,16 @@ def _results(g, cid, src_globals):
         if _s(u).lower() not in unlocked:
             bad.append(f"the shop item {_s(u)} wasn't unlocked")
     for i, r in enumerate(_items(src_globals.get("tFoundryRadio")), 1):
+        if _s(r.get("when")) == "unboarded":
+            continue                    # 0.593: a fallback for a board order that failed (here he boards)
         if not truthy(r.get("said")):
             bad.append(f"radio line {i} ({_s(r.get('when'))}{' ' + _s(r.get('after') or r.get('zone')) if r.get('after') or r.get('zone') else ''}) never came")
     for i, w in enumerate(_items(src_globals.get("tFoundryWaves")), 1):
         if not truthy(w.get("loaded")):
             bad.append(f"wave {i} ({_s(w.get('layer'))}) never came")
     for i, o in enumerate(_items(src_globals.get("tFoundryOrders")), 1):
+        if _s(o.get("when")) == "unboarded":
+            continue
         if not truthy(o.get("given")):
             bad.append(f"order {i} ({_s(o.get('act'))} to {_s(o.get('squad'))}) never given")
     for i, o in enumerate(_items(src_globals.get("tFoundryObjectives")), 1):

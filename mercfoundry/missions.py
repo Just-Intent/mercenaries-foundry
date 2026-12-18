@@ -328,7 +328,8 @@ EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
                  "destroyed", "hostile", "boarded", "entered",      # 0.440: the last four
                  "trespass",     # 0.503: a faction spots the player trespassing (Event_ActorSpottedTrespassing)
                  "killed",       # 0.526: <actor> died and the player (or their vehicle) hit them (Foundry_PlayerHit)
-                 "aboard")       # 0.590: "aboard:<actor>:<vehicle>", someone (not the player) is in that vehicle
+                 "aboard",       # 0.590: "aboard:<actor>:<vehicle>", someone (not the player) is in that vehicle
+                 "unboarded")    # 0.593: "unboarded:<actor>:<vehicle>", his board order failed, he and it still there
 # 0.494: "spotted:<metres>:<encounter:squad>", one of a squad sees the player
 # (Foundry Console's Foundry_Sees: facing them within the metres, a 120
 # degree cone, or within 4 m any way), looked at twice a second
@@ -423,7 +424,7 @@ def when_of(text, count, what, own=0):
     if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded", "killed") \
             and re.fullmatch(r"[A-Za-z0-9_\-]+", rest):
         return (when, rest)
-    if when == "aboard" and re.fullmatch(r"[A-Za-z0-9_\-]+:[A-Za-z0-9_\-]+", rest):
+    if when in ("aboard", "unboarded") and re.fullmatch(r"[A-Za-z0-9_\-]+:[A-Za-z0-9_\-]+", rest):
         return (when, rest)            # 0.590 (Sanctuary's courier, Crossroads' face card): an NPC got in
     if when == "entered" and re.fullmatch(r"[A-Za-z0-9_\-]+:[^:]+(:[^:]+)?", rest):
         return (when, rest)            # 0.440: "<zone>:<actor>" or "<zone>:<encounter>:<squad>"
@@ -433,7 +434,7 @@ def when_of(text, count, what, own=0):
                      f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, trespass:<faction>, "
                      f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, killed:<actor>, hostile:<actor>, boarded:<vehicle> (the player), "
-                     f"aboard:<actor>:<vehicle> "
+                     f"aboard:<actor>:<vehicle>, unboarded:<actor>:<vehicle> (his board order failed) "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
 
 
@@ -3280,7 +3281,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             extra += f", zone = {_lua_str(zone)}, targets = {{ {', '.join(_lua_str(m) for m in members)} }}"
             if zone_centre:
                 zone_centre(zone)
-        if mk == "aboard":
+        if mk in ("aboard", "unboarded"):
             who, _, veh = mn.partition(":")
             extra += f", who = {_lua_str(who)}, veh = {_lua_str(veh)}"
         moment_rows.append(f"{{ kind = '{mk}', name = {_lua_str(mn)}, cb = 'foundry_Moment{n}'{extra} }}")
@@ -4087,7 +4088,21 @@ local x2, y2, z2 = Actor_GetPosition(b)
 if not (x1 and x2) then return nil end
 return foundry_Root((x1 - x2) * (x1 - x2) + (z1 - z2) * (z1 - z2))
 end
+-- 0.593 (Signal's getaway: a captive beside the car he bailed out of would
+-- have been put back at its wheel, and a bystander could be): never anyone
+-- subdued (looked at again before he's seated); and once anyone has been
+-- aboard, or been ordered aboard, only those
 function foundry_CrewCheck(v, d, drv, x, y, z)
+for i, r in pairs(ActorVehicle_GetRiderList(v, true, true, true) or {{}}) do
+d.had = d.had or {{}}
+d.had[Utility_GetActorAsInt(r)] = true
+end
+if d.crew and Utility_DoesActorExist(d.crew) and Actor_IsSubdued(d.crew) then
+foundry_Note('board: ' .. tostring(d.crew) .. ' is a captive now: not put in ' .. v)
+Ai_CommandClearAll(d.crew)
+tFoundryCrewing[Utility_GetActorAsInt(d.crew)] = nil
+d.crew, d.crewWait = nil, nil
+end
 if drv then
 if d.crew then
 foundry_Note('board: ' .. tostring(d.crew) .. ' aboard ' .. v .. ' (driver)')
@@ -4132,11 +4147,19 @@ local busy = {{}}
 if tFoundryRide then for a in pairs(tFoundryRide) do busy[a] = true end end
 if tFoundryFilmHeld then for a in pairs(tFoundryFilmHeld) do busy[a] = true end end
 local best, bd = nil, nil
+local only = d.had
+local told = tFoundryBoarders and tFoundryBoarders[v]
+if told then
+only = {{}}
+for k in pairs(d.had or {{}}) do only[k] = true end
+for a in pairs(told) do if Utility_DoesActorExist(a) then only[Utility_GetActorAsInt(a)] = true end end
+end
 local P = Utility_GetActorAsInt('player0')
 for k, ty in ipairs({{ 'TYPE_VEHICLE_HUMAN_GENERAL', 'TYPE_VEHICLE_HUMAN_CIVILIAN' }}) do
 for i, c in pairs(Utility_GetActorsInRange(ty, x, y, z, 15) or {{}}) do
 local ci = Utility_GetActorAsInt(c)
-if ci ~= P and not busy[c] and not tFoundryCrewing[ci] and not tFoundryOrderedOut[ci] and Actor_IsAlive(c) and not Ai_IsPassenger(c) then
+if ci ~= P and not busy[c] and not tFoundryCrewing[ci] and not tFoundryOrderedOut[ci] and Actor_IsAlive(c) and not Ai_IsPassenger(c)
+   and not Actor_IsSubdued(c) and (not only or only[ci]) then
 local dd = foundry_Apart(c, v)
 if dd and (not bd or dd < bd) then best, bd = c, dd end
 end
@@ -4145,7 +4168,7 @@ end
 if not best then
 if not d.crewSaid then
 d.crewSaid = true
-foundry_Note('board: no driver for ' .. v .. ' (nobody on foot within 15 m); looking again each 3 s')
+foundry_Note('board: no driver for ' .. v .. ' (nobody on foot within 15 m' .. (only and ' who was aboard or told to board, and is free' or '') .. '); looking again each 3 s')
 end
 return
 end
@@ -4504,7 +4527,14 @@ end
 if not inside then return 'not aboard ' .. f.aboard end
 return nil
 end
-if Ai_IsPassenger(a) and Ai_IsPassenger('player0') then return 'riding while the player rides' end
+-- 0.593: only in the player's own vehicle. Ai_IsPassenger is true in any seat,
+-- the driver's too (0x83850, 0x7ED00): driving his own car in while the player
+-- chased in another never counted as escaping
+if Ai_IsPassenger(a) and Ai_IsPassenger('player0') then
+local va = Utility_GetActorsVehicle and Utility_GetActorsVehicle(a)
+local vp = Utility_GetActorsVehicle and Utility_GetActorsVehicle('player0')
+if not va or not vp or Utility_GetActorAsInt(va) == Utility_GetActorAsInt(vp) then return 'riding with the player' end
+end
 return nil
 end
 function foundry_EscapeHit(i, a, z)
@@ -6889,6 +6919,8 @@ m.watching = true
 if not bFoundryDetectTick then bFoundryDetectTick = true Event_RelativeTimer('foundry_DetectTick', 'b', 1.0) end
 elseif m.kind == 'arrived' then
 m.watching = true                -- its path order or drop watches it
+elseif m.kind == 'unboarded' then
+m.watching = true                -- 0.593: the board order's own watch fires it (foundry_BoardOrderTick)
 elseif m.kind == 'aboard' then
 m.watching = true                -- 0.590: looked at twice a second (foundry_AboardTick)
 if not bFoundryAboardTick then bFoundryAboardTick = true Event_RelativeTimer('foundry_AboardTick', 'b', 0.5) end
@@ -8175,6 +8207,9 @@ end
 tFoundryBoardWatch = tFoundryBoardWatch or {}
 function foundry_BoardWatch(a, v, seat, h)
 tFoundryBoardWatch[a] = { v = v, seat = seat or 'driver', h = h, n = 0 }
+tFoundryBoarders = tFoundryBoarders or {}
+tFoundryBoarders[v] = tFoundryBoarders[v] or {}
+tFoundryBoarders[v][a] = true              -- 0.593: the only ones foundry_CrewCheck may seat in it
 foundry_Note('board: ' .. tostring(a) .. ' told to board ' .. tostring(v) .. ' (' .. tostring(seat or 'driver') .. ')'
              .. (h and '' or ': Operate REFUSED') .. (Utility_DoesActorExist(v) and (', ' .. foundry_Tenths(foundry_Apart(a, v) or 0) .. ' m off') or ', it is not in the world'))
 if not bFoundryBoardOrderTick then bFoundryBoardOrderTick = true Event_RelativeTimer('foundry_BoardOrderTick', 'b', 1.0) end
@@ -8183,14 +8218,16 @@ function foundry_BoardOrderTick()
 local any = false
 for a, w in pairs(tFoundryBoardWatch) do
 w.n = w.n + 1
-local why = nil
+local why, left = nil, false
 local veh = Utility_GetActorsVehicle and Utility_GetActorsVehicle(a)
 if not Utility_DoesActorExist(a) or not Actor_IsAlive(a) then why = 'he is dead or gone'
+elseif Actor_IsSubdued(a) then why = 'he is a captive'
 elseif veh and Utility_DoesActorExist(w.v) and Utility_GetActorAsInt(veh) == Utility_GetActorAsInt(w.v) then
 foundry_Note('board: ' .. tostring(a) .. ' boarded ' .. w.v .. ' (' .. w.seat .. ') after ' .. w.n .. ' s')
 tFoundryBoardWatch[a] = nil
 elseif not Utility_DoesActorExist(w.v) or not Actor_IsAlive(w.v) then why = w.v .. ' is destroyed or gone'
 elseif w.n >= 20 then
+left = true
 local st = w.h and Ai_CommandStatus and Ai_CommandStatus(a, w.h)
 local who = nil
 local t = ActorVehicle_GetRiderList and ActorVehicle_GetRiderList(w.v, true, false, false)
@@ -8202,6 +8239,13 @@ end
 if why then
 foundry_Note('board: ' .. tostring(a) .. ' failed to board ' .. w.v .. ': ' .. why)
 tFoundryBoardWatch[a] = nil
+-- 0.593: "unboarded:<actor>:<vehicle>": he and it still there, he isn't in it
+-- (it destroyed first is "destroyed:", he dead or captive is neither)
+if left then
+for i, m in ipairs(tFoundryMoments) do
+if m.kind == 'unboarded' and m.watching and not m.hit and m.who == tostring(a) and m.veh == w.v then foundry_MomentHit(i, a) end
+end
+end
 elseif tFoundryBoardWatch[a] then any = true end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_BoardOrderTick', 'b', 1.0) else bFoundryBoardOrderTick = false end
@@ -8236,6 +8280,9 @@ end
 -- more is said, once each time (how far, which node is nearest)
 function foundry_FleeBack(a, p, po)
 if not po then return end
+-- 0.593: sent down another path (Signal's runner, his car wrecked): measured
+-- afresh, or the last one's end makes the new one look like a retreat
+if p.backOn ~= po then p.backOn = po p.best = nil p.back = 0 p.saidBack = false p.arrivedSaid = nil end
 local x, y, z = Actor_GetPosition(a)
 if not x then return end
 -- 0.590 (Sanctuary: a courier ran three circles before making for his bike):

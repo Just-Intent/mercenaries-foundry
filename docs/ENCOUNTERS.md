@@ -542,6 +542,11 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
   (`starts:N`, `done:N`, or a moment), e.g. `"spotted:15:enc:Guards after starts:3"`: a guard seeing the player
   during objective 1 doesn't count. Use the same text everywhere it's meant (orders, actions, radio, a fail's
   `"from"`). The log says "watch spotted:15:enc:Guards after starts:3 starts". (The editor shows these as text only.)
+- 0.593 `unboarded:<actor>:<vehicle>`: his `board` order failed: 20 s on he's alive, free and not in it, and it is still there
+  (send him on by foot). Not fired if the vehicle was destroyed first (`destroyed:` is), or he's dead or a captive. test-contracts
+  doesn't count what's keyed to it as missed. A driverless vehicle is never given a captive for a driver, and once anyone has
+  been aboard it, or been told to board it, only those may drive. `escapes` without `"aboard"` ignores someone riding only
+  when he's in the player's own vehicle (`Ai_IsPassenger` is true in every seat, the driver's too).
 - 0.592 follow orders, one ground vehicle each: `"trail": true` (or the metres behind, 12 to 60; true is 20) keeps it on the
   route the target itself took, that far behind (more at speed: 39 m at 15 m/s, 85 m at 25), instead of the engine's
   Follow, which aims at the target and picks its own roads. It drives to the order's marker, moved along that route and

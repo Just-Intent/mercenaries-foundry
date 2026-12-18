@@ -883,6 +883,95 @@ class ContractTestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz", "hold_completion": True}]})
 
+    def test_a_captive_or_bystander_never_drives(self):
+        """0.593 (Signal's getaway): its driver out and subdued beside it isn't put back at the wheel, nor is a passer-by."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "board", "vehicle": "truck", "seat": "driver"},
+                          {"when": "aboard:runner:truck", "targets": ["truck"], "do": "path", "to": "away", "oneway": True}]}
+        def drive():
+            scripts, world = build(doc)
+            world.actors |= {"truck", "runner", "passer"}
+            world.vehicles["truck"] = "TYPE_VEHICLE_CAR_GENERAL"
+            world.paths.add("away")
+            g = ct.ContractGame(scripts, world, set(), set())
+            ct.start(g, "sw_sk30", {})
+            g.advance(8)
+            self.assertEqual(g.riding.get("runner"), "truck")
+            g.riding.pop("runner"); g.seats.pop("runner", None); g.passengers.discard("runner")      # he bails out
+            return g
+        g = drive()
+        g.near_people = ("passer",)
+        g.advance(12)
+        self.assertNotIn("told to drive truck", " | ".join(g.notes))
+        self.assertIn("(nobody on foot within 15 m who was aboard or told to board, and is free)", " | ".join(g.notes))
+        g.near_people = ("passer", "runner")                    # free and by it: he may
+        g.advance(12)
+        self.assertIn("board: runner, ", " | ".join(g.notes))
+        g = drive()
+        g.near_people = ("runner",)
+        g.subdued.add("runner")
+        g.advance(20)
+        self.assertNotIn("told to drive truck", " | ".join(g.notes))
+        self.assertNotIn("runner", g.riding)
+        g = drive()                                             # subdued after he was told to
+        g.near_people, g.no_board = ("runner",), ("runner",)
+        while "runner, " not in " | ".join(g.notes):
+            g.advance(1)
+        g.subdued.add("runner")
+        g.advance(20)
+        self.assertIn("board: runner is a captive now: not put in truck", " | ".join(g.notes))
+        self.assertNotIn("runner", g.riding)
+
+    def test_unboarded_moment(self):
+        """0.593: a board order that failed, he and the vehicle still there: its own moment."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "board", "vehicle": "truck", "seat": "driver"},
+                          {"when": "unboarded:runner:truck", "targets": ["runner"], "do": "path", "to": "away", "oneway": True}]}
+        def play(**kw):
+            scripts, world = build(doc)
+            world.actors |= {"truck", "runner"}
+            world.vehicles["truck"] = "TYPE_VEHICLE_CAR_GENERAL"
+            world.paths.add("away")
+            self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
+            g = ct.ContractGame(scripts, world, set(), set())
+            for k, v in kw.items():
+                setattr(g, k, v)
+            ct.start(g, "sw_sk30", {})
+            return g, scripts, world
+        g, scripts, world = play(no_board=("runner",))
+        g.advance(30)
+        notes = " | ".join(g.notes)
+        self.assertIn("runner failed to board truck", notes)
+        self.assertIn("order path to runner", notes)
+        g, _, _ = play()                                        # he boards: not sent on foot
+        g.advance(30)
+        self.assertNotIn("order path to runner", " | ".join(g.notes))
+        for gone in ("dead", "subdued"):
+            g, _, _ = play(no_board=("runner",))
+            getattr(g, gone).add("runner" if gone == "subdued" else "truck")
+            g.advance(30)
+            self.assertIn("runner failed to board truck", " | ".join(g.notes))
+            self.assertNotIn("order path to runner", " | ".join(g.notes))
+        # the normal run never needs it: not a problem
+        self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
+
+    def test_a_driver_escapes_while_the_player_chases(self):
+        """0.593: riding only excuses him in the player's own vehicle."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "fail": [{"type": "escapes", "targets": ["officer"], "zone": "away"}]}
+        for his, lost in (("humvee", True), ("jeep", False)):
+            scripts, world = build(doc)
+            world.actors |= {"officer", "humvee", "jeep"}
+            world.zones |= {"lz", "away"}
+            g = ct._new_game(scripts, world, retail(scripts))
+            ct.start(g, "sw_sk30", {})
+            g.advance(5.0)
+            g.passengers |= {"officer", "player0"}
+            g.riding.update({"officer": his, "player0": "jeep"})
+            g.enter("officer", "away")
+            g.advance(2.0)
+            self.assertEqual("lose" in g.flags, lost, " | ".join(g.notes))
+
     def test_a_driverless_follower_gets_its_crew_back_in(self):
         # 0.565 (Gaza's sw_sk21 truck 2): its civilian driver stood behind it; the
         # follow seats him (Operate 'driver'); with nobody by it, a problem
@@ -1754,6 +1843,35 @@ class RetailMechanicsTests(unittest.TestCase):
             g.advance(1)
         self.assertRegex(" | ".join(g.notes), r"flee: runner turned back: \d+(\.\d)? m further from the end of flee_path "
                                               r"than at his closest \(\d+(\.\d)? m\), nearest node \d+ of 60")
+
+    def test_a_second_path_is_not_a_retreat(self):
+        """0.593 (Signal: his car wrecked, the runner sent on down the car's road):
+        how near he got to the first path's end says nothing about the second."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "path", "to": "to_car", "oneway": True},
+                          {"when": "destroyed:car", "targets": ["runner"], "do": "path", "to": "road", "oneway": True}],
+               "fail": [{"type": "escapes", "targets": ["runner"], "zone": "lz"}]}
+        paths = {"to_car": [[3.0 * i, 0.0, 0.0] for i in range(20)], "road": [[57.0 + 10.0 * i, 0.0, 0.0] for i in range(80)]}
+        zc = lambda z: [1.0, 2.0, 3.0]
+        zc.path_end = lambda n: paths[n][-1] if n in paths else None
+        zc.path_points = lambda n: paths.get(n)
+        scripts, world = build(doc)
+        scripts[name_hash("sw_sk30")] = missions.objectives_script("sw_sk30", doc, lambda n: [], [], zc)
+        world.actors |= {"runner", "car"}
+        world.paths |= set(paths)
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.positions.update({"player0": (-40.0, 0.0, 0.0), "runner": (50.0, 0.0, 0.0)})
+        ct.start(g, "sw_sk30", {})
+        g.advance(5)
+        g.kill("car")
+        g.advance(6)
+        notes = " | ".join(g.notes)
+        self.assertEqual(notes.count("order path to runner"), 2, notes)
+        self.assertNotIn("turned back", notes)
+        for t in range(4):                     # running back down the second one still is
+            g.positions["runner"] = (g.positions["runner"][0] - 6.0, 0.0, 0.0)
+            g.advance(1)
+        self.assertIn("further from the end of road", " | ".join(g.notes))
 
     def test_a_following_vehicle_slows_and_stops_behind(self):
         """0.578 (Gaza's Lifeline: the aid truck didn't slow, ran into the player or drove round him):
