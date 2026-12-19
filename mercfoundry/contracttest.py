@@ -540,6 +540,9 @@ class ContractGame(Game):
         def remove(a=None, *_):
             rec("Actor_Remove", _s(a))
             G.removed.add(_s(a))
+            if G.HANDLES_EXIST:                  # 0.601: a removed rider's seat is free
+                G.riding.pop(_s(a), None)
+                G.seats.pop(_s(a), None)
             return ()
 
         def spawn(template=None, name=None, *a):

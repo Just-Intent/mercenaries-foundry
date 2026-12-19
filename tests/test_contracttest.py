@@ -2099,6 +2099,36 @@ class RetailMechanicsTests(unittest.TestCase):
             g.advance(40)
             self.assertRegex(" | ".join(g.notes), r"crew: hum now \(\d+ s\): driver .*gunners 1 .*; put in 1 \(")
 
+    def test_a_gunner_lost_before_the_chase_is_replaced_when_it_starts(self):
+        """0.601: killed (his body in the seat, or out of it) or captive before it: another once it's on."""
+        for how in ("killed", "killed out", "taken captive", "killed at the start"):
+            g = self.crew_game(at=(0.0, 0.0, 400.0))
+            notes = lambda: " | ".join(n for n in g.notes if "crew: hum" in n)
+            g.advance(3 if how != "killed at the start" else 9.5)
+            first = self.seat(g, "hum", "gunner")[0]
+            if how in ("killed out", "taken captive"):
+                g.get_out(first)
+                g.advance(1)
+            g.subdued.add(first) if how == "taken captive" else g.kill(first)
+            if how != "killed at the start":
+                g.advance(4)
+                self.assertEqual(self.seat(g, "hum", "gunner"), [], how + notes())      # not before it
+                self.assertIn("before the chase: another when it starts", notes())
+            g.advance(10)
+            self.assertEqual(self.seat(g, "hum", "gunner"), ["foundry_crew_hum_g1"], how + notes())
+            self.assertIn(f"its gunner was {how if how == 'taken captive' else 'killed'} before the chase: a new one", notes())
+            self.assertEqual(first in g.removed, how in ("killed", "killed at the start"))     # only a body in the seat
+            g.kill("foundry_crew_hum_g1")                   # in the chase: for good
+            g.advance(15)
+            self.assertEqual(self.seat(g, "hum", "gunner"), [], how + notes())
+            self.assertIn("its gunner killed, not replaced", notes())
+        g = self.crew_game(at=(0.0, 0.0, 400.0))            # the vehicle wrecked: left
+        g.advance(3)
+        g.kill("hum_crew2")
+        g.kill("hum")
+        g.advance(20)
+        self.assertFalse([n for n in g.spawned if n.startswith("foundry_crew_hum")])
+
     def test_a_gunner_left_behind_is_replaced(self):
         g = self.crew_game()
         g.advance(14)

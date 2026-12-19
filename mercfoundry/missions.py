@@ -8794,6 +8794,9 @@ end
 -- ActorVehicle_ReceiveRider doesn't do with someone asleep (0x113BA0), and no
 -- one else was made. Gone is told by Actor_GetPosition (nothing, 0x116310)
 -- now; one asleep out of his seat is removed, then another put in.
+-- 0.601: one killed or taken captive BEFORE the chase (q.was) is replaced once
+-- it starts, by the same rules, a body still in the seat removed first. One
+-- lost once the chase is on still isn't.
 tFoundryCrews = {}
 function foundry_CrewsStart()
 for i, a in ipairs(tFoundryActions) do
@@ -8803,7 +8806,7 @@ end
 function foundry_CrewAdd(v, c)
 if not tFoundryCrews[v] then
 tFoundryCrews[v] = { v = v, want = { d = c.cd, g = c.cg }, who = {}, lost = {}, miss = { d = 0, g = 0 },
-                     awake = {}, out = {}, made = 0, n = 0, fails = 0, t = 0 }
+                     awake = {}, out = {}, was = {}, cleared = {}, made = 0, n = 0, fails = 0, t = 0 }
 end
 if not bFoundryCrewTick then bFoundryCrewTick = true Event_RelativeTimer('foundry_CrewTick', 'b', 1.0) end
 return tFoundryCrews[v]
@@ -8811,7 +8814,15 @@ end
 function foundry_CrewHunt(v, c, side, what)
 local q = foundry_CrewAdd(v, c)
 if side then q.side = side end
-if not q.hunt then q.t = 0 end
+if not q.hunt then
+q.t = 0
+for i, k in ipairs({ 'd', 'g' }) do          -- (lost in the last second, not looked at yet, is before it too)
+local r = q.want[k] and Utility_DoesActorExist(v) and (foundry_CrewSeat(v, k) or (q.who[k] and q.who[k].a))
+local s = r and foundry_CrewState(r)
+q.was[k] = q.lost[k] or (s == 'dead' and 'killed') or (s == 'captive' and 'taken captive') or nil
+q.lost[k] = nil
+end
+end
 q.hunt, q.most, q.fails, q.gave = what, q.made + 6, 0, nil      -- (each chase has its own 6)
 if Utility_DoesActorExist(v) and Actor_IsAlive(v) then
 for i, k in ipairs({ 'd', 'g' }) do
@@ -8840,8 +8851,8 @@ return (q.hunt and (q.t .. ' s into the chase') or 'before the chase') .. ', ' .
        .. ' m from the player, vehicle health ' .. foundry_Tenths(Actor_GetHitPoints(q.v))
 end
 function foundry_CrewLost(q, k, why)
-q.lost[k] = true
-foundry_Note('crew: ' .. q.v .. ': its ' .. tFoundrySeatWord[k] .. ' ' .. why .. (q.hunt and '' or ' before the chase') .. ', not replaced ('
+q.lost[k] = why
+foundry_Note('crew: ' .. q.v .. ': its ' .. tFoundrySeatWord[k] .. ' ' .. why .. (q.hunt and ', not replaced' or ' before the chase: another when it starts') .. ' ('
              .. foundry_CrewWhen(q) .. ')')
 end
 -- 0.600: 'gone' | 'dead' | 'captive' | 'asleep' | 'up' (never Utility_DoesActorExist: true for any handle)
@@ -8867,14 +8878,18 @@ end
 function foundry_CrewLook(q, k, unseen)
 local v, w = q.v, q.who[k]
 local r = foundry_CrewSeat(v, k)
+local body = r and q.was[k] and not Actor_IsAlive(r) and r
+if body then r = nil end
 if r then
 if not Actor_IsAlive(r) then foundry_CrewLost(q, k, 'killed') return end
+q.was[k] = nil
 if q.miss[k] > 0 and w then foundry_Note('crew: ' .. v .. ': its ' .. tFoundrySeatWord[k] .. ' is in the seat again (' .. foundry_CrewWhen(q) .. ')') end
 q.who[k], q.miss[k], q.out[k] = { a = r, hunt = q.hunt }, 0, nil
 foundry_CrewAwake(q, k, r)
 return
 end
 local s = w and foundry_CrewState(w.a)
+if q.was[k] and (body or s == 'dead' or s == 'captive') then w, s, q.who[k] = nil, nil, nil end
 if s == 'dead' then foundry_CrewLost(q, k, 'killed') return end
 if s == 'captive' then foundry_CrewLost(q, k, 'taken captive') return end
 if s == 'gone' then
@@ -8884,13 +8899,20 @@ end
 if q.miss[k] == 0 and not (s == 'gone') then
 foundry_Note('crew: ' .. v .. ': ' .. (w and ('its ' .. tFoundrySeatWord[k] .. ' (' .. tostring(w.a) .. ') out of the seat, '
              .. (s == 'asleep' and 'asleep' or 'awake') .. ', ' .. foundry_Tenths(foundry_Apart(w.a, v)) .. ' m off')
-             or ('no ' .. tFoundrySeatWord[k] .. ' in the seat, none seen there before')) .. ' (' .. foundry_CrewWhen(q) .. ')')
+             or (q.was[k] and ('its ' .. tFoundrySeatWord[k] .. ' was ' .. q.was[k] .. ' before the chase')
+             or ('no ' .. tFoundrySeatWord[k] .. ' in the seat, none seen there before'))) .. ' (' .. foundry_CrewWhen(q) .. ')')
 end
 q.miss[k] = q.miss[k] + 1
 if q.miss[k] < 2 then return end
 local d = tFoundryDrives[v]
 if k == 'd' and d and d.crew then return end      -- someone is on his way to the wheel (foundry_CrewCheck)
 if not unseen and not (q.hunt and q.t >= 4) then return end
+if body and not q.cleared[k] then          -- (his seat is free from the next look; taken out once)
+q.cleared[k] = true
+foundry_Note('crew: ' .. v .. ': the body of its ' .. tFoundrySeatWord[k] .. ' taken out of the seat')
+Actor_Remove(body)
+return
+end
 if s == 'asleep' then
 Actor_Remove(w.a)
 foundry_Note('crew: ' .. v .. ': its ' .. tFoundrySeatWord[k] .. ' asleep out of the seat, taken away: another is put in')
@@ -8928,8 +8950,10 @@ q.miss[k] = 0
 return
 end
 table.insert(tFoundryMade, n)
-foundry_CrewPut(q, k, n, 'a new one (' .. q.want[k] .. ')')
+foundry_CrewPut(q, k, n, (q.was[k] and ('its ' .. tFoundrySeatWord[k] .. ' was ' .. q.was[k] .. ' before the chase: ') or '')
+                .. 'a new one (' .. q.want[k] .. ')')
 if foundry_CrewSeat(v, k) then
+q.was[k] = nil
 q.who[k], q.out[k] = { a = n, hunt = q.hunt }, nil
 q.made, q.fails = q.made + 1, 0
 else
