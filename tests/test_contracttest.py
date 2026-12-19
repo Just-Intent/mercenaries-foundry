@@ -1731,12 +1731,12 @@ class RetailMechanicsTests(unittest.TestCase):
                   "trespass: idf_ground: warned by guard1 (5 m, in the 120 degree cone, line clear, he at (0, 0), "
                   "the player at (5, 0); Actor_GetPosition (0, 0)); 4 s to leave, 2 guards",
                   "trespass: idf_ground: hostile while inside (still in 4 s after the warning)",
-                  "trespass: idf_ground: hostile while inside, 2 guards attacking (2 new)",
+                  "trespass: idf_ground: hostile while inside, 2 guards, 0 on the player (2 new)",
                   "trespass: idf_ground: stood down (left, out 2 s), 2 guards back to their own"):
             self.assertIn(s, steps)
         self.assertLess(steps.index("warned by"), steps.index("hostile while inside ("))
         # 0.526: the same men aren't "new" (and ordered to attack) every second
-        self.assertEqual(steps.count("guards attacking"), 1, steps)
+        self.assertEqual(steps.count("2 guards, 0 on the player ("), 1, steps)
         # leaving inside the warning: no attack
         g = ct.ContractGame(scripts, world, set(), set())
         g.near_people, g.factions, g.sees = ("guard1",), {"guard1": "allies"}, {"guard1"}
@@ -1751,6 +1751,102 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertNotIn("hostile while inside", steps)
         with self.assertRaises(ValueError):
             build(dict(doc, actions=[{"when": "start", "do": "zones", "zones": ["z"], "guards": True}]))
+
+    GUARD_DOC = {
+        "objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+        "orders": [{"when": "start", "targets": ["gate"], "do": "hold"},
+                   {"when": "start", "targets": ["yard"], "do": "path", "to": "beat"},
+                   {"when": "entered:far:player0", "targets": ["yard"], "do": "follow", "target": "doc"}],
+        "actions": [{"when": "start", "do": "zones", "zones": ["ground"], "guards": ["gate", "yard", "walker"],
+                     "warn": 1, "calm": 2}]}
+
+    def guards(self, doc=None, squads=None):
+        """A game with three guards seeing the player: one told to hold, one on
+        a looping path the contract gave, one placed with a path."""
+        members = lambda n: list((squads or {}).get(n, []))
+        members.patrols = {"walker": "loop"}
+        src = missions.objectives_script("sw_sk30", doc or self.GUARD_DOC, members, [], lambda z: [1.0, 2.0, 3.0])
+        scripts, world = build(self.GUARD_DOC)
+        scripts[name_hash("sw_sk30")] = src
+        world.zones |= {"ground", "far"}
+        world.actors |= {"gate", "yard", "walker"}
+        world.paths |= {"beat", "loop"}
+        world.patrols = {"walker": "loop"}
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.GUARD_AI = True
+        g.sees = {"gate", "yard", "walker"}
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        return g
+
+    def test_guards_attack_over_a_hold_and_a_looping_path(self):
+        """0.605 (sw_china20: an Attack queued behind a Wait or a loop never ran)."""
+        g = self.guards()
+        self.assertEqual([g.guard_on(n)[0] for n in ("gate", "yard", "walker")], ["wait", "pathmove", "patrol"])
+        g.enter("player0", "ground")
+        g.advance(5)
+        for wait in (0, 10):
+            g.advance(wait)
+            for n in ("gate", "yard", "walker"):
+                self.assertEqual(g.guard_on(n), ("attack", "player0"), n)
+                self.assertGreater(g.grudge_until[n], g.time)
+        # one already fighting isn't ordered again
+        self.assertEqual(sum(1 for n in g.notes if "Attack given" in n), 3, g.notes)
+        self.assertTrue(any("guard gate: attacking the player (" in n and "grudge 3600" in n for n in g.notes), g.notes)
+        self.assertTrue(any("3 guards, 3 on the player (0 new)" in n for n in g.notes), g.notes)
+        g.leave("player0", "ground")
+        g.advance(5)
+        self.assertEqual([g.guard_on(n) for n in ("gate", "yard", "walker")],
+                         [("wait", "hiPri"), ("pathmove", "beat"), ("patrol", "loop")])
+        steps = " | ".join(g.notes)
+        for s in ("guard gate: back to hold", "guard yard: back to path beat", "guard walker: back to patrol loop",
+                  "3 guards back to their own"):
+            self.assertIn(s, steps)
+
+    def test_guard_ordered_away_or_lost_is_put_back_on_him(self):
+        g = self.guards()
+        g.enter("player0", "ground")
+        g.advance(5)
+        g.enter("player0", "far")           # a follow order, while hostile
+        g.advance(3)
+        self.assertEqual(g.guard_on("yard"), ("attack", "player0"))
+        self.assertTrue(any("guard yard: follow order while hostile" in n for n in g.notes), g.notes)
+        self.assertTrue(any(re.search(r"guard yard: not on the player \(type 12, Follow\): Attack given again \(2\)", n)
+                            for n in g.notes), g.notes)
+        # an Attack that ended by itself: given again, 3 s apart at least
+        g.orders_of["gate"].clear()
+        g.advance(1.5)
+        self.assertEqual(g.guard_on("gate"), ("attack", "player0"))
+        # one subdued is given nothing more, and nothing at the stand-down
+        g.subdued.add("walker")
+        g.orders_of["walker"].clear()
+        n = len(g.notes)
+        g.advance(8)
+        g.leave("player0", "ground")
+        g.advance(5)
+        self.assertEqual(g.orders_of["walker"], [])
+        self.assertFalse([x for x in g.notes[n:] if "guard walker" in x])
+        self.assertEqual(g.guard_on("yard")[0], "follow")
+
+    def test_guard_rehearsal_catches_guards_that_never_attack(self):
+        g = self.guards()
+        src = g.scripts[name_hash("sw_sk30")]
+        mg = g.mission_globals()
+        doc_run = lambda scripts: ct._guard_run("sw_sk30", mg, scripts, g.world, {"called": set(), "defined": set()}, {})
+        self.assertEqual(doc_run(g.scripts), [])
+        old = src.replace("r.cmd = Ai_Command(h, 'Attack'", "r.cmd = Ai_CommandQueue(h, 'Attack'")
+        self.assertNotEqual(old, src)
+        bad = " | ".join(doc_run({**g.scripts, name_hash("sw_sk30"): old}))
+        for n in ("gate", "yard", "walker"):
+            self.assertIn(f"{n} isn't attacking the player", bad)
+        # a placed squad as the guards, as sw_china20 has
+        doc = dict(self.GUARD_DOC, actions=[dict(self.GUARD_DOC["actions"][0], guards=["enc:Guards"])])
+        g = self.guards(doc, squads={"enc:Guards": ["gate", "yard", "walker"]})
+        mg = g.mission_globals()
+        src = g.scripts[name_hash("sw_sk30")]
+        self.assertEqual(doc_run(g.scripts), [])
+        self.assertEqual(len(doc_run({**g.scripts, name_hash("sw_sk30"): src.replace(
+            "r.cmd = Ai_Command(h, 'Attack'", "r.cmd = Ai_CommandQueue(h, 'Attack'")})), 6)
 
     def test_drive_test_tries_each_form(self):
         """0.513: a drive test: the path as the game finds it, then each form of

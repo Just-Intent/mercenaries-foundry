@@ -727,7 +727,7 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
             # logged: seen inside (Foundry_Sees with sight, else
             # Actor_IsObservedByFaction) he's warned; still inside "warn" s later
             # the guards attack him (Ai_AddEnemy, Attack) while he's inside; out
-            # for "calm" s they stand down (Ai_CommandClearAll)
+            # for "calm" s they stand down, back to their hold or patrol (0.605)
             guards = a.get("guards")
             if guards is not None and guards is not False:
                 if a.get("on") is False:
@@ -1811,6 +1811,31 @@ end
 if left > 0 then Event_RelativeTimer('foundry_SpawnTick', 'b', 0.5) end
 end
 """
+
+
+def _guardpost_lua(doc, squad_members):
+    """0.605: a guarded zone's people by name, each with the path he was placed
+    with (false: none), given back to him at the stand-down."""
+    patrols = getattr(squad_members, "patrols", {})
+    post, out = {}, False
+    for a in doc.get("actions") or []:
+        g = a.get("guards") if isinstance(a, dict) and a.get("do") == "zones" else None
+        if g is None or g is False:
+            continue
+        out = True
+        names = []
+        if g is True:       # the faction's people near: the contract's own are known by name
+            names = list(getattr(squad_members, "own", []))
+        else:
+            for n in g if isinstance(g, list) else [g]:
+                if isinstance(n, str):
+                    names += squad_members(n) if ":" in n else [n]
+        for n in names:
+            post.setdefault(n, patrols.get(n.lower()))
+    if not out:
+        return ""
+    rows = ", ".join(f"[{_lua_str(n)}] = {_lua_str(p) if p else 'false'}" for n, p in post.items())
+    return f"tFoundryGuardPost = {{ {rows} }}   -- 0.605: guards, and the path each was placed with\n"
 
 
 def _spawnlog_lua(doc, squad_members):
@@ -3307,7 +3332,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         row += delay_of(o, what, "tFoundryOrders", "foundry_Order", k, "O")
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
-    alive_lua = (_alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
+    alive_lua = (_guardpost_lua(doc, squad_members) + _alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
                  + _damagelog_lua(doc, squad_members) + _spawnlog_lua(doc, squad_members)
                  + (WING_LUA if any(isinstance(o, dict) and o.get("do") == "wing" for o in doc.get("orders") or []) else "function foundry_WingStart() end   -- no \"wing\" order\n"))
     action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
@@ -3893,6 +3918,7 @@ if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- n
 -- 0.534: a new order ends their pacing (follow) and their path's speed control
 if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil foundry_RideOff(a, o.act) foundry_CrouchOff(a, 'order ' .. o.act) end end
 foundry_StandOff(o)                        -- 0.602: nor is its last path or board order given again
+foundry_GuardOrdered(o)                    -- 0.605: a guard who is hostile: his attack goes on
 foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. o.squad)
 if o.enc then tFoundryLastOrder[o.enc .. ':' .. o.squad] = o.act .. (o.to and (' ' .. o.to) or '') end   -- 0.522: for the distance log
 -- 0.394: "faction": its members change sides first (retail's Ai_SetFaction), so
@@ -5603,7 +5629,7 @@ end
 function foundry_CrouchWake(actor)
 local I = Utility_GetActorAsInt
 for a, on in pairs(tFoundryCrouch) do
-if on and I(a) == I(actor) and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
+if on and I(a) == I(actor) and not foundry_GuardIsHot(a) and Utility_DoesActorExist(a) and Actor_IsAlive(a) then
 local dormant = Actor_IsDormant(a)
 if not dormant then
 Ai_CommandDefault(a, 'Wait', 600, 'crouched', 'medPri')
@@ -8485,6 +8511,7 @@ any = true
 if bFoundryOver or not Utility_DoesActorExist(a) or not Actor_IsAlive(a)
    or (p.o and (p.o.done or (p.o.inZone and p.k and p.o.inZone[p.k]))) then
 tFoundryPace[a] = nil
+elseif foundry_GuardIsHot(a) then p.state = 'follow' p.since = 0      -- 0.605: not now, he's attacking
 elseif p.kind == 'flee' then foundry_FleeStep(a, p)
 else foundry_PaceStep(a, p) end
 end
@@ -8720,7 +8747,8 @@ local any = false
 for i, a in ipairs(foundry_Keys(tFoundryStand)) do
 local w = tFoundryStand[a]
 if bFoundryOver or not Utility_DoesActorExist(a) or not Actor_IsAlive(a) or Actor_IsSubdued(a)
-   or w.po ~= tFoundryPathOf[a] or w.cmd ~= tFoundryCmdOf[a] or not foundry_StandStep(a, w) then
+   or w.po ~= tFoundryPathOf[a] or w.cmd ~= tFoundryCmdOf[a]
+   or (not foundry_GuardIsHot(a) and not foundry_StandStep(a, w)) then
 tFoundryStand[a] = nil
 else any = true end
 end
@@ -9394,13 +9422,116 @@ return tGuards[1] or a.faction, 'observed by ' .. a.faction .. ' (no Foundry Con
 end
 return nil
 end
+-- 0.605 (sw_china20: guards logged as attacking jogged beside him): the game's
+-- orders are a plain queue, first in first out whatever their priority
+-- (0x65DB0, 0x64150), so an Attack queued behind a Wait or a looping path never
+-- ran. Attack now replaces what he was on, and is given again every 3 s while
+-- his AI isn't on the player; he gets his hold or patrol back at the stand-down.
+tFoundryGuardHot = tFoundryGuardHot or {}        -- who is hostile now: actor number -> his record
+tFoundryOrderOf = tFoundryOrderOf or {}          -- the last order the contract gave each, by name
+function foundry_GuardIsHot(a)
+local id = foundry_Id(a)
+return id and tFoundryGuardHot[id]
+end
+function foundry_GuardName(h)
+if type(h) == 'string' then return h end
+local id = foundry_Id(h)
+for n, path in pairs(tFoundryGuardPost or {}) do
+if id and foundry_Id(n) == id then return n end
+end
+return foundry_Name(h)
+end
+function foundry_GuardSay(r, s)
+r.said = r.said + 1
+if r.said <= 8 then foundry_Note('guard ' .. r.n .. ': ' .. s .. ((r.said == 8) and ' (no more lines for him)' or '')) end
+end
+-- is he on the player, and what he's on, as his AI says
+function foundry_GuardOn(h, r)
+if Foundry_AiTarget then
+local level, kind, on, grudge, who = Foundry_AiTarget(h)
+if not level then return false, 'no AI', 0 end
+return (kind == 7 and on) and true or false,
+       'type ' .. tostring(kind) .. ', ' .. (tFoundryActing[kind] or 'not known') .. ((kind == 7) and (': ' .. tostring(who)) or ''), grudge
+end
+local st = r.cmd and Ai_CommandStatus and Ai_CommandStatus(h, r.cmd)
+return (st == 1 or st == 2), 'order status ' .. tostring(st), 0
+end
+-- one guard, each second while it's hostile; true if he's on the player
+function foundry_GuardStep(h, r)
+r.t = r.t + 1
+Ai_AddEnemy(h, 'player0', 5)               -- (5 s: it runs out unless renewed)
+local on, what, grudge = foundry_GuardOn(h, r)
+if on then
+r.newer = nil
+if not r.on then
+r.on = true
+foundry_GuardSay(r, 'attacking the player (' .. foundry_Tenths(foundry_Apart(h, 'player0')) .. ' m, grudge ' .. foundry_Tenths(grudge) .. ')')
+end
+return true
+end
+r.on = false
+if r.given == 0 or r.newer or r.t - r.last >= 3 then
+r.given = r.given + 1
+r.last, r.newer = r.t, nil
+r.cmd = Ai_Command(h, 'Attack', 'player0', 'hiPri')
+if r.given == 1 then foundry_GuardSay(r, 'Attack given (he was on ' .. what .. ')')
+else foundry_GuardSay(r, 'not on the player (' .. what .. '): Attack given again (' .. r.given .. ')') end
+end
+return false
+end
+-- a contract's order to a man who is hostile: said, and the attack goes on; the
+-- order is what he goes back to
+function foundry_GuardOrdered(o)
+local l = o.members
+if not l and o.enc then l = {} for j, a in ipairs((tFoundryRoster[o.enc .. ':' .. o.squad] or { list = {} }).list) do l[j] = foundry_GuardName(a) end end
+for j, a in ipairs(l or {}) do
+tFoundryOrderOf[a] = o
+local r = foundry_GuardIsHot(a)
+if r then
+r.newer = true
+foundry_GuardSay(r, o.act .. ' order while hostile: the attack goes on over it')
+end
+end
+end
+-- what he had before: the contract's last order to him, or the path he was placed with
+function foundry_GuardBack(h, r)
+Ai_CommandClearAll(h)
+local o = not bFoundryOver and tFoundryOrderOf[r.n]
+if o and (o.act == 'hold' or o.act == 'path' or o.act == 'follow') then
+local c = {}
+for k, v in pairs(o) do c[k] = v end
+c.members, c.squad = { r.n }, r.n
+c.enc, c.delay, c.due, c.given, c.waiting, c.pending, c.wave, c.faction = nil, nil, nil, nil, nil, nil, nil, nil
+foundry_Order(c)
+tFoundryOrderOf[r.n] = o
+return o.act .. (o.to and (' ' .. o.to) or '')
+elseif o and o.act == 'move' then
+Ai_Command(h, 'TacticalMove', o.to, o.mpri or 'medPri')
+return 'move ' .. o.to
+elseif o and o.act == 'attack' and o.target and o.target ~= 'player0' and not o.foes then
+Ai_Command(h, 'Attack', o.target, 'hiPri')
+return 'attack ' .. o.target
+end
+local path = (tFoundryGuardPost or {})[r.n]
+if path and not (o and o.act ~= 'attack') then
+Ai_CommandQueue(h, 'Patrol', path, '1.0', 'loPri')       -- (as the game starts a placed path: 0x6BA70)
+return 'patrol ' .. path
+end
+return 'his own AI'
+end
 function foundry_GuardStandDown(z, g, why)
 if g.phase ~= 'hostile' then g.phase = 'idle' return end
 local n = 0
-for k, h in pairs(g.attacking) do
-if Utility_DoesActorExist(h) and Actor_IsAlive(h) then Ai_CommandClearAll(h) n = n + 1 end
+local was = g.attacking
+g.attacking, g.phase, g.t, g.out, g.lastn, g.laston = {}, 'idle', 0, 0, nil, nil
+for k, r in pairs(was) do tFoundryGuardHot[k] = nil end
+for k, r in pairs(was) do
+if Utility_DoesActorExist(r.h) and Actor_IsAlive(r.h) and not Actor_IsSubdued(r.h) then
+n = n + 1
+local back = foundry_GuardBack(r.h, r)
+if n <= 12 then foundry_Note('guard ' .. r.n .. ': back to ' .. back) end
 end
-g.attacking, g.phase, g.t, g.out, g.lastn = {}, 'idle', 0, 0, nil
+end
 foundry_Note('trespass: ' .. z .. ': stood down (' .. why .. '), ' .. n .. ' guards back to their own')
 end
 function foundry_GuardTick()
@@ -9419,7 +9550,7 @@ local tGuards = foundry_Guards(a)
 local who, why = foundry_GuardSees(a, tGuards)
 if who then
 g.phase, g.t = 'warned', 0
-foundry_Note('trespass: ' .. z .. ': warned by ' .. tostring(who) .. ' (' .. why .. '); '
+foundry_Note('trespass: ' .. z .. ': warned by ' .. foundry_GuardName(who) .. ' (' .. why .. '); '
              .. a.gwarn .. ' s to leave, ' .. table.getn(tGuards) .. ' guards')
 if a.gvoice and Utility_DoesActorExist(who) then Audio_PlayVoiceover(a.gvoice, who) end
 else
@@ -9439,24 +9570,34 @@ end
 if g.phase == 'hostile' then
 g.t = g.t + 1
 local tGuards = foundry_Guards(a)
-local fresh = 0
+local fresh, on = 0, 0
 for i, h in ipairs(tGuards) do
 -- 0.526: keyed by the actor's number: a range search gives new handles
 -- each time, so the same men were "new" every second (Attack queued again,
 -- "116 guards" at the stand-down in Gaza's The Informants)
 local k = Utility_GetActorAsInt(h)
-if not g.attacking[k] then
-g.attacking[k] = h
+local r = g.attacking[k]
+if not r then
+r = { h = h, n = foundry_GuardName(h), t = 0, last = 0, given = 0, said = 0 }
+g.attacking[k] = r
 fresh = fresh + 1
-Ai_AddEnemy(h, 'player0', 5)
-Ai_CommandQueue(h, 'Attack', 'player0', 'hiPri')
 end
+r.h = h
+tFoundryGuardHot[k] = r
+if foundry_GuardStep(h, r) then on = on + 1 end
+end
+for k, r in pairs(g.attacking) do          -- (a dead or subdued one is given nothing more)
+if not Utility_DoesActorExist(r.h) or not Actor_IsAlive(r.h) or Actor_IsSubdued(r.h) then tFoundryGuardHot[k] = nil end
 end
 local n = table.getn(tGuards)
-if fresh > 0 or n ~= g.lastn then
-foundry_Note('trespass: ' .. z .. ': hostile while inside, ' .. n .. ' guards attacking ('
+if fresh > 0 or n ~= g.lastn or on ~= g.laston then
+g.lines = (g.lines or 0) + 1
+if g.lines <= 30 then
+foundry_Note('trespass: ' .. z .. ': hostile while inside, ' .. n .. ' guards, ' .. on .. ' on the player ('
              .. fresh .. ' new)')
 end
+end
+g.laston = on
 g.lastn = n
 end
 else

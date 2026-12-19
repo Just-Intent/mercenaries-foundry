@@ -319,6 +319,16 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
         return out
     squad_members.placed = placed
 
+    # 0.605: name (lower) -> the path it's placed with, which a guarded zone's
+    # people get back at the stand-down
+    squad_members.patrols = {}
+    for _, ldoc in layers:
+        for mm in [m for s in [s for e in ldoc.get("encounters", []) for s in e.get("squads", [])]
+                   + list(ldoc.get("game_squads", [])) for m in s.get("members", [])] + list(ldoc.get("objects") or []):
+            path = next((v for k, v in (mm.get("set") or {}).items() if str(k).lower() == "path"), None)
+            if mm.get("name") and isinstance(path, str) and path.strip().lower() not in ("", "none"):
+                squad_members.patrols.setdefault(str(mm["name"]).lower(), path)
+
     def zone_centre(name):
         for _, ldoc in layers:
             zone = (ldoc.get("boundaries") or {}).get(name)

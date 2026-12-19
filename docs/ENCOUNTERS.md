@@ -440,10 +440,19 @@ airstrike hits, the traffic stops, money changes hands. `"actions"` does these a
   (Foundry_Sees within `"see"` m, default 40, a clear line; without Foundry Console, Actor_IsObservedByFaction)
   he's warned (`"warn_voice"`: a voice cue that guard says, Audio_PlayVoiceover); still inside `"warn"` s later
   (default 5) they're hostile: each Ai_AddEnemy (5 s, renewed each second) and an Attack order, newcomers too;
-  out `"calm"` s (default 3) they stand down (Ai_CommandClearAll). Log: "trespass: <z> guarded by ...",
+  out `"calm"` s (default 3) they stand down. 0.605: the Attack replaces what he was on (the game's orders are a
+  queue, first in first out whatever the priority, so one behind a hold or a looping path never ran), and is given
+  again every 3 s while his AI isn't on the player (Foundry_AiTarget), never to one who is, nor to a dead or subdued
+  one. An order the contract gives him meanwhile is logged and the attack goes on over it; at the stand-down he's
+  given the last hold, path, follow or move order the contract gave him, else the path he was placed with. A
+  `true` zone's people from outside the contract go back to their own AI (the contract can't tell their path).
+  test-contracts plays each zone with named guards: all on the player 3 s after turning hostile and 10 s later.
+  Log: "guard <name>: Attack given (he was on type 2, Wait)", "attacking the player (12 m, grudge 3600)", "not on the
+  player (type 12, Follow): Attack given again (2)", "follow order while hostile: ...", "back to patrol <path>"
+  (8 lines a guard at most); "trespass: <z> guarded by ...",
   "warned by <guard> (<m>, in the 120 degree cone, line clear, he at (x, z), the player at (x, z)); <s> s to leave",
   "inside, not seen yet", "left before the warning ran out", "hostile while inside (...)", "hostile while inside, <n>
-  guards attacking (<new> new)" (every 10 s), "stood down (left, out <s> s), <n> guards back to their own" (also when
+  guards, <m> on the player (<new> new)" (on a change, 30 lines at most), "stood down (left, out <s> s), <n> guards back to their own" (also when
   the zone is switched off or the contract ends). Editor: the zones action's owner, Guarded by the faction or guards,
   and the times.
 - 0.440: `jammer`: the player's GPS jammed (`"on"`; Mission_EnableGlobalGpsJammer), off when the contract ends.

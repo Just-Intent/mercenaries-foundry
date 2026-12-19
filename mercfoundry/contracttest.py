@@ -107,6 +107,7 @@ class BuildWorld:
         self.types = {}             # 0.565: name (lower) -> objectType (lower), templates included
         self.obj_layer = {}         # 0.568: name (lower) -> its layer (lower)
         self.placed = {}            # 0.522: name (lower) -> (x, y, z) where it's placed
+        self.patrols = {}           # 0.605: name (lower) -> the path it's placed with
         self.aitypes = {}           # 0.587: name (lower) -> its built aiType (lower), and its model
 
     @classmethod
@@ -128,6 +129,8 @@ class BuildWorld:
                     w.types[obj["name"].lower()] = props["objecttype"].strip().lower()
                 if props.get("aitype"):
                     w.aitypes[obj["name"].lower()] = (props["aitype"].strip().lower(), obj.get("model") or "")
+                if props.get("path", "").strip().lower() not in ("", "none"):
+                    w.patrols[obj["name"].lower()] = props["path"].strip()
                 kind = VEHICLE_TYPES.get(props.get("objecttype", "").lower())
                 if kind:
                     w.vehicles[obj["name"].lower()] = kind
@@ -243,6 +246,8 @@ class _Interp(Interpreter):
             self.game.drive_order(name, args)
         if self.game.AIR_FLY:
             self.game.air_order(name, args)
+        if self.game.GUARD_AI:
+            self.game.guard_order(name, args)
         if name in ("Ai_CommandQueue", "Ai_Command"):   # 0.438: a command's handle (Event_AiCommandStatus waits on it); 0.590 Ai_Command too
             self.game.seq += 1
             self.game.cmd_time[self.game.seq] = self.game.time
@@ -308,6 +313,8 @@ class ContractGame(Game):
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
         self.alerts = {}            # 0.594: actor -> Foundry_AiTarget's answer (level, type, on the player, grudge, who)
+        self.orders_of = {}         # 0.605 (GUARD_AI): actor -> [(command, target)], as the game queues them
+        self.grudge_until = {}      # when the grudge Ai_AddEnemy gave it runs out
         self.sees = set()           # 0.494: actors that see the player (Foundry_Sees)
         self.squads = {}            # 0.517: "enc:squad" -> who's in it as it runs (Ai_SetSquad, Squad_GetAllActors)
         self.calls = []             # (name, args) of the calls the checks look at
@@ -730,7 +737,7 @@ class ContractGame(Game):
             # (G.sees: a watcher who sees anyone, or "watcher>target" for one pair: 0.515)
             "Foundry_Sees": lambda a=None, b=None, *_: ((5.0, "in the 120 degree cone, line clear", 0.0, 0.0, 5.0, 0.0)
                                                 if _s(a) in G.sees or f"{_s(a)}>{_s(b)}" in G.sees else (None, "30.0 m off, in the cone, line blocked")),
-            "Foundry_AiTarget": lambda a=None, *_: G.alerts.get(_s(a), (0.0, 0.0, False, 0.0, "nobody")),
+            "Foundry_AiTarget": lambda a=None, *_: G.guard_alert(_s(a)) if G.GUARD_AI else G.alerts.get(_s(a), (0.0, 0.0, False, 0.0, "nobody")),
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
                 (_s(a) in G.player_hits[int(since or 0):],)),
@@ -953,6 +960,46 @@ class ContractGame(Game):
             self.anchored[v] = (x, z, max(1.0, float(args[1])) if len(args) > 1 else 1.0)
         elif name == "Ai_Unanchor":
             self.anchored.pop(v, None)
+
+    # 0.605, for the guards' rehearsal: each one's orders as the game keeps them
+    # (0x65DB0, 0x64150, 0x1180D0): eight places, first in first out
+    # whatever the priority; Ai_Command empties them first, a Wait, a looping
+    # path, a Patrol, a Follow and an Attack never end by themselves, and the
+    # default runs only with none left. One placed with a path starts on it.
+    GUARD_AI = False
+    GUARD_KINDS = {"wait": 2, "pathmove": 4, "movetoactor": 4, "tacticalmove": 5, "attack": 7,
+                   "operate": 8, "takecover": 9, "patrol": 11, "follow": 12, "exit": 16}
+
+    def guard_queue(self, who):
+        path = getattr(self.world, "patrols", {}).get((who or "").lower())
+        return self.orders_of.setdefault(who, [("patrol", path)] if path else [])
+
+    def guard_order(self, name, args):
+        args = list(args)
+        who = _s(args[0]) if args else None
+        if who is None:
+            return
+        if name == "Ai_AddEnemy" and len(args) > 2 and _s(args[1]) == "player0":
+            self.grudge_until[who] = self.time + float(args[2])
+        elif name == "Ai_CommandClearAll":
+            self.guard_queue(who).clear()
+        elif name in ("Ai_Command", "Ai_CommandQueue") and len(args) > 1:
+            q = self.guard_queue(who)
+            if name == "Ai_Command":
+                q.clear()
+            if len(q) < 7:
+                q.append(((_s(args[1]) or "").lower(), _s(args[2]) if len(args) > 2 else None))
+
+    def guard_on(self, who):
+        """What one's AI is on: (command, its target or path)."""
+        q = self.guard_queue(who)
+        return q[0] if q else ((self.ai_default.get(who) or "wait").lower(), None)
+
+    def guard_alert(self, who):
+        cmd, at = self.guard_on(who)
+        me = cmd == "attack" and at == "player0"
+        left = max(0.0, self.grudge_until.get(who, 0.0) - self.time)
+        return (2.0 if me or left else 0.0, float(self.GUARD_KINDS.get(cmd, 0)), me, 3600.0 if me else left, at or "nobody")
 
     # 0.602, for the standing rehearsal: whoever an escapes fail or a verify
     # names runs his oneway path (4 m/s, from its nearest node), and loses his
@@ -2132,6 +2179,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
                      + "; unlocked " + (", ".join(str(a[0]) for n, a in g.calls if n == "Shop_UnlockItem") or "none")
                      + "; level " + str(g.level))
     rep.problems += _standing_run(cid, mg, scripts, world, retail, rows)
+    rep.problems += _guard_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _card_problems(g, mg)
     rep.problems += _alive_run(cid, mg, scripts, world, retail, rows)
     # each fail condition on a run of its own
@@ -2288,6 +2336,69 @@ def _standing_run(cid, mg, scripts, world, retail, rows):
     g.advance(5.0)
     play(g)
     return g.runs_stuck
+
+
+def _guard_run(cid, mg, scripts, world, retail, rows):
+    """0.605 (sw_china20's guards said to be attacking, and never did): each
+    guarded zone with named guards, on a run of its own: the player goes in
+    seen and stays. Every guard must be on the player within 3 s of turning
+    hostile and still 10 s later, and back on what he was on at the stand-down."""
+    out = []
+    for i, a in enumerate(_items(_tbl(mg.get("tFoundryActions")) or LuaTable()), 1):
+        if not isinstance(a, LuaTable) or _s(a.get("act")) != "zones" or not truthy(a.get("guard")) or truthy(a.get("gfaction")):
+            continue
+        g = _new_game(scripts, world, retail)
+        g.GUARD_AI = True
+        if start(g, cid, rows) or not g.mission:
+            return []               # (the plain run says why)
+        g.advance(5.0)
+        mine = g.mission_globals()
+        act = _items(mine.get("tFoundryActions"))[i - 1]
+        act.set("delay", None)
+        g.invoke(g.mission, "foundry_Action", act)
+        zone = _s(_items(a.get("zones"))[0])
+        post = _tbl(mine.get("tFoundryGuardPost"))
+        names = [_s(k) for k in post.d] if post else []
+        men = [n for n in names if (not world.known or n.lower() in world.actors or n in g.spawned) and n not in g.removed]
+        if not men:
+            continue
+        # the squads' placed men (one zone's squads together: the contract names them all)
+        alone = {_s(m) for m in _items(a.get("gmembers"))}
+        for j, q in enumerate(_items(a.get("gsquads"))):
+            key = f"{_s(q.get(1))}:{_s(q.get(2))}"
+            g.squads[key] = [n for n in men if n not in alone] if j == 0 else []
+        before = {n: g.guard_on(n) for n in men}
+        g.advance(2.0)
+        g.sees |= set(men)
+        g.enter("player0", zone)
+        g.advance(float(a.get("gwarn") or 0) + 6.0)
+        if "lose" in g.flags or truthy(mine.get("bFoundryOver")):
+            continue                # (being seen there ends this one)
+        for wait, when in ((0.0, "3 s after turning hostile"), (10.0, "10 s later")):
+            g.advance(wait)
+            for n in men:
+                if n in g.dead or n in g.subdued:
+                    continue
+                cmd, at = g.guard_on(n)
+                if (cmd, at) != ("attack", "player0"):
+                    out.append(f"guarded zone {zone}: {n} isn't attacking the player {when} (he's on {cmd} {at or ''})".rstrip())
+                elif g.grudge_until.get(n, 0) < g.time:
+                    out.append(f"guarded zone {zone}: {n}'s grudge against the player has run out {when}")
+        if out or truthy(mine.get("bFoundryOver")):
+            continue
+        g.leave("player0", zone)
+        g.advance(float(a.get("gcalm") or 0) + 4.0)
+        last = _tbl(mine.get("tFoundryOrderOf"))
+        for n in men:
+            o = last.get(n) if last else None
+            if n in g.dead or n in g.subdued:
+                continue
+            if g.guard_on(n)[0] == "attack" and not (isinstance(o, LuaTable) and _s(o.get("act")) == "attack"):
+                out.append(f"guarded zone {zone}: {n} still attacks after the stand-down")
+            elif o is None and g.guard_on(n) != before[n]:
+                out.append(f"guarded zone {zone}: {n} was on {before[n][0]} {before[n][1] or ''} and is on "
+                           f"{g.guard_on(n)[0]} after the stand-down")
+    return out
 
 
 def _must_arrive(g, mg=None):
