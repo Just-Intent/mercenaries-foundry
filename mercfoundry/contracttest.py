@@ -285,6 +285,7 @@ class ContractGame(Game):
         self.driven = set()         # 0.522: vehicles the sim drove to a MoveToActor target
         self.stood_by = {}          # 0.565: a civilian driver who got out, by his vehicle (name -> vehicle)
         self.crew_seats = {}        # 0.596: vehicle -> {the seats its crew comes in}
+        self.asleep = set()         # 0.600, for tests: put to sleep (in the world, alive, not seated by anyone)
         self.kept_awake = set()     # 0.599: those not allowed to go to sleep
         self.facing = None          # 0.596, for tests: whether the player faces anyone (None: no one)
         self.crewed = set()         # 0.565: vehicles whose crew the sim knows (their template's or placement's)
@@ -593,7 +594,9 @@ class ContractGame(Game):
             return (a,)
 
         engine = {
-            "Utility_DoesActorExist": exists, "Utility_GetActorAsInt": as_int,
+            # 0.600: true for any handle, as the game's (0x11B2A0)
+            "Utility_DoesActorExist": lambda a=None, *_: (True,) if isinstance(a, Handle) and G.HANDLES_EXIST else exists(a),
+            "Utility_GetActorAsInt": as_int,
             "Utility_GetActorGuidString": lambda a=None, *_: (_s(a),),
             # 0.565: an actor by name (foundry_PlayerVeh tells the player on foot by it)
             "Utility_GetActor": lambda a=None, *_: (_s(a),) if _s(a) == "player0" or exists(a)[0] else (),
@@ -612,7 +615,7 @@ class ContractGame(Game):
                     and truthy({"driver": d, "gunner": g}.get(G.seats.get(w, "passenger"), p))), 1)}),),
             "Actor_GetHitPoints": lambda a=None, *_: (0.0 if _s(a) in G.dead else G.hp.get(_s(a), 100.0),),
             # 0.570: awake (retail's cower re-arms on waking); no weapon unless given one
-            "Actor_IsDormant": lambda *_: (False,),
+            "Actor_IsDormant": lambda a=None, *_: (_s(a) in G.asleep,),
             "Actor_GetPrimaryEquipedItem": lambda a=None, *_: (G.weapons.get(_s(a)),),
             "Actor_GetMaxHitPoints": lambda *_: (100.0,),
             "Actor_IsDetectedByFaction": lambda a=None, f=None, *_: (_s(f) in G.detected,),
@@ -647,7 +650,7 @@ class ContractGame(Game):
             "Ai_GetFaction": lambda a=None, *_: (G.factions.get(_s(a), "civ"),),
             "Utility_GetDistantSpawnPointOnPath": lambda path=None, x=0.0, y=0.0, z=0.0, d=0.0, *_: (
                 () if G.DRIVE_IN_NO_POINT else (True, float(x) + float(d), float(y), float(z), 90.0)),
-            "Actor_GetPosition": lambda a=None, *_: G.where(_s(a)),
+            "Actor_GetPosition": lambda a=None, *_: () if _s(a) in G.removed else G.where(_s(a)),
             # 0.507: put somewhere (a reporter on his post)
             "Actor_SetPosition": lambda a=None, x=0.0, y=0.0, z=0.0, *_: (G.positions.__setitem__(_s(a), (float(x), float(y), float(z))), ())[1],
             # 0.578: the drive model's speed (0 without it, as before)
@@ -733,7 +736,8 @@ class ContractGame(Game):
         # a man no longer in the world is noted as a problem: Gaza asked that
         # nothing be asked of one who's gone (after the 0.518 crash)
         for name, fn in list(engine.items()):
-            if callable(fn) and name != "Utility_DoesActorExist":
+            # (0.600: nor the two that read a gone one safely, 0x116310 and 0x11D780)
+            if callable(fn) and name not in ("Utility_DoesActorExist", "Actor_GetPosition", "Actor_IsAlive"):
                 engine[name] = (lambda *a, _f=fn, _n=name: (G.check_gone(_n, a), _f(*a))[1])
         G.exists_fn = exists
         g.update(engine)
@@ -1264,6 +1268,9 @@ class ContractGame(Game):
             self.passengers.add(r)
 
     CREW_LOST = frozenset()       # 0.596, for tests: {(vehicle, "gunner")}: its crew came without him
+    # 0.600: the game's Utility_DoesActorExist is true for any handle, its actor gone or not. On in the
+    # crew tests; off elsewhere: 0.521's guards on joined men rely on it and don't hold with it on.
+    HANDLES_EXIST = False
     NO_SEATING = frozenset()      # 0.599, for tests: vehicles nobody can be put in
 
     def vanish(self, who):
@@ -1288,7 +1295,7 @@ class ContractGame(Game):
         """0.565: one put in a vehicle's seat (Operate 'driver', ActorVehicle_ReceiveRider)."""
         if not who or who in self.dead:
             return
-        if vehicle in self.NO_SEATING:
+        if vehicle in self.NO_SEATING or who in self.asleep:
             return
         seat = (seat or "passenger").lower()
         self.stood_by.pop(who, None)

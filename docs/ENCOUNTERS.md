@@ -580,7 +580,9 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
   of the player's sight (over 150 m off, or not faced) unless the chase has been on for 4 s. One killed or taken captive is
   never replaced. 0.599: one gone from the world without that ("crew: <v>: its gunner (...) gone, not killed, N s into the chase:
   another is put in"), or out and over 15 m off for 6 s ("its gunner got out and is D m off: another is put in"), is; at most
-  6 seated a chase, and three in a row not seated end it ("given up"). `"crewed": false` on the action turns it off. Logged "crew: <v> at the start of the chase (pursue): driver
+  6 seated a chase, and three in a row not seated end it ("given up"). 0.600 logs each seat found empty ("crew: <v>: its gunner
+  (...) out of the seat, asleep|awake, D m off (N s into the chase, D m from the player, vehicle health H)", or "no gunner in the
+  seat, none seen there before"), and every chaser's crew each 30 s ("crew: <v> now (N s): ...; put in K, gunner lost"). `"crewed": false` on the action turns it off. Logged "crew: <v> at the start of the chase (pursue): driver
   ..., gunners N ...", "crew: <v> had no gunner: a new one (<template>), D m from the player, before the chase; seated (...)",
   "crew: <v>: its gunner killed, not replaced" and "crew: <v> 8 s into the chase: ...". test-contracts fails one still short
   of a driver or gunner then that it didn't lose.

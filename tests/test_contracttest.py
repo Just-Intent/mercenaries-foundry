@@ -2021,7 +2021,7 @@ class RetailMechanicsTests(unittest.TestCase):
         both = [("driver", "template_drv"), ("gunner", "template_gun")]
         world.crews = {"hum": both, "template_hum": both, "tank": both[:1]}
         lost = frozenset(lost)
-        Game = type("Game", (ct.ContractGame,), {"CREW_LOST": lost})
+        Game = type("Game", (ct.ContractGame,), {"CREW_LOST": lost, "HANDLES_EXIST": True})
         g = Game(scripts, world, set(), set())
         g.facing = facing
         g.positions.update({"player0": (0.0, 0.0, 0.0), "hum": at, "tank": at})
@@ -2068,7 +2068,7 @@ class RetailMechanicsTests(unittest.TestCase):
         g.vanish(first)
         g.advance(5)
         self.assertEqual(self.seat(g, "hum", "gunner"), ["foundry_crew_hum_g1"], notes())
-        self.assertRegex(notes(), r"crew: hum: its gunner \(.*\) gone, not killed, \d+ s into the chase: another is put in")
+        self.assertRegex(notes(), r"crew: hum: its gunner \(.*\) gone, not killed, \d+ s into the chase, .*: another is put in")
         self.assertNotIn("not replaced", notes())
         self.assertIn("foundry_crew_hum_g1", g.kept_awake)
         # the one put in, killed, stays killed
@@ -2076,6 +2076,28 @@ class RetailMechanicsTests(unittest.TestCase):
         g.advance(8)
         self.assertEqual(self.seat(g, "hum", "gunner"), [], notes())
         self.assertIn("crew: hum: its gunner killed, not replaced", notes())
+
+    def test_a_gunner_gone_or_asleep_before_the_chase_is_replaced(self):
+        """0.600 (user, playing 0.596: the Humvees still had no gunners): a handle always "exists",
+        so one gone was taken for killed, and one asleep was put back for ever, which does nothing."""
+        for how in ("gone", "asleep"):
+            g = self.crew_game()
+            g.advance(3)
+            first = self.seat(g, "hum", "gunner")[0]
+            g.vanish(first)
+            if how == "asleep":
+                g.removed.discard(first)
+                g.asleep.add(first)
+                g.positions[first] = g.positions["hum"]
+            g.advance(5)
+            notes = " | ".join(n for n in g.notes if "crew: " in n)
+            self.assertEqual(self.seat(g, "hum", "gunner"), ["foundry_crew_hum_g1"], notes)
+            self.assertNotIn("not replaced", notes)
+            self.assertIn("its gunner (" if how == "gone" else "asleep out of the seat, taken away", notes)
+            self.assertIn(first, g.removed)
+            self.assertEqual(sorted(g.gone_calls), [])
+            g.advance(40)
+            self.assertRegex(" | ".join(g.notes), r"crew: hum now \(\d+ s\): driver .*gunners 1 .*; put in 1 \(")
 
     def test_a_gunner_left_behind_is_replaced(self):
         g = self.crew_game()
