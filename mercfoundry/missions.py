@@ -179,6 +179,9 @@ def text_plan(asset_id, doc, section):
         if o.get("type") == "deliver" and o.get("exit"):
             # 0.589: shown once it has landed and the player is still aboard ("exit_text")
             strings[exit_key(asset_id, i)] = o.get("exit_text") or EXIT_TEXT
+        if o.get("type") == "hold" and (o.get("with") or o.get("with_squad")):
+            # 0.607: shown while the player is in the zone and one of them isn't ("with_text")
+            strings[with_key(asset_id, i)] = o.get("with_text") or WITH_TEXT
         if o.get("type") == "defend" and o.get("on_foot"):
             # 0.428: shown while one of them is aboard a vehicle ("foot_text")
             strings[foot_key(asset_id, i)] = o.get("foot_text") or FOOT_TEXT
@@ -270,6 +273,12 @@ def bring_key(asset_id, i):
 
 FOOT_TEXT = "Get them out of the vehicle."
 EXIT_TEXT = "Get out of the helicopter."
+WITH_TEXT = "Bring everyone into the zone."
+
+
+def with_key(asset_id, i):
+    """0.607: a hold objective's line while the player is in and one of its "with" isn't."""
+    return objective_key(asset_id, i) + ".with"
 
 
 def exit_key(asset_id, i):
@@ -2593,7 +2602,22 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"objective {i}: a hold objective needs a \"zone\" and \"seconds\"")
             at = zone_centre(o["zone"]) if zone_centre and o.get("marker", True) else None
             mark = f", x = {at[0]:.2f}, y = {at[1]:.2f}, z = {at[2]:.2f}" if at else ""
-            row = f"{{ {head}, zone = {_lua_str(o['zone'])}{mark}, seconds = {seconds:g} }}"
+            # 0.607: "with": people who must be in it too for the clock to run
+            mates = o.get("with") if o.get("with") is not None else []
+            if not isinstance(mates, list) or not all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9_\-]+", a) for a in mates):
+                raise ValueError(f"objective {i}: \"with\" is a list of actors' names")
+            mates = list(mates)
+            if o.get("with_squad"):
+                mates += [m for m in squad_members(o["with_squad"]) if m not in mates]
+            if not mates and (o.get("with") is not None or o.get("with_squad")):
+                raise ValueError(f"objective {i}: nobody in \"with\" / \"with_squad\"")
+            if "player0" in mates:
+                raise ValueError(f"objective {i}: \"with\" names the others; the player always has to be in the zone")
+            if o.get("with_text") is not None and not (mates and isinstance(o["with_text"], str) and o["with_text"].strip()):
+                raise ValueError(f"objective {i}: \"with_text\" is the line shown while they're missing (with \"with\" or \"with_squad\")")
+            also = (f", with = {{ {', '.join(_lua_str(m) for m in mates)} }}, withtext = {_lua_str(with_key(asset_id, i))}"
+                    if mates else "")
+            row = f"{{ {head}, zone = {_lua_str(o['zone'])}{mark}, seconds = {seconds:g}{also} }}"
         elif kind == "deliver":
             # get a vehicle (a named object) into a zone; failed if it's destroyed.
             # 0.538: "vehicles": several, each marked; done when "need" (default
@@ -4945,23 +4969,73 @@ end
 function foundry_HoldIn(playerActor, boundaryName)
 for sName, o in pairs(tFoundryActive) do
 if o.kind == 'hold' and o.zone == boundaryName and not o.done and not o.holding then
-o.holding = true
-tFoundryHolding = o
-foundry_Note(o.name .. ': in the zone, clock running')
-o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
-                                fCallback = foundry_HoldDone }} }}
+foundry_HoldStart(o, 'in the zone, clock running')
 Event_ActorInBoundary('foundry_HoldOut', 'b', 'player0', o.zone, false)
 end
 end
 end
-function foundry_HoldOut(playerActor, boundaryName)
-local o = tFoundryHolding
-if not o or o.done or not o.holding or o.zone ~= boundaryName then return end
+function foundry_HoldStart(o, why)
+o.holding = true
+tFoundryHolding = o
+foundry_Note(o.name .. ': ' .. why)
+o.hud = HUD_AddTrayDisplay{{ {{ DisplayClock = true, nObjStyle = HUD.STYLE.NORMAL, nStart = o.seconds, nLimit = 0,
+                                fCallback = foundry_HoldDone }} }}
+end
+function foundry_HoldStop(o, why)
 o.holding = false
-foundry_Note(o.name .. ': left the zone, clock stopped')
+foundry_Note(o.name .. ': ' .. why)
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
 local sMsg, iIdx = foundry_Kind(o)
 util_ObjMsgPrint{{ sMsg = o.text, sType = sMsg .. 'UPD_NEG', vIdx = iIdx, sObjective = o.name }}
+end
+-- 0.607: "with" (PA 3, user: "It should require that both the player and the
+-- journalist be within the objective zone"): the clock runs while the player
+-- and every living one of them is in. Who is in is looked at each second, not
+-- waited for as an event, so one there first counts; on foot or in a vehicle
+-- that is in it. A dead one, or one not in the world, isn't waited for.
+function foundry_HoldAt(a, sZone)
+if foundry_InZone(a, sZone) then return true end
+local v = Utility_GetActorsVehicle and Utility_GetActorsVehicle(a)
+return (v and foundry_InZone(v, sZone)) and true or false
+end
+function foundry_HoldTick()
+bFoundryHoldTick = false
+if bFoundryOver then return end
+local any = false
+for sName, o in pairs(tFoundryActive) do
+if o.kind == 'hold' and o.with and not o.done then
+any = true
+local pin = foundry_HoldAt('player0', o.zone)
+local out = nil
+for j, a in ipairs(o.with) do
+if not out and Utility_DoesActorExist(a) and Actor_IsAlive(a) and not foundry_HoldAt(a, o.zone) then out = a end
+end
+if not pin then
+if o.holding then foundry_HoldStop(o, 'player left the zone, clock stopped') end
+o.waitt, o.waitsaid, o.waitfor = nil, nil, nil
+elseif not out then
+if not o.holding then foundry_HoldStart(o, 'all in, clock running') end
+o.waitt, o.waitfor = nil, nil
+else
+if o.holding then foundry_HoldStop(o, out .. ' left the zone, clock stopped') end
+if o.waitfor ~= out then
+o.waitfor = out
+foundry_Note(o.name .. ': player in the zone, waiting for ' .. out .. ' (' .. foundry_Tenths(foundry_Apart(out, 'player0')) .. ' m off)')
+end
+o.waitt = (o.waitt or -1) + 1
+if o.waitt >= 2 and not o.waitsaid then       -- (once each time the player comes in)
+o.waitsaid = true
+util_ObjMsgPrint{{ sMsg = Utility_GetStringById(o.withtext), sType = 'GENERAL' }}
+end
+end
+end
+end
+if any then bFoundryHoldTick = true Event_RelativeTimer('foundry_HoldTick', 'b', 1.0) end
+end
+function foundry_HoldOut(playerActor, boundaryName)
+local o = tFoundryHolding
+if not o or o.done or not o.holding or o.zone ~= boundaryName then return end
+foundry_HoldStop(o, 'left the zone, clock stopped')
 Event_ActorInBoundary('foundry_HoldIn', 'b', 'player0', o.zone, true)
 end
 function foundry_HoldDone(hDisplay, eState)
@@ -5237,7 +5311,8 @@ Objective_SetShortDescription(o.name, o.text)
 Objective_SetType(o.name, sObjType)
 Objective_SetTargetVector(o.name, o.zone, o.text, sTargetType, 'location', o.x, o.y, o.z, true, true, false)
 end
-Event_ActorInBoundary('foundry_HoldIn', 'b', 'player0', o.zone, true)
+if not o.with then Event_ActorInBoundary('foundry_HoldIn', 'b', 'player0', o.zone, true)
+elseif not bFoundryHoldTick then bFoundryHoldTick = true Event_RelativeTimer('foundry_HoldTick', 'b', 1.0) end
 elseif o.kind == 'board' then
 -- 0.394: done when they're aboard a vehicle; one killed first fails it.
 -- 0.425: all at once (Ai_IsPassenger looked at twice a second): one getting

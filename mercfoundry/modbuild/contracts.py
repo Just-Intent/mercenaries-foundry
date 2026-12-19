@@ -200,6 +200,7 @@ def _mission_names(doc):
     zones.discard("")
     paths = {o.get("to") for o in doc.get("orders") or [] if o.get("do") == "path"}
     objects = {t.lower() for o in objs for t in (o.get("targets") or [])}
+    objects |= {t.lower() for o in objs for t in (o.get("with") or [])}
     objects |= {o["vehicle"].lower() for o in objs if o.get("vehicle")}
     return zones, paths, objects
 

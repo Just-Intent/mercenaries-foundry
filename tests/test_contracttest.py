@@ -847,6 +847,63 @@ class ContractTestTests(unittest.TestCase):
         self.assertIn("board: doc strayed 20 m, called back", notes)
         self.assertNotIn("board: doc boards", notes.split("stays with the player on foot")[1])
 
+    def test_hold_with_someone(self):
+        """0.607 (sw_sk22, user: "both the player and the journalist be within the objective zone")."""
+        doc = {"objectives": [{"type": "hold", "text": "Read", "zone": "lz", "seconds": 20, "with": ["doc"],
+                               "with_text": "Bring the reporter into the zone"}]}
+        scripts, world = build(doc)
+        self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
+        new = lambda s=scripts: ct.ContractGame(s, world, set(), set())
+        g = new()
+        ct.start(g, "sw_sk30", {})
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "doc": (34.0, 0.0, 0.0)})
+        notes = lambda: " | ".join(g.notes)
+        o = lambda: _items(g.mission_globals()["tFoundryObjectives"])[0]
+        src = scripts[name_hash("sw_sk30")]         # (its line counted as it's shown)
+        src = src.replace("o.waitsaid = true", "o.waitsaid = true foundry_Note('line shown')")
+        g = new({**scripts, name_hash("sw_sk30"): src})
+        ct.start(g, "sw_sk30", {})
+        g.positions.update({"player0": (0.0, 0.0, 0.0), "doc": (34.0, 0.0, 0.0)})
+        g.enter("player0", "lz")
+        g.advance(30)
+        self.assertIn("player in the zone, waiting for doc (34 m off)", notes())
+        self.assertEqual(notes().count("waiting for doc"), 1)
+        self.assertNotIn("clock running", notes())
+        self.assertEqual(notes().count("line shown"), 1)
+        g.enter("doc", "lz")
+        g.advance(15)
+        self.assertIn("all in, clock running", notes())
+        g.leave("doc", "lz")
+        g.advance(3)
+        self.assertIn("doc left the zone, clock stopped", notes())
+        g.enter("doc", "lz")
+        g.advance(12)                       # (from the top again: 15 + 12 s isn't 20)
+        self.assertNotIn("win", g.flags)
+        g.leave("player0", "lz")
+        g.advance(3)
+        self.assertIn("player left the zone, clock stopped", notes())
+        g.enter("player0", "lz")            # the other there first
+        g.advance(3)
+        self.assertEqual(notes().count("all in, clock running"), 3)
+        # a dead one isn't waited for
+        g = new()
+        ct.start(g, "sw_sk30", {})
+        g.advance(2)
+        g.kill("doc")
+        g.enter("player0", "lz")
+        g.advance(3)
+        self.assertIn("all in, clock running", notes())
+        # the whole contract, and one whose clock doesn't care
+        self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
+        key = name_hash("sw_sk30")
+        bad = {**scripts, key: scripts[key].replace("elseif not out then\nif not o.holding", "elseif true then\nif not o.holding")}
+        self.assertNotEqual(bad[key], scripts[key])
+        self.assertIn("with the player alone in lz, without doc",
+                      " | ".join(ct.test_contract("sw_sk30", bad, world, retail(bad), {}).problems))
+        for wrong in ({"with": "doc"}, {"with": []}, {"with_text": "x"}, {"with": ["player0"]}):
+            with self.assertRaises(ValueError):
+                build({"objectives": [{"type": "hold", "text": "Read", "zone": "lz", "seconds": 20, **wrong}]})
+
     def test_rider_logged_with_the_player_at_each_hold(self):
         # 0.568 (Gaza's sw_sk22, each reading): the player steps out at a hold's
         # zone with the reporter along; where he stands is logged once, and
@@ -2409,6 +2466,21 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
         with self.assertRaises(ValueError):
             missions.when_of("subdued:", 1, "x")
+        # 0.607: one an objective captures isn't taken before his run
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "subdue", "text": "Take him", "targets": ["officer"]}],
+               "actions": [{"when": "subdued:officer", "do": "invincible", "targets": ["officer"]}],
+               "orders": [{"when": "start", "delay": 8, "targets": ["officer"], "do": "path", "to": "run", "oneway": True,
+                           "unless": "subdued:officer"}]}
+        scripts, world = build(doc)
+        world.actors |= {"officer"}
+        for kept, objs in ((True, doc["objectives"]), (False, doc["objectives"][:1])):
+            scripts, world = build(dict(doc, objectives=objs))
+            world.actors |= {"officer"}
+            g = ct.ContractGame(scripts, world, set(), set())
+            ct.start(g, "sw_sk30", {})
+            ct._visit_moments(g)
+            self.assertEqual("officer" in g.subdued, not kept)
 
     def test_a_crew_that_cannot_be_seated_is_given_up(self):
         g = self.crew_game(lost={("hum", "gunner")})

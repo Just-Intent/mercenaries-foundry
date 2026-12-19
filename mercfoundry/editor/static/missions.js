@@ -514,7 +514,10 @@ export function createMissions(ctx) {
         : o.type === 'morale' ? moraleFields(o, i, zones)
         : o.type === 'deliver' ? vehicle + zonePick
         : o.type === 'unless' ? '<span class="hint">Paid when the contract completes, unless an action ("Lose a bonus") or a fail condition ("Instead lose bonus") takes it first. Nothing is marked.</span>'
-        : o.type === 'fast' ? seconds : zonePick + seconds;
+        : o.type === 'fast' ? seconds
+        : o.type === 'hold' ? `${zonePick + seconds}<label title="The clock runs only while the player and every living one of them is in the zone">With (names) <input data-i="${i}" data-k="with" data-f="list" type="text" value="${esc((o.with || []).join(', '))}" placeholder="nobody"></label>
+            <label title="Shown once the player has been in the zone 2 seconds without them">Line while they're missing <input data-i="${i}" data-k="with_text" data-f="text" type="text" value="${esc(o.with_text || '')}" placeholder="Bring everyone into the zone."></label>`
+        : zonePick + seconds;
       const head = `<b class="ms-fold" data-i="${i}" data-a="fold" title="${openObjs.has(o) ? 'Fold' : 'Open'}">`
         + `${openObjs.has(o) ? '▾' : '▸'} ${i + 1}. ${OBJ_NAMES[o.type] || o.type}${+o.bonus > 0 ? ' (bonus)' : ''}</b>`;
       if (!openObjs.has(o)) {

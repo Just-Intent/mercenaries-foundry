@@ -312,6 +312,7 @@ class ContractGame(Game):
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
+        self.with_problems = []     # 0.607: hold objectives whose clock ran without their "with" people
         self.alerts = {}            # 0.594: actor -> Foundry_AiTarget's answer (level, type, on the player, grudge, who)
         self.orders_of = {}         # 0.605 (GUARD_AI): actor -> [(command, target)], as the game queues them
         self.grudge_until = {}      # when the grudge Ai_AddEnemy gave it runs out
@@ -1612,6 +1613,19 @@ def _act(g, o):
         rides = _tbl(g.mission_globals().get("tFoundryRide")) if g.mission else None
         riders = sorted(_s(k) for k in rides.d) if rides and rides.d else []
         riders = [r for r in riders if r not in g.dead]
+        # 0.607 "with": the player there alone first: the clock mustn't start
+        mates = [m for m in (_s(x) for x in _items(o.get("with")))
+                 if m not in g.dead and m not in g.removed] if o.get("with") is not None else []
+        if mates:
+            for m in mates:
+                g.leave(m, zone)
+            g.enter("player0", zone)
+            g.advance(4.0)
+            if truthy(o.get("holding")) or truthy(o.get("done")):
+                g.with_problems.append(f"objective {_s(o.get('name'))}: its clock runs with the player alone in {zone}, "
+                                       f"without {', '.join(mates)}")
+            for m in mates:
+                g.enter(m, zone)
         if riders:
             g.on_foot = True
             g.positions["player0"] = (0.0, 0.0, 0.0)
@@ -1620,7 +1634,9 @@ def _act(g, o):
                 g.positions[r] = (2.4, 0.0, 0.0)
                 g.enter(r, zone)
         g.enter("player0", zone)
-        g.advance(float(o.get("seconds") or 0) + 2)
+        g.advance(float(o.get("seconds") or 0) + (4 if mates else 2))
+        for m in mates:
+            g.leave(m, zone)
         if riders:
             g.on_foot = False
             for r in riders:
@@ -1727,7 +1743,12 @@ def _visit_moments(g):
                 g.player_hits.append(name)
                 g.kill(name)
         elif kind == "subdued":            # 0.606: the player takes them captive
-            if name not in g.dead and name not in waiting:
+            # (not one a subdue objective has yet to take: that takes them, after
+            # they've had their run; 0.607, sw_china20's officer)
+            later = {_s(t) for o in _items(_tbl(g.mission_globals().get("tFoundryObjectives")) or LuaTable())
+                     if isinstance(o, LuaTable) and _s(o.get("kind")) == "subdue" and not truthy(o.get("done"))
+                     for t in _items(o.get("targets"))}
+            if name not in g.dead and name not in waiting | later:
                 g.subdued.add(name)
         elif kind == "hostile":
             g.pulses.append(("hostile", name))
@@ -2181,6 +2202,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
                      + (", ".join(str(a[0]) for n, a in g.calls if n == "Mail_Post") or "none")
                      + "; unlocked " + (", ".join(str(a[0]) for n, a in g.calls if n == "Shop_UnlockItem") or "none")
                      + "; level " + str(g.level))
+    rep.problems += g.with_problems
     rep.problems += _standing_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _guard_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _gunner_run(cid, mg, scripts, world, retail, rows)
