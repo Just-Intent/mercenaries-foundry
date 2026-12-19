@@ -2057,6 +2057,50 @@ class RetailMechanicsTests(unittest.TestCase):
         g.advance(10)
         self.assertEqual(self.seat(g, spawned, "gunner"), [back], notes())
 
+    def test_a_gunner_gone_in_the_chase_is_replaced(self):
+        """0.599: gone from the world, not killed: another is put in; whoever sits there is kept awake."""
+        g = self.crew_game()
+        notes = lambda: " | ".join(n for n in g.notes if "crew: " in n)
+        g.advance(14)
+        first = self.seat(g, "hum", "gunner")[0]
+        self.assertEqual(first, "hum_crew2")
+        self.assertLessEqual({first, "hum_crew1", "tank_crew1", "sw_sk30_p1_1_1_crew2"}, g.kept_awake)
+        g.vanish(first)
+        g.advance(5)
+        self.assertEqual(self.seat(g, "hum", "gunner"), ["foundry_crew_hum_g1"], notes())
+        self.assertRegex(notes(), r"crew: hum: its gunner \(.*\) gone, not killed, \d+ s into the chase: another is put in")
+        self.assertNotIn("not replaced", notes())
+        self.assertIn("foundry_crew_hum_g1", g.kept_awake)
+        # the one put in, killed, stays killed
+        g.kill("foundry_crew_hum_g1")
+        g.advance(8)
+        self.assertEqual(self.seat(g, "hum", "gunner"), [], notes())
+        self.assertIn("crew: hum: its gunner killed, not replaced", notes())
+
+    def test_a_gunner_left_behind_is_replaced(self):
+        g = self.crew_game()
+        g.advance(14)
+        first = self.seat(g, "hum", "gunner")[0]
+        g.get_out(first)
+        g.positions[first] = (300.0, 0.0, 0.0)
+        g.advance(4)
+        self.assertEqual(self.seat(g, "hum", "gunner"), [])             # time to come back
+        g.advance(8)
+        self.assertEqual(self.seat(g, "hum", "gunner"), ["foundry_crew_hum_g1"])
+
+    def test_a_crew_that_cannot_be_seated_is_given_up(self):
+        g = self.crew_game(lost={("hum", "gunner")})
+        type(g).NO_SEATING = frozenset({"hum"})
+        g.advance(30)
+        made = [n for n in g.spawned if n.startswith("foundry_crew_hum")]
+        self.assertEqual((len(made), len([n for n in made if n not in g.removed])), (6, 0), made)   # 3 before the chase, 3 in it
+        self.assertEqual(sum("given up" in n for n in g.notes), 2)
+        # the chase's own 3 are used; a later one has its own again
+        type(g).NO_SEATING = frozenset()
+        g.mission.globals["foundry_CrewHunt"]("hum", ct.LuaTable({"cd": "template_drv", "cg": "template_gun"}), None, "pursue")
+        g.advance(4)
+        self.assertEqual(len(self.seat(g, "hum", "gunner")), 1)
+
     def test_a_crew_is_not_filled_in_view(self):
         g = self.crew_game(lost={("hum", "gunner")}, facing=True)
         g.advance(9)

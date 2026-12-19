@@ -578,7 +578,9 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
   `drop` with `"attack": true`, that comes with one (its RiderOccupant for a driver or gunner seat) is looked after from the
   contract's start. An empty seat gets its own man back if he's on foot within 15 m, else a new one from the same template, out
   of the player's sight (over 150 m off, or not faced) unless the chase has been on for 4 s. One killed or taken captive is
-  never replaced. `"crewed": false` on the action turns it off. Logged "crew: <v> at the start of the chase (pursue): driver
+  never replaced. 0.599: one gone from the world without that ("crew: <v>: its gunner (...) gone, not killed, N s into the chase:
+  another is put in"), or out and over 15 m off for 6 s ("its gunner got out and is D m off: another is put in"), is; at most
+  6 seated a chase, and three in a row not seated end it ("given up"). `"crewed": false` on the action turns it off. Logged "crew: <v> at the start of the chase (pursue): driver
   ..., gunners N ...", "crew: <v> had no gunner: a new one (<template>), D m from the player, before the chase; seated (...)",
   "crew: <v>: its gunner killed, not replaced" and "crew: <v> 8 s into the chase: ...". test-contracts fails one still short
   of a driver or gunner then that it didn't lose.

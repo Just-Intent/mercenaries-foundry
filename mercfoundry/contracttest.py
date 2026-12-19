@@ -285,6 +285,7 @@ class ContractGame(Game):
         self.driven = set()         # 0.522: vehicles the sim drove to a MoveToActor target
         self.stood_by = {}          # 0.565: a civilian driver who got out, by his vehicle (name -> vehicle)
         self.crew_seats = {}        # 0.596: vehicle -> {the seats its crew comes in}
+        self.kept_awake = set()     # 0.599: those not allowed to go to sleep
         self.facing = None          # 0.596, for tests: whether the player faces anyone (None: no one)
         self.crewed = set()         # 0.565: vehicles whose crew the sim knows (their template's or placement's)
         self.exists_fn = None
@@ -676,6 +677,9 @@ class ContractGame(Game):
                 (G.spawned.add(_s(n)), G.positions.__setitem__(_s(n), (float(x), float(y), float(z))),
                  G.spawned_from.__setitem__(_s(n), _s(t)), (True,))[3]),
             "Actor_IsFacing": lambda *_: (bool(G.facing),),
+            # 0.599: who may sleep (a rider's own, apart from his vehicle's)
+            "Utility_SetSporeAllowHibernation": lambda a=None, on=True, *_: (
+                (G.kept_awake.discard if truthy(on) else G.kept_awake.add)(_s(a)), ())[1],
             "Ai_EnableHornResponse": lambda a=None, on=True, *_: (rec("Ai_EnableHornResponse", _s(a), truthy(on)) or ())[:0],
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
@@ -1260,6 +1264,14 @@ class ContractGame(Game):
             self.passengers.add(r)
 
     CREW_LOST = frozenset()       # 0.596, for tests: {(vehicle, "gunner")}: its crew came without him
+    NO_SEATING = frozenset()      # 0.599, for tests: vehicles nobody can be put in
+
+    def vanish(self, who):
+        """0.599, for tests: a rider gone from the world, not killed (put to sleep and not woken)."""
+        self.riding.pop(who, None)
+        self.seats.pop(who, None)
+        self.passengers.discard(who)
+        self.removed.add(who)
 
     def receive(self, who, vehicle, seat):
         """0.596: ActorVehicle_ReceiveRider; a seat that's taken takes nobody."""
@@ -1275,6 +1287,8 @@ class ContractGame(Game):
     def seat_as(self, who, vehicle, seat):
         """0.565: one put in a vehicle's seat (Operate 'driver', ActorVehicle_ReceiveRider)."""
         if not who or who in self.dead:
+            return
+        if vehicle in self.NO_SEATING:
             return
         seat = (seat or "passenger").lower()
         self.stood_by.pop(who, None)
