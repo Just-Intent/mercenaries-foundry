@@ -315,7 +315,11 @@ def _also_locked(data, key, mr, sr, spec_doc, where, result, name):
     models: aircraft, cars, gates, fences, lamps, debris) in locked.dsk beside
     streamed.dsk. A mod's extraction Black Hawk, a copy of allies_veh_blackhawk
     in streamed.dsk alone, hovered 3-5 m over a physics body that sat on the
-    ground. Locked models stay loaded: use it for what moves."""
+    ground. Locked models stay loaded: use it for what moves.
+
+    0.597: and a KeepVehicle line in vehicles.ini, without which the game
+    neither loads the locked copy nor keeps the model's collision when its
+    geometry is unloaded (configs.py): the box is the model's bounds."""
     want = spec_doc.get("locked", False)
     if want not in (True, False):
         raise ValueError(f"{where}: \"locked\" is true or false")
@@ -328,10 +332,54 @@ def _also_locked(data, key, mr, sr, spec_doc, where, result, name):
     data.locked_models[key] = name
     result.changes.append(f"model {name}: also in locked.dsk")
 
-def _write_locked(data):
-    for key in getattr(data, "locked_models", {}):
+def _write_locked(data, result):
+    from .. import configs
+    locked = getattr(data, "locked_models", {})
+    for key in locked:
         data.add.setdefault("locked.dsk", []).extend(
             [(key, kind, data.find_added(key, kind)) for kind in (model.MODEL, model.SEGMENTS)])
+    ini = "vehicles.ini"
+    bare = sorted(n for k, n in locked.items() if not model.has_collision(data.find_added(k, model.SEGMENTS)))
+    if bare:
+        result.changes.append(f"locked models with no collision of their own (the game uses a box of their bounds): {', '.join(bare)}")
+    if locked:
+        if ini in data.files:                    # a mod's config/vehicles.ini.json (or an earlier one's)
+            text = data.files[ini].decode("latin-1")
+        elif (data.dir.parent / ini).exists():
+            text = (data.dir.parent / ini).read_bytes().decode("latin-1")
+        else:
+            raise ValueError(f"\"locked\" models ({', '.join(sorted(locked.values()))}): the game has no {ini} beside "
+                             "DATAxbox, where each needs its KeepVehicle line")
+        text, new = configs.keep_vehicles(text, sorted(locked.values()))
+        if new:
+            data.files[ini] = text.encode("latin-1")
+            result.changes.append(f"{ini}: KeepVehicle for {len(new)} locked model{'s' if len(new) != 1 else ''} "
+                                  "(collision kept for the whole level): "
+                                  + ", ".join(f"{n} ({name_hash(n):08X})" for n in new))
+    if ini not in data.files:
+        return
+    text = data.files[ini].decode("latin-1")
+    configs.check_vehicles(text)
+    shapes = _kept_shapes(data, configs.kept_vehicles(text))
+    if shapes > configs.KEPT_SHAPES_WARN:
+        result.warnings.append(f"{ini}: {shapes} kept models have collision (retail's: 588), leaving "
+                               f"{configs.SHAPE_SLOTS - shapes} of the game's {configs.SHAPE_SLOTS} places for the buildings "
+                               "and props loaded at one time; past that their collision is a box of their bounds")
+
+def _kept_shapes(data, names):
+    """How many of the kept models have collision in the built locked.dsk."""
+    if not (data.dir / "locked.dsk").exists():
+        return 0
+    added = {k: body for k, kind, body in data.add.get("locked.dsk", ()) if kind == model.SEGMENTS}
+    arc = data.archive("locked.dsk")
+    have = {r.key: r for r in arc.records if r.kind == model.SEGMENTS}
+    n = 0
+    for key in {name_hash(x) for x in names}:
+        body = added.get(key)
+        if body is None and key in have:
+            body = data.peek("locked.dsk", have[key])
+        n += body is not None and model.has_collision(body)
+    return n
 
 def model_word_follows(inst):
     """Whether an object's model word follows a new GeometryFile: when it

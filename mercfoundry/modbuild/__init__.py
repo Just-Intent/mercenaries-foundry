@@ -40,7 +40,10 @@ Project layout (every part optional):
                           "nocoll": ["rooftop*", "net"] gives those pieces
                           no collision box (as "nocoll" in a piece's name);
                           "locked": true also puts it in locked.dsk
-                          (always loaded), where retail keeps its vehicles;
+                          (always loaded), where retail keeps its vehicles,
+                          and gives it a KeepVehicle line in vehicles.ini, so
+                          its collision stays loaded (a vehicle without it can
+                          get one box of its bounds);
                           "centre_line": true on a wheel model draws the
                           wheels of vehicles using it at x 0 (a motorbike)
     animations/*.glb|.gltf   clips replace the game animations with the same

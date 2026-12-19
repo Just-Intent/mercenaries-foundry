@@ -1540,12 +1540,65 @@ static void pool_watch(double dt)
     pool_check("in play");
 }
 
+/* The loaded models' collision (0.597): 0x30E854 is one sorted table of shape
+ * sets (+0 the array, +4 its size 1,024, +8 the count; each set's first word
+ * is its model's name hash) for every model, kept or streamed. What's built
+ * while its model isn't in it gets one box of the model's bounds (0x1319F0),
+ * and a set past the 1,024th is dropped without a word (0x12D9C0). The kept
+ * names are vehicles.ini's KeepVehicle lines (0x403978, count 0x414014). Logged
+ * 5 s into a level: how full it is, and which names a mod keeps (past the
+ * game's 680) have no collision in it; then each time it grows by 50, and when
+ * it's full. Only reads. */
+#define SHAPE_SETS 0x0030E854u
+#define KEPT_NAMES 0x00403978u
+#define KEPT_COUNT 0x00414014u
+#define RETAIL_KEPT 680u
+static void shapes_watch(double dt)
+{
+    static double since;
+    static uint32_t most, said_full;
+    static int said;
+    if (pool_level_time < 5.0) { said = 0; most = 0; said_full = 0; return; }
+    if ((since += dt) < 1.0) return;
+    since = 0;
+    uint32_t t[3] = {0}, kept = 0;
+    if (!host->read_guest(host->context, SHAPE_SETS, t, sizeof(t)) || !t[0] || !t[1] || t[1] > 8192u || t[2] > t[1]) return;
+    char line[400];
+    if (said && t[2] < most + 50u && !(t[2] == t[1] && !said_full)) return;
+    if (!host->read_guest(host->context, KEPT_COUNT, &kept, 4) || kept > 1024u) kept = 0;
+    snprintf(line, sizeof(line), "collision shapes: %u of %u models loaded%s", t[2], t[1],
+             t[2] == t[1] ? ": FULL, what loads next gets a box of its bounds" : "");
+    host->log(host->context, line);
+    most = t[2];
+    if (t[2] == t[1]) said_full = 1;
+    if (said) return;
+    said = 1;
+    static uint32_t sets[8192], names[1024];
+    if (!host->read_guest(host->context, t[0], sets, t[2] * 4u) ||
+        (kept && !host->read_guest(host->context, KEPT_NAMES, names, kept * 4u))) return;
+    for (uint32_t i = 0; i < t[2]; i++)
+        if (!sets[i] || !host->read_guest(host->context, sets[i], &sets[i], 4)) sets[i] = 0;
+    unsigned lack = 0, mods = kept > RETAIL_KEPT ? kept - RETAIL_KEPT : 0;
+    char miss[260] = "";
+    for (uint32_t k = RETAIL_KEPT; k < kept; k++) {
+        uint32_t i = 0;
+        while (i < t[2] && sets[i] != names[k]) i++;
+        if (i < t[2]) continue;
+        size_t at = strlen(miss);
+        if (lack++ < 24) snprintf(miss + at, sizeof(miss) - at, " %08X", names[k]);
+    }
+    snprintf(line, sizeof(line), "collision shapes: %u names kept (KeepVehicle), %u of them past the game's %u; "
+             "%u of those have none loaded%s%s", kept, mods, RETAIL_KEPT, lack, lack ? ":" : "", miss);
+    host->log(host->context, line);
+}
+
 static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
 {
     (void)ud;
     InterlockedExchange(&sample_playing, host->in_gameplay(host->context) != 0);
     if (sample_playing) heap_watch(u->wall_delta_seconds);
     if (sample_playing) pool_watch(u->wall_delta_seconds);
+    if (sample_playing) shapes_watch(u->wall_delta_seconds);
     if (sample_playing) fly_update(u->wall_delta_seconds);
     if (sample_playing) upright_update(u->wall_delta_seconds);
     if (sample_playing) unseated_poll(u->wall_delta_seconds);

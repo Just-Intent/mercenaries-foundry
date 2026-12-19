@@ -794,10 +794,13 @@ class ModBuildTests(unittest.TestCase):
         # 0.356: "locked": true also puts it in locked.dsk (retail's vehicles
         # are in both), as the build ends: the glb's edit included
         build(self.data / "locked.dsk", [(name_hash("other"), model.MODEL, self.mr)])
+        (self.data.parent / "vehicles.ini").write_text("[ALL]\nKeepVehicle other\n")
         self.write("models/guy.new.json", json.dumps({"base": "sample", "copy": True, "textures": {"tex": "tex2"},
                                                       "locked": True}))
         result = modbuild.build(self.project, self.data, self.out)
         self.assertIn("model guy: also in locked.dsk", result.changes)
+        # 0.597: and kept in vehicles.ini, beside DATAxbox
+        self.assertIn("KeepVehicle guy", (self.out / "vehicles.ini").read_text())
         locked = dsk.Archive(self.out / "locked.dsk")
         lrecs = {r.kind: locked.read(r) for r in locked.records if r.key == name_hash("guy")}
         arc = dsk.Archive(self.out / "streamed.dsk")

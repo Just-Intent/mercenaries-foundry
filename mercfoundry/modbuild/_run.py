@@ -164,7 +164,7 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
     data.project = "Foundry"
     sounds.finish(data, result)
     result.warnings += [f"conflict: {c}" for c in data.conflicts]
-    _write_locked(data)
+    _write_locked(data, result)
     names = sorted(set(data.replace) | set(data.add))
     names = [n for n in names if data.replace.get(n) or data.add.get(n)]
     out.mkdir(parents=True, exist_ok=True)

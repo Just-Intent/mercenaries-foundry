@@ -79,9 +79,75 @@ def apply(text, doc, where="config"):
     return text, changes
 
 
+# vehicles.ini's [ALL] "KeepVehicle <model>" lines (read once by 0x1798D0):
+# the models whose collision the game keeps for the whole level. Each is loaded
+# from locked.dsk with the map (0x17FDD0), and stays when its geometry is
+# unloaded (0x179290 asked by 0x1F4CB0 and 0x1F5BD0). A vehicle built while its
+# model has no collision loaded gets one box of the model's bounds (0x1319F0,
+# 0x131D6C). The limits: the reader's line table holds 1,024 entries (0x2000
+# bytes for 8 each, written unchecked by 0x1EF500), a section head, each line
+# and an end mark; the names' hash table has 1,024 slots, and a search in a
+# full one never ends.
+KEEP = "KeepVehicle"
+INI_ENTRIES = 1024
+# The loaded models' collision (0x30E854) is one table for kept and streamed
+# models, 1,024 in all; one more is dropped without a word (0x12D9C0) and what
+# uses it gets the box. Retail's kept models take 588 of them.
+SHAPE_SLOTS = 1024
+KEPT_SHAPES_WARN = 700
+
+
+def ini_entries(text):
+    """How many entries the game's reader (0x1EF500) makes of an INI text."""
+    heads = (line.strip()[:1] for line in text.splitlines())
+    return 1 + sum(c == "[" or (c.isascii() and c.isalpha()) for c in heads)
+
+
+def kept_vehicles(text):
+    """The models vehicles.ini's [ALL] keeps, as written."""
+    from .sky import _lines
+    lines = _lines(text)
+    rows = [l.split() for name, s, e in sections(text) if name.lower() == "all" for l in lines[s:e]]
+    return [r[1] for r in rows if len(r) > 1 and r[0].lower() == KEEP.lower()]
+
+
+def keep_vehicles(text, names, where="vehicles.ini"):
+    """The text with a KeepVehicle line for each name [ALL] lacks (the lines
+    there stay). Returns (text, [names added])."""
+    from .sky import _lines
+    hit = next(((s, e) for name, s, e in sections(text) if name.lower() == "all"), None)
+    if hit is None:
+        raise ValueError(f"{where}: the file has no [ALL] section, where the game reads its KeepVehicle lines")
+    have = {n.lower() for n in kept_vehicles(text)}
+    new = []
+    for n in names:
+        if n.lower() not in have:
+            have.add(n.lower())
+            new.append(n)
+    if not new:
+        return text, []
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = _lines(text)
+    at = hit[1]
+    while at > hit[0] and not lines[at - 1].strip():
+        at -= 1
+    lines[at:at] = [f"{KEEP} {n}" for n in new]
+    return nl.join(lines) + nl, new
+
+
+def check_vehicles(text, where="vehicles.ini"):
+    """Refuses a vehicles.ini the game's tables can't hold."""
+    n = ini_entries(text)
+    if n > INI_ENTRIES:
+        raise ValueError(f"{where}: {len(kept_vehicles(text))} KeepVehicle lines make {n} entries; the game's reader has "
+                         f"room for {INI_ENTRIES} and writes past it without a check. Lock fewer models "
+                         f"({n - INI_ENTRIES} too many)")
+
+
 def file_name(stem):
     """config/<stem>.json -> the root config file it changes (as the game spells it), or None."""
     return next((c for c in ROOT_CONFIGS if c.lower() == stem.lower()), None)
 
 
-__all__ = ["ROOT_CONFIGS", "ANIM_UPDATE", "apply", "sections", "file_name"]
+__all__ = ["ROOT_CONFIGS", "ANIM_UPDATE", "apply", "sections", "file_name", "keep_vehicles", "kept_vehicles", "check_vehicles",
+           "ini_entries"]

@@ -466,6 +466,14 @@ def without_collision(segments_record: bytes) -> bytes:
     return ucfb.wrap(b"CSEG", struct.pack("<II", len(new_tree), len(packed)) + packed, cseg_pad)
 
 
+def has_collision(segments_record: bytes) -> bool:
+    """Whether the segments record holds collision (cshp)."""
+    cseg = ucfb.unwrap(segments_record, b"CSEG")
+    size, _ = struct.unpack_from("<II", cseg)
+    roots = list(ucfb.iter_chunks(script.decompress(cseg[8:], size)))
+    return any(t == b"cshp" for t, _ in ucfb.iter_chunks(roots[0][1]))
+
+
 def with_collision_of(segments_record: bytes, base_segments_record: bytes) -> bytes:
     """The segments record with its own collision (cshp) replaced by another
     record's (a new model's base: same skeleton, its joints the same): for a
