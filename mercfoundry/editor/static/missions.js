@@ -1068,6 +1068,7 @@ export function createMissions(ctx) {
                          ['destroyed', 'When something is destroyed (or someone killed)', 'actor, building or bridge'],
                          ['hostile', 'When someone turns hostile to the player', 'actor'],
                          ['boarded', 'When the player gets into a vehicle', 'vehicle'],
+                         ['subdued', 'When someone is taken captive', 'actor'],
                          ['aboard', 'When someone (not the player) is in a vehicle', 'actor:vehicle'],
                          ['unboarded', 'When someone told to board a vehicle could not', 'actor:vehicle'],
                          ['alerted', 'When someone is after the player, seen or not', 'actor or encounter:squad'],

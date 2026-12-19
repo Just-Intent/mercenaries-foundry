@@ -598,6 +598,15 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
   ..., gunners N ...", "crew: <v> had no gunner: a new one (<template>), D m from the player, before the chase; seated (...)",
   "crew: <v>: its gunner killed, not replaced" and "crew: <v> 8 s into the chase: ...". test-contracts fails one still short
   of a driver or gunner then that it didn't lose.
+- 0.606 the gunners of chasing vehicles fire: for every vehicle of a `pursue` while it lasts, and of a `drop` with `"attack": true`
+  from its start, each man at a gun is given a grudge against the target and the vehicle they're in (`Ai_AddEnemy`, 5 s, renewed
+  each second) and an `Attack` of his own, again every 3 s while he isn't on them; one put in later too. Whatever the faction of
+  the player's vehicle: an `Attack` given to a vehicle reaches its own AI only, and its gunner judges someone driving by the
+  vehicle's faction. The `relations` aren't touched. Logged "gunner: <v>: on player0 N s into the pursue, D m off (...)", and one
+  line a vehicle every 10 s of the first 60: "gunner: <v> N s into the pursue, D m from player0: on the player or their vehicle,
+  type 7 <what>, grudge G, Attack given K times; on them T of the last 10 s; their vehicle at H health (H0 at the last line)", or
+  "NOBODY at the gun". Whether he fired isn't known to a script: the health is what shows it. test-contracts fails a chase whose
+  gunner isn't on the player.
 - `horn` (0.595, an action): `{"when": "start", "do": "horn", "targets": [people or vehicles], "squads": ["enc:Squad"], "on": false}`:
   they don't answer the player's horn (`Ai_EnableHornResponse`: in the game they get into the vehicle that honks). A vehicle
   named means everyone aboard it. Given again every 2 s, so it holds for one who wakes, joins the squad or boards later.
@@ -617,6 +626,8 @@ New moments, for `"when"`, `"reveal"` and `"from"`:
 - `"arrived:<vehicle>"`: a vehicle given a one-way `path` order (or a drop) reaches its end (Event_AiCommandStatus).
 - `"sold:<kind>"`: one of that kind is sold at a shop (Event_OdfSold).
 - 0.440: `"destroyed:<actor>"`: it's destroyed or killed (a bridge, a building; Event_ActorHitPointsLessThan).
+- 0.606: `"subdued:<actor>"`: they are taken captive, by anyone; looked at twice a second. One taken before the moment's
+  " after " has come counts as soon as it has. E.g. `{"when": "subdued:officer", "do": "invincible", "targets": ["officer"]}`.
 - 0.440: `"hostile:<actor>"`: they turn hostile to the player (Event_ActorIsHostileToward).
 - 0.440: `"boarded:<vehicle>"`: the player gets into it (Event_AiInNamedVehicle).
 - 0.440: `"entered:<zone>:<actor>"` or `"entered:<zone>:<encounter>:<squad>"`: one of them enters the zone

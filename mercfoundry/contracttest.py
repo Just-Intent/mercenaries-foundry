@@ -1726,6 +1726,9 @@ def _visit_moments(g):
             if name not in g.dead and name not in waiting:
                 g.player_hits.append(name)
                 g.kill(name)
+        elif kind == "subdued":            # 0.606: the player takes them captive
+            if name not in g.dead and name not in waiting:
+                g.subdued.add(name)
         elif kind == "hostile":
             g.pulses.append(("hostile", name))
         elif kind == "boarded":
@@ -2180,6 +2183,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
                      + "; level " + str(g.level))
     rep.problems += _standing_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _guard_run(cid, mg, scripts, world, retail, rows)
+    rep.problems += _gunner_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _card_problems(g, mg)
     rep.problems += _alive_run(cid, mg, scripts, world, retail, rows)
     # each fail condition on a run of its own
@@ -2398,6 +2402,43 @@ def _guard_run(cid, mg, scripts, world, retail, rows):
             elif o is None and g.guard_on(n) != before[n]:
                 out.append(f"guarded zone {zone}: {n} was on {before[n][0]} {before[n][1] or ''} and is on "
                            f"{g.guard_on(n)[0]} after the stand-down")
+    return out
+
+
+def _gunner_run(cid, mg, scripts, world, retail, rows):
+    """0.606 (The Exchange: the gunners of the chasing vehicles never fired: an
+    Attack given to a vehicle isn't its gunner's): each pursue and each drop
+    that attacks, on a run of its own. Every living man at a gun must be on the
+    target, with his grudge, 8 s in and 10 s later."""
+    out = []
+    for i, a in enumerate(_items(_tbl(mg.get("tFoundryActions")) or LuaTable()), 1):
+        act = _s(a.get("act")) if isinstance(a, LuaTable) else None
+        if act not in ("pursue", "drop") or (act == "drop" and not truthy(a.get("attack"))) \
+                or (act == "pursue" and _s(a.get("target")) not in (None, "player0")):
+            continue
+        g = _new_game(scripts, world, retail)
+        g.GUARD_AI = True
+        if start(g, cid, rows) or not g.mission:
+            return []               # (the plain run says why)
+        g.advance(3.0)
+        mine = g.mission_globals()
+        row = _items(mine.get("tFoundryActions"))[i - 1]
+        row.set("delay", None)
+        g.invoke(g.mission, "foundry_Action", row)
+        for wait, when in ((8.0, "8 s in"), (10.0, "18 s in")):
+            g.advance(wait)
+            if truthy(mine.get("bFoundryOver")):
+                break
+            on = {_s(v) for v in (_items(row.get("list")) if act == "pursue" and row.get("list") else [])} or {_s(a.get("vehicle"))}
+            for who, v in sorted(g.riding.items()):
+                if v not in on or g.seats.get(who) != "gunner" or {who, v} & (g.dead | g.removed | g.subdued):
+                    continue
+                cmd, at = g.guard_on(who)
+                if (cmd, at) != ("attack", "player0"):
+                    out.append(f"{act} (action {i}): {who}, the gunner of {v}, isn't attacking the player {when} "
+                               f"(he's on {cmd} {at or ''})".rstrip())
+                elif g.grudge_until.get(who, 0) < g.time:
+                    out.append(f"{act} (action {i}): {who}, the gunner of {v}, has no grudge against the player {when}")
     return out
 
 

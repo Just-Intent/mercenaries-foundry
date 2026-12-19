@@ -2331,6 +2331,85 @@ class RetailMechanicsTests(unittest.TestCase):
         g.advance(8)
         self.assertEqual(self.seat(g, "hum", "gunner"), ["foundry_crew_hum_g1"])
 
+    def test_gunners_of_a_chase_attack_the_player(self):
+        """0.606 (The Exchange, user: "the gunners don't shoot at you and your truck"): an Attack given to a
+        vehicle isn't its gunner's; each has his own and a grudge, the vehicle's too, one put in later as well."""
+        g = self.crew_game()
+        g.GUARD_AI = True
+        driven = g.positions["truck"] = (0.0, 0.0, 0.0)
+        g.advance(9)
+        gunner = self.seat(g, "hum", "gunner")[0]
+        self.assertNotEqual(g.guard_on(gunner)[0], "attack")         # not before the chase
+        g.riding["player0"], g.seats["player0"] = "truck", "driver"
+        g.advance(6)
+        notes = lambda: " | ".join(n for n in g.notes if "gunner: " in n)
+        spawned = "sw_sk30_p1_1_1"
+        for v in ("hum", spawned):
+            for who in self.seat(g, v, "gunner"):
+                self.assertEqual(g.guard_on(who), ("attack", "player0"), notes())
+                self.assertGreater(g.grudge_until[who], g.time)
+            self.assertGreater(g.grudge_until[v], g.time)
+        driver = self.seat(g, "hum", "driver")[0]
+        self.assertNotIn(driver, g.grudge_until)
+        g.advance(9)
+        self.assertRegex(notes(), r"gunner: hum: on player0 \d s into the pursue, 60 m off \(on the player or their vehicle, type 7")
+        self.assertRegex(notes(), r"gunner: hum 10 s into the pursue, 60 m from player0: on the player .*Attack given 1 times; "
+                                  r"on them \d+ of the last 10 s; .* at 100 health")
+        self.assertIn("gunner: tank 10 s into the pursue, 60 m from player0: NOBODY at the gun", notes())
+        # an order that took him off it, and one put in for another
+        g.guard_queue(gunner).clear()
+        g.vanish(gunner)
+        g.advance(8)
+        new = self.seat(g, "hum", "gunner")
+        self.assertEqual(new, ["foundry_crew_hum_g1"])
+        self.assertEqual(g.guard_on(new[0]), ("attack", "player0"), notes())
+        # the pursue over (60 s): no more orders, nor lines past the first 60 s
+        g.advance(60)
+        g.guard_queue(new[0]).clear()
+        g.advance(8)
+        self.assertNotEqual(g.guard_on(new[0])[0], "attack")
+        self.assertEqual(sum("gunner: hum " in n for n in g.notes), 6 if "60 s into" in notes() else 5, notes())
+        self.assertEqual(driven, (0.0, 0.0, 0.0))
+
+    def test_gunner_rehearsal_catches_one_that_never_attacks(self):
+        g = self.crew_game()
+        mg = g.mission_globals()
+        run = lambda scripts: ct._gunner_run("sw_sk30", mg, scripts, g.world, {"called": set(), "defined": set()}, {})
+        scripts = dict(g.scripts)
+        self.assertEqual(run(scripts), [])
+        bad = scripts[name_hash("sw_sk30")].replace("m.cmd = Ai_Command(r, 'Attack', q.target, 'hiPri')", "")
+        self.assertNotEqual(bad, scripts[name_hash("sw_sk30")])
+        out = " | ".join(run({**scripts, name_hash("sw_sk30"): bad}))
+        self.assertIn("pursue (action 1): hum_crew2, the gunner of hum, isn't attacking the player 8 s in (he's on wait", out)
+
+    def test_subdued_moment(self):
+        """0.606 (sw_china20: the IDF shoot the captive their officer becomes): an order, action or
+        radio line once someone is taken captive; one taken before its " after " counts when that comes."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "actions": [{"when": "subdued:officer", "do": "invincible", "targets": ["officer"]}],
+               "orders": [{"when": "subdued:officer after boarded:car", "targets": ["guard"], "do": "hold"}],
+               "radio": [{"when": "subdued:officer", "text": "You have him."}]}
+        scripts, world = build(doc)
+        world.actors |= {"officer", "guard", "car"}
+        self.assertEqual(luacheck.check(scripts[name_hash("sw_sk30")]), [])
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(5)
+        self.assertNotIn("action invincible", " | ".join(g.notes))
+        g.subdued.add("officer")
+        g.advance(2)
+        said = " | ".join(g.notes)
+        self.assertIn("moment: subdued officer", said)
+        self.assertIn("action invincible", said)
+        holds = lambda: "order hold to guard" in " | ".join(g.notes)
+        self.assertFalse(holds())
+        g.pulses.append(("boarded", "car"))
+        g.advance(3)
+        self.assertTrue(holds(), " | ".join(g.notes))
+        self.assertEqual(ct.test_contract("sw_sk30", scripts, world, retail(scripts), {}).problems, [])
+        with self.assertRaises(ValueError):
+            missions.when_of("subdued:", 1, "x")
+
     def test_a_crew_that_cannot_be_seated_is_given_up(self):
         g = self.crew_game(lost={("hum", "gunner")})
         type(g).NO_SEATING = frozenset({"hum"})

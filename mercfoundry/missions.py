@@ -330,6 +330,7 @@ EVENT_MOMENTS = ("alarm", "detected", "filmed", "seen", "arrived", "sold",
                  "killed",       # 0.526: <actor> died and the player (or their vehicle) hit them (Foundry_PlayerHit)
                  "aboard",       # 0.590: "aboard:<actor>:<vehicle>", someone (not the player) is in that vehicle
                  "unboarded",    # 0.593: "unboarded:<actor>:<vehicle>", his board order failed, he and it still there
+                 "subdued",      # 0.606: "subdued:<actor>", taken captive (by anyone)
                  "alerted")      # 0.594: "alerted:<actor>" or ":<encounter:squad>", one at danger over the player, seen or not
 # 0.494: "spotted:<metres>:<encounter:squad>", one of a squad sees the player
 # (Foundry Console's Foundry_Sees: facing them within the metres, a 120
@@ -422,7 +423,7 @@ def when_of(text, count, what, own=0):
         return (when, near_of(rest, what, when))
     if r == "filmed":
         return ("filmed", "")
-    if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded", "killed") \
+    if when in ("alarm", "seen", "arrived", "sold", "destroyed", "hostile", "boarded", "killed", "subdued") \
             and re.fullmatch(r"[A-Za-z0-9_\-]+", rest):
         return (when, rest)
     if when in ("aboard", "unboarded") and re.fullmatch(r"[A-Za-z0-9_\-]+:[A-Za-z0-9_\-]+", rest):
@@ -438,7 +439,7 @@ def when_of(text, count, what, own=0):
                      f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, killed:<actor>, hostile:<actor>, boarded:<vehicle> (the player), "
                      f"aboard:<actor>:<vehicle>, unboarded:<actor>:<vehicle> (his board order failed), "
-                     f"alerted:<actor or encounter:squad> (after the player, seen or not) "
+                     f"subdued:<actor> (taken captive), alerted:<actor or encounter:squad> (after the player, seen or not) "
                      f"or entered:<zone>:<actor or encounter:squad>, not {r!r}")
 
 
@@ -7125,6 +7126,17 @@ bFoundryTakenTick = true
 for i, u in ipairs(tFoundryUnless) do foundry_TakenLook(u) end
 Event_RelativeTimer('foundry_TakenTick', 'b', 1.0)
 end
+-- 0.606: "subdued:<actor>": taken captive, by the same look as "unless"
+-- (once seen it stays so, and one taken before its "after" counts at once)
+function foundry_SubduedTick()
+local any = false
+for i, m in ipairs(tFoundryMoments) do
+if m.kind == 'subdued' and m.watching and not m.hit then
+if foundry_TakenLook({ k = 'subdued', a = m.name }) then foundry_MomentHit(i) else any = true end
+end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_SubduedTick', 'b', 0.5) else bFoundrySubduedTick = false end
+end
 function foundry_Unless(r, what)
 if not r.ul then return false end
 for i, u in ipairs(r.ul) do
@@ -7283,6 +7295,9 @@ m.watching = true                -- 0.594: looked at twice a second (foundry_Ale
 if not Foundry_AiTarget then
 foundry_Note('alerted: ' .. m.name .. ' needs Foundry Console 0.594 (Foundry_AiTarget), so it never happens')
 elseif not bFoundryAlertTick then bFoundryAlertTick = true Event_RelativeTimer('foundry_AlertTick', 'b', 0.5) end
+elseif m.kind == 'subdued' then
+m.watching = true                -- 0.606: looked at twice a second (foundry_SubduedTick)
+if not bFoundrySubduedTick then bFoundrySubduedTick = true Event_RelativeTimer('foundry_SubduedTick', 'b', 0.5) end
 elseif m.kind == 'unboarded' then
 m.watching = true                -- 0.593: the board order's own watch fires it (foundry_BoardOrderTick)
 elseif m.kind == 'aboard' then
@@ -7614,6 +7629,7 @@ Ai_CommandClearAll(a.vehicle)
 local h = Ai_CommandQueue(a.vehicle, 'PathMove', a.path, a.speed, 'oneway', 'closestnode', 'hiPri')
 foundry_DriveStart(a.vehicle, h, 'drop along ' .. a.path, a.anchor)
 if a.crews then foundry_CrewHunt(a.vehicle, a.crews[1], nil, 'drop') end
+if a.attack then foundry_GunHunt(a.vehicle, 'player0', 'drop', a) end      -- 0.606
 -- 0.522: watched for a stall (foundry_DropWatch), and its riders kept awake too
 if tFoundryDrives[a.vehicle] then tFoundryDrives[a.vehicle].drop = a end
 for j, r in pairs(ActorVehicle_GetRiderList(a.vehicle, true, true, true) or {}) do
@@ -9242,6 +9258,113 @@ end
 end
 if any then bFoundryCrewTick = true Event_RelativeTimer('foundry_CrewTick', 'b', 1.0) end
 end
+-- 0.606: the gunner of a chasing vehicle fires (The Exchange, user: "the
+-- humvees that chase you have gunners now, but the gunners don't shoot at you
+-- and your truck"). Read from the game's code: an Attack given to a vehicle
+-- goes to the vehicle's own AI only (0x1180D0), which leaves a gun with a
+-- gunner's seat to him (weapon +0x2D8 of 2: 0x163A20, 0x69B90). He decides
+-- for himself, and someone driving is judged by the vehicle's faction: a
+-- civilian truck is nobody's enemy (0x67D80), and an Attack on one who isn't
+-- is dropped at once (0x6C090). A grudge makes him one whatever the vehicle
+-- (0x664D0): the vehicle's AI gets it from its Attack, the gunner never did.
+-- So each second while the chase is on, every man at a gun is given a grudge
+-- against the target and the vehicle they're in (retail's actor_Agro), for 5 s,
+-- and an Attack of his own, again after 3 s while he isn't on them.
+tFoundryGunners = {}
+function foundry_GunHunt(v, target, what, by)
+local q = tFoundryGunners[v] or { men = {} }
+q.v, q.target, q.what, q.by, q.t, q.say, q.on = v, target, what, by, 0, 10, 0
+tFoundryGunners[v] = q
+if not bFoundryGunTick then bFoundryGunTick = true Event_RelativeTimer('foundry_GunTick', 'b', 1.0) end
+end
+-- the chase is over (its gunners are left on their last order)
+function foundry_GunEnd(v, by)
+if tFoundryGunners[v] and tFoundryGunners[v].by == by then tFoundryGunners[v] = nil end
+end
+-- the vehicle the target is in, or nil (the game answers someone on foot with themselves)
+function foundry_GunRide(target)
+local w = Utility_GetActorsVehicle and Utility_GetActorsVehicle(target)
+if w and Utility_GetActorAsInt(w) ~= Utility_GetActorAsInt(target) then return w end
+return nil
+end
+function foundry_GunEnemy(a, q, ride)
+Ai_AddEnemy(a, q.target, 5)                -- (5 s: it runs out unless renewed)
+if ride then Ai_AddEnemy(a, ride, 5) end
+end
+function foundry_GunOn(r, m, q)
+if Foundry_AiTarget and q.target == 'player0' then
+local level, kind, on, grudge, who = Foundry_AiTarget(r)
+if not level then return false, 'no AI' end
+return (on and grudge > 0) and true or false,
+       (on and 'on the player or their vehicle' or ('not on the player (' .. tostring(who) .. ')')) .. ', type ' .. tostring(kind) .. ' '
+       .. (tFoundryActing[kind] or 'not known') .. ', grudge ' .. foundry_Tenths(grudge)
+end
+local st = m.cmd and Ai_CommandStatus and Ai_CommandStatus(r, m.cmd)
+return (st == 1 or st == 2), 'order status ' .. tostring(st)
+end
+function foundry_GunStep(q, ride)
+local any, on, what = false, false, nil
+for i, r in pairs(ActorVehicle_GetRiderList(q.v, false, true, false) or {}) do
+if Actor_IsAlive(r) and not Actor_IsSubdued(r) then
+any = true
+local id = Utility_GetActorAsInt(r)
+local m = q.men[id]
+if not m then m = { given = 0, last = 0 } q.men[id] = m Utility_SetSporeAllowHibernation(r, false) end
+foundry_GunEnemy(r, q, ride)
+local mine, how = foundry_GunOn(r, m, q)
+if mine then
+on = true
+if not m.on then
+m.on = true
+foundry_Note('gunner: ' .. q.v .. ': on ' .. q.target .. ' ' .. q.t .. ' s into the ' .. q.what .. ', '
+             .. foundry_Tenths(foundry_Apart(q.v, q.target)) .. ' m off (' .. how .. ')')
+end
+else
+m.on = nil
+if m.given == 0 or q.t < m.last or q.t - m.last >= 3 then
+m.given, m.last = m.given + 1, q.t
+m.cmd = Ai_Command(r, 'Attack', q.target, 'hiPri')
+end
+end
+what = (what and (what .. '; ') or '') .. how .. ', Attack given ' .. m.given .. ' times'
+end
+end
+return any, on, what
+end
+function foundry_GunTick()
+bFoundryGunTick = false
+if bFoundryOver then return end
+local any = false
+for v, q in pairs(tFoundryGunners) do
+if not Utility_DoesActorExist(v) or not Utility_DoesActorExist(q.target) then
+any = true
+elseif not Actor_IsAlive(v) then
+tFoundryGunners[v] = nil
+else
+local ride = foundry_GunRide(q.target)
+if ride and Utility_GetActorAsInt(ride) == Utility_GetActorAsInt(v) then
+tFoundryGunners[v] = nil                 -- (the target has taken it)
+else
+any = true
+q.t = q.t + 1
+foundry_GunEnemy(v, q, ride)
+local man, on, what = foundry_GunStep(q, ride)
+if on then q.on = q.on + 1 end
+-- one line each 10 s for the first 60 s (what he hit shows in the target's health)
+if q.t >= q.say and q.t <= 60 then
+q.say = q.t + 10
+local hp = Actor_GetHitPoints(ride or q.target)
+foundry_Note('gunner: ' .. v .. ' ' .. q.t .. ' s into the ' .. q.what .. ', ' .. foundry_Tenths(foundry_Apart(v, q.target)) .. ' m from ' .. q.target
+             .. ': ' .. (man and what or 'NOBODY at the gun') .. '; on them ' .. q.on .. ' of the last 10 s; '
+             .. (ride and 'their vehicle' or q.target) .. ' at ' .. foundry_Tenths(hp) .. ' health'
+             .. (q.hp and (' (' .. foundry_Tenths(q.hp) .. ' at the last line)') or ''))
+q.hp, q.on = hp, 0
+end
+end
+end
+end
+if any then bFoundryGunTick = true Event_RelativeTimer('foundry_GunTick', 'b', 1.0) end
+end
 function foundry_PursueSide(a, n)
 if not a.side then return end
 Ai_SetFaction(n, a.side)
@@ -9300,6 +9423,7 @@ if ty == 'TYPE_VEHICLE_HELICOPTER_GENERAL' or ty == 'TYPE_VEHICLE_AIRPLANE_GENER
 end
 end
 for j, c in ipairs(a.crews or {}) do foundry_CrewHunt(c.v, c, a.side, 'pursue') end
+for j, n in ipairs(a.list) do foundry_GunHunt(n, a.target, 'pursue', a) end
 foundry_Note('pursue: ' .. table.getn(a.list) .. ' after ' .. a.target .. (a.side and (' as ' .. a.side) or '') .. ' for '
              .. a.seconds .. ' s (Attack every ' .. a.every .. ' s within ' .. a.range .. ' m'
              .. (a.catch > 0 and (', ground ones brought up from ' .. a.catch .. ' m behind') or '') .. ')')
@@ -9354,6 +9478,7 @@ end
 end
 end
 if alive == 0 and table.getn(a.list) > 0 then foundry_Note('pursue: over, all ' .. table.getn(a.list) .. ' down or gone') return end
+if a.t >= a.seconds then for j, n in ipairs(a.list) do foundry_GunEnd(n, a) end end
 if a.t == a.seconds then foundry_Note('pursue: ' .. a.seconds .. ' s up, ' .. alive .. ' left on their last orders') end
 if a.t >= a.seconds + 30 then return end
 a.t = a.t + 1
