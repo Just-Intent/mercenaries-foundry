@@ -369,6 +369,17 @@ def mission_resolvers(folder, asset_id, map_, doc, fname):
         return None
     zone_centre.path_points = path_points
 
+    def path_rest(name):
+        # 0.602: a path's longest pause at a point, seconds (0: none)
+        for _, ldoc in layers:
+            p = (ldoc.get("paths") or {}).get(name)
+            if isinstance(p, dict) and p.get("pauses"):
+                ps = p["pauses"]
+                return max([float(v) for v in (ps.values() if isinstance(ps, dict) else ps)
+                            if isinstance(v, (int, float))] or [0.0])
+        return 0.0
+    zone_centre.path_rest = path_rest
+
     return squad_members, zone_centre, used, layers
 
 def check_mission(folder, asset_id, known=None):

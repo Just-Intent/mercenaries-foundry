@@ -325,6 +325,92 @@ class ContractTestTests(unittest.TestCase):
         self.assertRegex(" | ".join(g.notes), r"flee: runner circling: \d+(\.\d)? m run in 12 s, \d+(\.\d)? m got, "
                                               r"at \(.*\) on flee_path")
 
+    def ducking(self, more=(), **fail):
+        """A runner with a path, then a car to board: (scripts, world)."""
+        doc = {"objectives": [{"type": "destroy", "text": "Take him", "targets": ["runner"]}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "path", "to": "flee_path", "oneway": True},
+                          {"when": "arrived:runner", "targets": ["runner"], "do": "board", "vehicle": "car", "seat": "driver"}] + list(more),
+               "fail": [dict({"type": "escapes", "targets": ["runner"], "zone": "away", "flee_speed": "walk"}, **fail)]}
+        nodes = [[4.0 * i, 0.0, -40.0] for i in range(12)]
+        zc = lambda z: [1.0, 2.0, 3.0]
+        zc.path_end = lambda n: nodes[-1] if n == "flee_path" else None
+        zc.path_points = lambda n: nodes if n == "flee_path" else None
+        scripts, world = build(doc)
+        scripts[name_hash("sw_sk30")] = src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], zc)
+        self.assertEqual(luacheck.check(src), [])
+        world.actors |= {"runner", "car"}
+        world.zones |= {"away"}
+        world.vehicles["car"] = "TYPE_VEHICLE_CAR_GENERAL"
+        world.paths.add("flee_path")
+        world.placed = dict(getattr(world, "placed", {}), runner=(0.0, 0.0, -40.0), car=(60.0, 0.0, -40.0))
+        return scripts, world
+
+    def duck_game(self, drops=1, **fail):
+        scripts, world = self.ducking(**fail)
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.RUN_PATHS, g.RUN_DROPS = True, drops
+        ct.start(g, "sw_sk30", {})
+        return g
+
+    def test_a_runner_who_ducks_and_stands_is_sent_on(self):
+        """0.602 (Signal, in game: an airstrike near him, he ducked, then stood
+        there for good): his path, and his board order, given again."""
+        for speed in ("walk", "catchable"):
+            g = self.duck_game(flee_speed=speed)
+            g.advance(45)
+            notes = " | ".join(g.notes)
+            self.assertRegex(notes, r"flee: runner standing 3 s on flee_path \(command status nil.*?\): path given again \(1\), "
+                                    r"nearest node \d+ of 12")
+            self.assertEqual(notes.count("path given again"), 1, notes)      # once he's going it's left alone
+            self.assertRegex(notes, r"board: runner standing 3 s, [\d.]+ m off car .*told to board again \(1\)")
+            self.assertEqual(g.riding.get("runner"), "car", notes)
+        # again and again: never given up, the tries further apart
+        g = self.duck_game(drops=1000)
+        g.advance(120)
+        notes = [n for n in g.notes if "path given again" in n]
+        self.assertGreaterEqual(len(notes), 9)
+        self.assertIn("standing 10 s", notes[-1])
+        # taken captive, asleep, or given another order: not
+        for how in ("subdued", "asleep", "other"):
+            hold = [{"when": "start", "delay": 4, "targets": ["runner"], "do": "hold"}] if how == "other" else []
+            g = self.duck_game(drops=1000, more=hold)
+            g.advance(3)
+            if how != "other":
+                getattr(g, how).add("runner")
+            g.advance(40)
+            notes = " | ".join(g.notes)
+            self.assertNotIn("path given again", notes, how)
+            self.assertEqual("order hold to" in notes, how == "other")
+        # told something else on his way to the car: not told to board again
+        g = self.duck_game(more=[{"when": "start", "delay": 20, "targets": ["runner"], "do": "hold"}])
+        g.no_board = ("runner",)
+        g.advance(60)
+        notes = " | ".join(g.notes)
+        self.assertIn("board: runner failed to board car: another order since (hold)", notes)
+        self.assertNotIn("told to board again", notes.split("order hold to")[1])
+        # nothing waits on his not boarding: he's told again for as long as he stands
+        g = self.duck_game()
+        g.no_board = ("runner",)
+        g.advance(100)
+        notes = " | ".join(g.notes)
+        self.assertEqual(notes.count("runner failed to board car"), 1)
+        self.assertGreaterEqual(notes.split("failed to board car")[1].count("told to board again"), 4)
+
+    def test_the_standing_rehearsal(self):
+        """0.602: test-contracts plays it again with the runner losing his order."""
+        scripts, world = self.ducking()
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        src = scripts[name_hash("sw_sk30")]
+        for off, what in (("function foundry_StandStep(a, w)", "standing on flee_path"),
+                          ("function foundry_BoardStand(a, w)", "standing on his way to board car")):
+            broken = dict(scripts)
+            broken[name_hash("sw_sk30")] = src.replace(off, off + " if true then return true end")
+            self.assertNotEqual(broken[name_hash("sw_sk30")], src)
+            rep = ct.test_contract("sw_sk30", broken, world, retail(scripts), {})
+            self.assertEqual([p for p in rep.problems if "rehearsal" in p],
+                             [f"rehearsal (a runner ducks and loses his order): runner never got there: {what}"], rep.problems)
+
     def test_a_paced_runner_still_arrives_and_boards(self):
         """0.590 (Sanctuary: courier3's bike waited on "arrived:", watched on his
         first PathMove's handle; the pacing's re-issues left it on a cleared

@@ -3123,6 +3123,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             pts = pp(str(o.get("to"))) if pp else None      # (a looping one too: Signal, Zourob)
             if pts and 2 <= len(pts) <= 300:
                 row += ", pts = { " + ", ".join(f"{float(q[0]):.1f}, {float(q[2]):.1f}" for q in pts) + " }"
+            # 0.602: its longest pause: one standing that long at a point isn't stuck
+            pr = getattr(zone_centre, "path_rest", None) if zone_centre else None
+            rest = pr(str(o.get("to"))) if pr else 0
+            if rest:
+                row += f", rest = {float(rest):g}"
         if act == "wing":
             # 0.580 (Air Superiority: wingmen flew low, into each other, and
             # never fought): aircraft keep a slot each behind the target, a
@@ -3887,6 +3892,7 @@ o.given = true
 if o.wave and not tFoundryWaveUp[o.wave] then o.pending = true return end   -- not there yet
 -- 0.534: a new order ends their pacing (follow) and their path's speed control
 if o.members then for j, a in ipairs(o.members) do foundry_PaceOff(a) tFoundryPathOf[a] = nil foundry_RideOff(a, o.act) foundry_CrouchOff(a, 'order ' .. o.act) end end
+foundry_StandOff(o)                        -- 0.602: nor is its last path or board order given again
 foundry_Note('order ' .. o.act .. ' to ' .. (o.enc and (o.enc .. ':') or '') .. o.squad)
 if o.enc then tFoundryLastOrder[o.enc .. ':' .. o.squad] = o.act .. (o.to and (' ' .. o.to) or '') end   -- 0.522: for the distance log
 -- 0.394: "faction": its members change sides first (retail's Ai_SetFaction), so
@@ -3937,6 +3943,7 @@ else h = Ai_CommandQueue(a, 'PathMove', o.to, o.speed, unpack(o.pargs)) end
 foundry_PathOf(a, o)
 if o.keepcrew then ActorVehicle_Lock(a, 'prokat') foundry_Note('drive: ' .. a .. ' locked (keep_crew: ActorVehicle_Lock prokat)') end
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
+foundry_StandAdd(a, h, o.rest)
 foundry_DriveStart(a, h, 'path ' .. o.to, o.anchor)
 if o.pend and tFoundryDrives[a] then tFoundryDrives[a].pend = o.pend end   -- 0.580: arrived within 30 m of its end
 elseif o.act == 'path' then
@@ -8496,7 +8503,7 @@ foundry_Note('drive: ' .. v .. (back and ' has a driver again' or (' NOT moving 
 end
 tFoundryBoardWatch = tFoundryBoardWatch or {}
 function foundry_BoardWatch(a, v, seat, h)
-tFoundryBoardWatch[a] = { v = v, seat = seat or 'driver', h = h, n = 0 }
+tFoundryBoardWatch[a] = { v = v, seat = seat or 'driver', h = h, n = 0, still = 0, tries = 0, wait = 3, cmd = tFoundryCmdOf and tFoundryCmdOf[a] }
 tFoundryBoarders = tFoundryBoarders or {}
 tFoundryBoarders[v] = tFoundryBoarders[v] or {}
 tFoundryBoarders[v][a] = true              -- 0.593: the only ones foundry_CrewCheck may seat in it
@@ -8506,7 +8513,8 @@ if not bFoundryBoardOrderTick then bFoundryBoardOrderTick = true Event_RelativeT
 end
 function foundry_BoardOrderTick()
 local any = false
-for a, w in pairs(tFoundryBoardWatch) do
+for i, a in ipairs(foundry_Keys(tFoundryBoardWatch)) do
+local w = tFoundryBoardWatch[a]
 w.n = w.n + 1
 local why, left = nil, false
 local veh = Utility_GetActorsVehicle and Utility_GetActorsVehicle(a)
@@ -8516,29 +8524,148 @@ elseif veh and Utility_DoesActorExist(w.v) and Utility_GetActorAsInt(veh) == Uti
 foundry_Note('board: ' .. tostring(a) .. ' boarded ' .. w.v .. ' (' .. w.seat .. ') after ' .. w.n .. ' s')
 tFoundryBoardWatch[a] = nil
 elseif not Utility_DoesActorExist(w.v) or not Actor_IsAlive(w.v) then why = w.v .. ' is destroyed or gone'
-elseif w.n >= 20 then
+elseif w.newer or (w.cmd and tFoundryCmdOf[a] ~= w.cmd) then why = 'another order since (' .. tostring(w.newer or tFoundryCmdOf[a]) .. ')'
+elseif not w.late and (w.n >= 28 or (w.n >= 20 and w.n - (w.gave or -10) >= 10)) then   -- (0.602: 10 s more once told again: 28 at most)
 left = true
 local st = w.h and Ai_CommandStatus and Ai_CommandStatus(a, w.h)
 local who = nil
 local t = ActorVehicle_GetRiderList and ActorVehicle_GetRiderList(w.v, true, false, false)
 if type(t) == 'table' then for i, r in pairs(t) do who = r end end
-why = foundry_Tenths(foundry_Apart(a, w.v) or 0) .. ' m off after 20 s, command status ' .. tostring(st)
+why = foundry_Tenths(foundry_Apart(a, w.v) or 0) .. ' m off after ' .. w.n .. ' s, command status ' .. tostring(st)
       .. (who and (', its driver seat held by ' .. tostring(who)) or ', its driver seat free')
       .. ', his order now ' .. tostring(tFoundryCmdOf and tFoundryCmdOf[a] or '?')
 end
 if why then
 foundry_Note('board: ' .. tostring(a) .. ' failed to board ' .. w.v .. ': ' .. why)
 tFoundryBoardWatch[a] = nil
+local other = false
 -- 0.593: "unboarded:<actor>:<vehicle>": he and it still there, he isn't in it
 -- (it destroyed first is "destroyed:", he dead or captive is neither)
 if left then
 for i, m in ipairs(tFoundryMoments) do
-if m.kind == 'unboarded' and m.watching and not m.hit and m.who == tostring(a) and m.veh == w.v then foundry_MomentHit(i, a) end
+if m.kind == 'unboarded' and m.watching and not m.hit and m.who == tostring(a) and m.veh == w.v then other = true foundry_MomentHit(i, a) end
 end
+-- 0.602: nothing else waits on it: kept at it, if only every 10 s
+if not other and not tFoundryBoardWatch[a] then w.late = true tFoundryBoardWatch[a] = w any = true end
 end
-elseif tFoundryBoardWatch[a] then any = true end
+elseif tFoundryBoardWatch[a] then any = true foundry_BoardStand(a, w) end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_BoardOrderTick', 'b', 1.0) else bFoundryBoardOrderTick = false end
+end
+-- 0.602 (Signal, in game: an airstrike near him, he ducked, then stood there
+-- and never ran to his car): someone an escapes fail or a verify names, on a
+-- oneway path on foot, or anyone told to board a vehicle, standing (under
+-- 0.5 m/s) for 3 s is given the same order again, as often as he stops; each
+-- try 2 s further apart, up to 10, from 3 again once he's gone on for 3 s.
+-- Not one asleep, subdued, aboard, at the path's end, or given another order.
+-- The game takes the path's nearest node, or the next if that one is behind
+-- the way he faces (0x937B0).
+tFoundryStand = tFoundryStand or {}
+function foundry_Keys(t)              -- (a list first: entries come and go while they're looked at)
+local l = {}
+for k, v in pairs(t) do table.insert(l, k) end
+return l
+end
+function foundry_StandOff(o)
+local l = o.members
+if not l and o.enc then l = {} for j, a in ipairs((tFoundryRoster[o.enc .. ':' .. o.squad] or { list = {} }).list) do l[j] = foundry_Name(a) end end
+for j, a in ipairs(l or {}) do
+tFoundryStand[a] = nil
+if tFoundryBoardWatch[a] then tFoundryBoardWatch[a].newer = o.act end
+end
+end
+function foundry_StandAdd(a, h, rest)
+local ty = Utility_DoesActorExist(a) and Actor_GetType(a)
+if ty and not tFoundryNotDriven[ty] then return end          -- (a vehicle: foundry_DriveAgain)
+local ours = false
+for i, w in ipairs(tFoundryStops or {}) do if w.a == a then ours = true end end
+if not ours then return end
+tFoundryStand[a] = { h = h, po = tFoundryPathOf[a], cmd = tFoundryCmdOf[a], still = 0, tries = 0, wait = 3 + (rest or 0), least = 3 + (rest or 0) }
+if not bFoundryStandTick then bFoundryStandTick = true Event_RelativeTimer('foundry_StandTick', 'b', 1.0) end
+end
+-- how many looks (1 s) he has stood in a row; nil: not one to look at now
+function foundry_Standing(a, w)
+local x, y, z = Actor_GetPosition(a)
+if not x or Actor_IsDormant(a) or not foundry_OnFoot(a) then w.still = 0 w.lx = nil return nil end
+local own = w.lx and foundry_FollowDist(x, z, w.lx, w.lz)
+w.lx, w.lz = x, z
+if own and own < 0.5 then
+w.still = w.still + 1
+w.going = 0
+else
+w.still = 0
+w.going = (w.going or 0) + 1
+if w.going >= 3 then w.tries = 0 w.wait = w.least or 3 end
+end
+return w.still
+end
+function foundry_StandSaid(a, w, st)
+local s = 'standing ' .. w.still .. ' s'
+return s, ' (command status ' .. tostring(st) .. (Foundry_AiAlert and (', alert ' .. tostring(Foundry_AiAlert(a))) or '') .. ')'
+end
+function foundry_StandAgain(w)
+w.tries = w.tries + 1
+w.still = 0
+w.wait = w.wait + 2
+if w.wait > 10 and w.wait > (w.least or 3) then w.wait = 10 if (w.least or 3) > 10 then w.wait = w.least end end
+end
+function foundry_BoardStand(a, w)
+local n = foundry_Standing(a, w)
+if not n then return end
+local off = foundry_Apart(a, w.v) or 0
+local wait = w.wait
+if off < 6 and wait < 6 then wait = 6 end          -- (beside it: opening the door, or waiting for the seat)
+if n < wait then return end
+local st = w.h and Ai_CommandStatus and Ai_CommandStatus(a, w.h)
+local s, how = foundry_StandSaid(a, w, st)
+foundry_StandAgain(w)
+w.gave = w.n
+Ai_CommandClearAll(a)
+w.h = Ai_CommandQueue(a, 'Operate', w.v, w.seat, 'hiPri')
+foundry_Note('board: ' .. tostring(a) .. ' ' .. s .. ', ' .. foundry_Tenths(off) .. ' m off ' .. w.v .. how
+             .. ': told to board again (' .. w.tries .. ')' .. (w.h and '' or ': Operate REFUSED'))
+end
+function foundry_StandTick()
+local any = false
+for i, a in ipairs(foundry_Keys(tFoundryStand)) do
+local w = tFoundryStand[a]
+if bFoundryOver or not Utility_DoesActorExist(a) or not Actor_IsAlive(a) or Actor_IsSubdued(a)
+   or w.po ~= tFoundryPathOf[a] or w.cmd ~= tFoundryCmdOf[a] or not foundry_StandStep(a, w) then
+tFoundryStand[a] = nil
+else any = true end
+end
+if any and not bFoundryOver then Event_RelativeTimer('foundry_StandTick', 'b', 1.0) else bFoundryStandTick = false end
+end
+function foundry_StandStep(a, w)
+local po = w.po
+local st = w.h and Ai_CommandStatus and Ai_CommandStatus(a, w.h)
+if st == 3 then return false end                    -- (done: its own event gives "arrived:")
+local n = foundry_Standing(a, w)
+if not n or n == 0 then return true end
+local p = tFoundryPace[a]
+if p and p.kind ~= 'flee' then p = nil end
+local de = po.pend and foundry_FollowDist(w.lx, w.lz, po.pend[1], po.pend[2])
+if de and ((de < 3 and n >= 2) or (de < 6 and w.tries >= 2)) then
+if not (p and p.arrivedSaid) then
+if p then p.arrivedSaid = true end
+foundry_Note('flee: ' .. a .. ' standing at the end of ' .. po.to .. ' (' .. foundry_Tenths(de) .. ' m): arrived'
+             .. (tFoundryArriveCb[a] and ', its moment given' or ''))
+if tFoundryArriveCb[a] then Event_RelativeTimer(tFoundryArriveCb[a], 'b', 0.01) end
+end
+return false
+end
+if n < w.wait then return true end
+local s, how = foundry_StandSaid(a, w, st)
+local k, nn, past = foundry_FleeNode(a, po)
+foundry_StandAgain(w)
+Ai_CommandClearAll(a)
+local h = Ai_Command(a, 'PathMove', po.to, po.speed * (p and p.f or 1), po.mode, 'closestnode', po.pri)
+if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
+w.h = h
+foundry_Note('flee: ' .. a .. ' ' .. s .. ' on ' .. po.to .. how .. ': path given again (' .. w.tries .. ')'
+             .. (k and (', nearest node ' .. k .. ' of ' .. nn .. (past and ', behind him' or ', ahead')) or '')
+             .. (de and (', ' .. foundry_Tenths(de) .. ' m from its end') or '') .. (h and '' or ': PathMove REFUSED'))
+return true
 end
 function foundry_PathOf(a, o)
 tFoundryPathOf[a] = { to = o.to, speed = tonumber(o.speed) or 1, mode = o.pargs[1] or 'oneway', pri = o.pargs[3], pts = o.pts, pend = o.pend }
@@ -8658,6 +8785,7 @@ local h = Ai_Command(a, 'PathMove', po.to, new, po.mode, 'closestnode', po.pri)
 -- never boarded): his arrival watched on the new one, as his drive watch
 if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
 if h and tFoundryDrives[a] then tFoundryDrives[a].h = h end
+if h and tFoundryStand[a] then tFoundryStand[a].h = h end
 p.told = 10
 end
 if p.told >= 10 then

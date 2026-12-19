@@ -245,7 +245,11 @@ class _Interp(Interpreter):
         if name in ("Ai_CommandQueue", "Ai_Command"):   # 0.438: a command's handle (Event_AiCommandStatus waits on it); 0.590 Ai_Command too
             self.game.seq += 1
             self.game.cmd_time[self.game.seq] = self.game.time
+            if self.game.RUN_PATHS:
+                self.game.run_order(args, self.game.seq)
             return (self.game.seq,)
+        if name == "Ai_CommandClearAll" and args and self.game.RUN_PATHS:
+            self.game.runs.pop(_s(args[0]), None)
 
         return super().stub(name, args)
 
@@ -260,6 +264,7 @@ class ContractGame(Game):
         self.ai_default = {}
         # 0.578: the drive model (FOLLOW_DRIVE)
         self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, {}, {}, {}
+        self.runs, self.run_drops, self.runs_stuck = {}, {}, []      # 0.602: the runner model (RUN_PATHS)
         self.drive_goal = {}        # 0.592: where each MoveToActor was aimed when given (DRIVE_SNAPSHOT)
         self.drive_nearest, self.drive_turned, self.drive_ring = {}, {}, {}
         # 0.580: the air model (AIR_FLY)
@@ -729,6 +734,11 @@ class ContractGame(Game):
         # 0.591 "must_arrive": its path drive done (status 3) 6 s after it was
         # given (2 before); any other command's status isn't known (nil)
         def command_status(a=None, h=None, *_):
+            if G.RUN_PATHS and _s(a) in G.runs:      # 0.602: the runner model: 2 running, 3 there; a dropped one: none
+                r = G.runs[_s(a)]
+                return (r["status"],) if r["h"] == h and r["status"] else ()
+            if not G.RUN_PATHS and _s(a) in _standers(G):
+                return (3,)                          # (as its event: a path's end comes at once)
             t0 = G.cmd_time.get(h)
             if t0 is None or _s(a) not in _must_arrive(G):
                 return ()
@@ -836,6 +846,9 @@ class ContractGame(Game):
             # weren't loaded): its drop falls back to MoveToActor
             if self.STALL_DROPS and self.is_vehicle(_s(who)):
                 return None
+            if self.RUN_PATHS and _s(who) in _standers(self):    # 0.602: the runner model says when
+                r = self.runs.get(_s(who))
+                return (who,) if r and r["status"] == 3 and len(a) > 1 and r["h"] == a[1] else None
             # 0.580: an aircraft's never does (Air Superiority's helicopters, PathMove
             # at command status 2 at the path's end): it arrives by distance there
             if self.is_aircraft(_s(who)):
@@ -857,7 +870,7 @@ class ContractGame(Game):
         while True:
             self.fire_ready()
             due = [(e["due"], e["seq"], h) for h, e in self.events.items() if e["kind"] == "timer" and e["due"] <= end]
-            if self.FOLLOW_DRIVE or self.AIR_FLY:       # 0.578: the vehicles drive between the timers
+            if self.FOLLOW_DRIVE or self.AIR_FLY or self.RUN_PATHS:       # 0.578: the vehicles drive between the timers
                 upto = min(due)[0] if due else end
                 while self.time + self.DRIVE_STEP <= upto + 1e-9:
                     self.time += self.DRIVE_STEP
@@ -865,6 +878,8 @@ class ContractGame(Game):
                         self.drive_step(self.DRIVE_STEP)
                     if self.AIR_FLY:
                         self.air_step(self.DRIVE_STEP)
+                    if self.RUN_PATHS:
+                        self.run_step(self.DRIVE_STEP)
             if not due:
                 break
             t, _, h = min(due)
@@ -918,6 +933,83 @@ class ContractGame(Game):
             self.anchored[v] = (x, z, max(1.0, float(args[1])) if len(args) > 1 else 1.0)
         elif name == "Ai_Unanchor":
             self.anchored.pop(v, None)
+
+    # 0.602, for the standing rehearsal: whoever an escapes fail or a verify
+    # names runs his oneway path (4 m/s, from its nearest node), and loses his
+    # command once half way along it (a big mod's target, who ducked from an
+    # airstrike and then stood there), and his board order once too.
+    RUN_PATHS = False
+    RUN_DROPS = 1                 # (how many times each loses it)
+    RUN_SPEED = 4.0
+
+    def drop_run(self, who, what):
+        """False when this one is dropped (each kind RUN_DROPS times)."""
+        n = self.run_drops.get((who, what), 0)
+        if n >= self.RUN_DROPS:
+            return True
+        self.run_drops[(who, what)] = n + 1
+        return False
+
+    def run_order(self, args, h):
+        args = list(args)
+        who = _s(args[0]) if args else None
+        if who not in _standers(self) or len(args) < 3 or (_s(args[1]) or "").lower() != "pathmove":
+            return
+        for o in _items(_tbl(self.mission_globals().get("tFoundryOrders")) or LuaTable()):
+            if isinstance(o, LuaTable) and _s(o.get("act")) == "path" and truthy(o.get("oneway")) \
+                    and _s(o.get("to")) == _s(args[2]) and o.get("pts") is not None:
+                f = [float(v) for v in _items(o.get("pts"))]
+                pts = list(zip(f[::2], f[1::2]))
+                x, y, z = self.where(who)
+                if who not in self.positions and who.lower() not in getattr(self.world, "placed", {}):
+                    x, z = pts[0]
+                    self.positions[who] = (x, y, z)
+                i = min(range(len(pts)), key=lambda k: (pts[k][0] - x) ** 2 + (pts[k][1] - z) ** 2)
+                self.runs[who] = {"h": h, "to": _s(args[2]), "pts": pts, "i": i, "status": 2}
+                return
+
+    def run_step(self, dt):
+        for who, r in list(self.runs.items()):
+            if r["status"] != 2 or who in self.dead or who in self.removed or who in self.subdued or who in self.riding:
+                continue
+            x, y, z = self.where(who)
+            tx, tz = r["pts"][r["i"]]
+            d = ((tx - x) ** 2 + (tz - z) ** 2) ** 0.5
+            step = self.RUN_SPEED * dt
+            if d > step:
+                self.positions[who] = (x + (tx - x) / d * step, y, z + (tz - z) / d * step)
+                continue
+            self.positions[who] = (tx, y, tz)
+            if r["i"] + 1 >= len(r["pts"]):
+                r["status"] = 3
+            elif r["i"] + 1 >= len(r["pts"]) / 2 and not self.drop_run(who, r["to"]):
+                r["status"] = None
+                self.notes.append(f"[sim] {who} ducks at node {r['i'] + 1} of {len(r['pts'])} of {r['to']}: his path order is dropped")
+            else:
+                r["i"] += 1
+
+    def distance_to(self, who, p):
+        x, _, z = self.where(who)
+        return ((x - p[0]) ** 2 + (z - p[1]) ** 2) ** 0.5
+
+    def runs_left(self, live):
+        """The runners not yet where they were sent, and why."""
+        out = []
+        for who in live:
+            r = self.runs.get(who)
+            if r and (self.distance_to(who, r["pts"][-1]) < 6.0 or _s((_tbl(self.mission_globals().get("tFoundryCmdOf"))
+                                                                      or LuaTable()).get(who)) != f"path {r['to']}"):
+                r = None                         # (there, by distance, or told something else since)
+            if r and r["status"] != 3 and who not in self.riding:
+                out.append((who, f"on {r['to']}"))
+            elif who in self.riding:
+                continue
+            else:
+                w = _tbl(_tbl(self.mission_globals().get("tFoundryBoardWatch")) or LuaTable())
+                w = _tbl(w.get(who)) if w else None
+                if w and w.get("newer") is None:
+                    out.append((who, f"on his way to board {_s(w.get('v'))}"))
+        return out
 
     def drive_step(self, dt):
         import math
@@ -1232,6 +1324,9 @@ class ContractGame(Game):
             v = _s(args[2])
             if who in self.no_board:
                 return
+            if self.RUN_PATHS and who in _standers(self) and not self.drop_run(who, "board"):
+                self.notes.append(f"[sim] {who} ducks on his way to {v}: his board order is dropped")
+                return
             at(self.AI_MOVE_SECONDS, lambda: self.seat_as(who, v, "driver"))
         elif cmd == "operate" and len(args) > 3 and _s(args[3]).lower() == "passenger":
             v = _s(args[2])
@@ -1366,6 +1461,16 @@ def _act(g, o):
             if not [t for t in live if t in _must_arrive(g) and not _arrived(g, t)]:
                 break
             g.advance(1.0)
+        if g.RUN_PATHS:
+            # 0.602: each runner gets where he's sent first, then into his vehicle (2 minutes at most, of his path's own length more)
+            for _ in range(120 + int(sum(_path_len(r["pts"]) for r in g.runs.values()) / g.RUN_SPEED)):
+                if not g.runs_left(live):
+                    g.advance(2.0)               # (his next order, if one waits on it)
+                    if not g.runs_left(live):
+                        break
+                g.advance(1.0)
+            g.runs_stuck += [f"rehearsal (a runner ducks and loses his order): {w} never got there: standing {what}"
+                             for w, what in g.runs_left(live)]
         for t in live:
             g.kill(t)
             if kind == "verify":
@@ -1996,6 +2101,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
                      + (", ".join(str(a[0]) for n, a in g.calls if n == "Mail_Post") or "none")
                      + "; unlocked " + (", ".join(str(a[0]) for n, a in g.calls if n == "Shop_UnlockItem") or "none")
                      + "; level " + str(g.level))
+    rep.problems += _standing_run(cid, mg, scripts, world, retail, rows)
     # each fail condition on a run of its own
     for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
@@ -2075,6 +2181,37 @@ def _civilian_followers(mg, world):
                                f"model {got[1] or '?'}): it panics under fire (runs in circles, or home) instead of "
                                f"running its path; give it \"set\": {{\"aiType\": \"general\"}}")
     return out
+
+
+def _path_len(pts):
+    return sum(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for a, b in zip(pts, pts[1:]))
+
+
+def _standers(g):
+    """0.602: who the standing watch looks at: escapes and verify targets."""
+    if g.mission is None:
+        return set()
+    return {_s(w.get("a")) for w in _items(_tbl(g.mission_globals().get("tFoundryStops")) or LuaTable())
+            if isinstance(w, LuaTable)} - {v for v in getattr(g.world, "vehicles", {})}
+
+
+def _standing_run(cid, mg, scripts, world, retail, rows):
+    """0.602: a contract with someone it names (escapes, verify) sent down a
+    oneway path, played again with each losing his command half way, and his
+    board order once: he must still get there, and aboard."""
+    named = {_s(w.get("a")) for w in _items(_tbl(mg.get("tFoundryStops")) or LuaTable()) if isinstance(w, LuaTable)}
+    runs = [o for o in _items(_tbl(mg.get("tFoundryOrders")) or LuaTable())
+            if isinstance(o, LuaTable) and _s(o.get("act")) == "path" and truthy(o.get("oneway")) and o.get("pts") is not None
+            and named & ({_s(t) for t in _items(o.get("members"))} - set(getattr(world, "vehicles", {})))]
+    if not runs:
+        return []
+    g = _new_game(scripts, world, retail)
+    g.RUN_PATHS = True
+    if start(g, cid, rows):
+        return []                   # (the plain run says why)
+    g.advance(5.0)
+    play(g)
+    return g.runs_stuck
 
 
 def _must_arrive(g, mg=None):
