@@ -4565,6 +4565,7 @@ function foundry_Fail(sReason)
 if bFoundryOver then return end
 bFoundryOver = true
 foundry_Note('FAILED: ' .. tostring(sReason))
+foundry_CardsFlush('the contract failed')
 if foundry_PostReleaseAll then foundry_PostReleaseAll('the contract failed') end
 foundry_StopTimer()
 if bFoundryMusic then foundry_NormalMusic() end
@@ -6637,13 +6638,93 @@ Utility_LoadUtilityScript('foundry_deck')
 if foundry_DeckMeter then foundry_DeckMeter(o.suit) end
 end
 foundry_Note('card ' .. key .. ' ' .. state)
-iFoundryCardPay = o.cardpay
-if iFoundryCardPay and not bKilled then iFoundryCardPay = iFoundryCardPay * 2 end
-Desktop_BeginVerify('foundry_CardPay', o.suit, o.rank, state, FALSE)
+local pay = o.cardpay or 0
+if not bKilled then pay = pay * 2 end
+table.insert(tFoundryCards, {{ name = o.suit .. o.rank, suit = o.suit, rank = o.rank, state = state, pay = pay }})
+if table.getn(tFoundryCards) == 1 then foundry_CardShow()
+else foundry_Note('verify screen: ' .. o.suit .. o.rank .. ' waits for ' .. tFoundryCards[1].name .. "'s") end
 end
-function foundry_CardPay()
-if iFoundryCardPay and iFoundryCardPay > 0 then Player_AdjustMoney(iFoundryCardPay) end
-iFoundryCardPay = nil
+-- 0.603 (the big mod: a contract ending on a card showed no verify screen and paid no
+-- bounty). The verify, win and lose screens are one screen in the game with one
+-- callback (0x42AB68: its kind at +0x14, the function's name at +0x2C). It
+-- fades in for about 4 s, the game slowing to a stop, and only then shows; any
+-- of them begun in the fade takes it over, and the callback with it. So one
+-- card at a time, and the contract's end waits for the last (foundry_Finish),
+-- then 2 s for its bounty to be seen. The bounty is paid as the screen closes,
+-- or else by whatever ended it, once: the entry leaves the list as it's paid.
+-- The game's clock, which script timers run on, stands still while the screen
+-- is up, so 8 s of it without the callback means the screen is gone.
+tFoundryCards = {{}}        -- cards verified and not paid yet, the first one's screen up
+iFoundryCardWait = 8
+function foundry_CardShow()
+local c = tFoundryCards[1]
+if not c or c.at then return end
+c.at = Mission_GetTime()
+foundry_Note('verify screen: ' .. c.name .. ' started (' .. c.state .. ', bounty ' .. c.pay .. ')')
+if not bFoundryCardTick then bFoundryCardTick = true Event_RelativeTimer('foundry_CardTick', 'b', 1.0) end
+Desktop_BeginVerify('foundry_CardPay', c.suit, c.rank, c.state, FALSE)
+end
+function foundry_CardPay() foundry_CardEnd('closed') end
+function foundry_CardTick()
+bFoundryCardTick = false
+local c = tFoundryCards[1]
+if c and c.at and Mission_GetTime() - c.at >= iFoundryCardWait then
+foundry_CardEnd('WARNING: never reported closing')
+end
+if tFoundryCards[1] and not bFoundryCardTick then bFoundryCardTick = true Event_RelativeTimer('foundry_CardTick', 'b', 1.0) end
+end
+function foundry_CardEnd(how)
+local c = tFoundryCards[1]
+if not c or not c.at then return end
+table.remove(tFoundryCards, 1)
+foundry_CardMoney(c, how)
+-- by timers: the game clears the callback once this one returns
+if tFoundryCards[1] then Event_RelativeTimer('foundry_CardShow', 'b', 0.5)
+elseif bFoundryCardHold then Event_RelativeTimer('foundry_CardsDone', 'b', 2.0) end
+end
+function foundry_CardMoney(c, how)
+foundry_Note('verify screen: ' .. c.name .. ' ' .. how
+             .. (c.at and (' (' .. foundry_Tenths(Mission_GetTime() - c.at) .. ' s of game time after it started)') or ''))
+if c.pay > 0 then
+Player_AdjustMoney(c.pay)
+foundry_Note('bounty: ' .. c.name .. ' ' .. c.state .. ', paid ' .. c.pay)
+end
+end
+-- The contract ends another way (failed, cancelled, the player killed): every
+-- bounty still owed is paid now.
+function foundry_CardsFlush(why)
+while tFoundryCards[1] do
+foundry_CardMoney(table.remove(tFoundryCards, 1), 'cut short: ' .. why)
+end
+end
+function foundry_CardsDone()
+if not bFoundryCardHold then return end
+foundry_CardsRelease()
+foundry_EndNow()
+end
+-- While the end waits the contract is done: nothing fails it (bFoundryOver),
+-- not its faction turning hostile, and the player killed completes it at once,
+-- as retail does for both in one moment (WinLoseOrDieDecision).
+function foundry_CardsHold()
+bFoundryCardHold = true
+foundry_Note('complete: waiting for the verify screen (' .. tFoundryCards[1].name .. ')')
+fFoundryOldAttitude, fFoundryOldKilled = custom_FactionAttitudeChange, custom_HeroKilled
+function custom_FactionAttitudeChange()
+foundry_Note('the faction turned hostile while the end waits: the contract is done')
+end
+function custom_HeroKilled()
+foundry_CardsFlush('the player was killed')
+foundry_CardsDone()
+end
+end
+function foundry_CardsRelease()
+bFoundryCardHold = false
+custom_FactionAttitudeChange, custom_HeroKilled = fFoundryOldAttitude, fFoundryOldKilled
+end
+-- mission.lua calls this as the contract fails or is cancelled, before the lose screen
+function pre_MissionFailure()
+bFoundryCardHold = false
+foundry_CardsFlush('the contract ended')
 end
 
 function foundry_Arrived(playerActor, boundaryName)
@@ -6729,6 +6810,7 @@ end
 -- reload the level after, so they'd stay on the targets (the world and the
 -- radar). Every marker the objectives can have and every use prompt goes.
 function pre_MissionCleanup()
+foundry_CardsFlush('the contract closed')
 if not bFoundryCompleted then foundry_Cleanup() end
 foundry_StopTimer()
 foundry_RestoreWorld()
@@ -6865,8 +6947,16 @@ foundry_Done(u)
 end
 end
 bFoundryOver = true
-bFoundryCompleted = true
 if foundry_PostReleaseAll then foundry_PostReleaseAll('the contract is done') end
+if tFoundryCards[1] then
+foundry_StopTimer()
+foundry_CardsHold()
+else
+foundry_EndNow()
+end
+end
+function foundry_EndNow()
+bFoundryCompleted = true
 -- 0.572: each bonus that started and wasn't earned, by name (lost, or still under way)
 local sUnearned = ''
 for i, b in ipairs(tFoundryBonus) do

@@ -405,7 +405,7 @@ class MissionTests(unittest.TestCase):
         lua = missions.objectives_script("sw_mafia21", doc, lambda squad: [])
         self.assertIn("suit = 'clubs', rank = 11, cardpay = 200000", lua)
         self.assertIn("if o.rank then foundry_CardVerified(o, bKilled) end", lua)
-        self.assertIn("Desktop_BeginVerify('foundry_CardPay', o.suit, o.rank, state, FALSE)", lua)
+        self.assertIn("Desktop_BeginVerify('foundry_CardPay', c.suit, c.rank, c.state, FALSE)", lua)
         self.assertIn("Utility_WriteStringToScribbleMemory('foundry_deck_' .. m .. '_' .. key, state)", lua)
         # the suit's intel meter fills from face cards too, as retail's
         self.assertIn("if foundry_DeckMeter then foundry_DeckMeter(o.suit) end", lua)

@@ -169,7 +169,7 @@ class DeckTests(unittest.TestCase):
         self.assertNotIn("rank = 12", lua)
         # retail's verify flow and the PDA's keys
         self.assertIn("mission_ObjectiveVerify{", lua)
-        self.assertIn("Desktop_BeginVerify('foundry_DeckPay', c.suit, c.rank, state, FALSE)", lua)
+        self.assertIn("Desktop_BeginVerify('foundry_DeckPay', p.suit, p.rank, p.state, FALSE)", lua)
         self.assertIn("suit .. rank .. 'status'", lua)
         self.assertIn("'iCurrentIntel' .. suit", lua)
         # the meter as retail's: 2-10 their rank, J/Q/K 30; shown and the map's own
@@ -177,7 +177,7 @@ class DeckTests(unittest.TestCase):
         self.assertIn("if rank <= 10 then intel = intel + rank else intel = intel + 30 end", meter)
         self.assertIn("'foundry_deck_' .. m .. '_iCurrentIntel' .. suit, intel", meter)
         self.assertIn("foundry_DeckMeter(c.suit)", lua[lua.index("function foundry_DeckVerified"):])
-        self.assertIn("iFoundryDeckPay = c.bounty * 2", lua)        # alive pays double
+        self.assertIn("pay = c.bounty * 2", lua)        # alive pays double
 
     def test_others_stand_in(self):
         doc = dict(DOC, others={"name": "Unknown", "bio": "Not on this front.", "face": "deck/other.png"})
@@ -331,6 +331,8 @@ class DeckTests(unittest.TestCase):
         g["mission_RemoveObjective"] = lambda *_: []
         g["Mail_Delete"] = lambda *_: []
         g["Desktop_BeginVerify"] = lambda *a: verify.append(a[1:4]) or []
+        paid = []
+        g["Player_AdjustMoney"] = lambda n, *_: paid.append(n) or []
         it.run(lua, "deck")
         it.call("foundry_DeckArm", "newmap", "free roam")
         self.assertEqual(read, ["newmap_card_clubs02"])
@@ -347,6 +349,13 @@ class DeckTests(unittest.TestCase):
         it.call("foundry_DeckVerified", "newmap_card_clubs02", False)
         self.assertEqual(mem["clubs2status"], "captured")
         self.assertEqual(verify, [("clubs", 2, "captured")])
+        # 0.603: paid once: by its callback, or by the timer if that never comes
+        it.call("foundry_DeckPayTick")
+        self.assertEqual(paid, [])
+        for _ in range(8):
+            it.call("foundry_DeckPayTick")
+        it.call("foundry_DeckPay")
+        self.assertEqual(paid, [80000])
         self.assertIn("deck: clubs2 captured, intel clubs 2, PDA updated (clubs2status captured), bounty 80000", log)
         # armed again (a contract closed): watched afresh
         n = len(events)

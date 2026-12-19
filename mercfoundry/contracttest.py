@@ -45,6 +45,7 @@ follows or a helicopter lands; those still need the game.
 """
 
 import re
+from collections import Counter
 from pathlib import Path
 
 from . import luacheck
@@ -315,6 +316,8 @@ class ContractGame(Game):
         self.missing_cbs = set()
         self.mission_data = {}
         self.flags = set()          # post_MissionComplete, lose, win...
+        self.screen = None          # 0.603: the last verify/win/lose screen begun
+        self.screens_cut = []       # verify screens another took over
         self.notes = []             # the contract's own log (foundry_Note via Foundry_Log)
         self.started = {}           # objective name -> when the driver first saw it running
 
@@ -467,21 +470,38 @@ class ContractGame(Game):
             later(cb, float(t or 0))
             return ()
 
+        # 0.603: the game has one verify/win/lose screen with one callback: it
+        # fades in for a few seconds before it shows, and another begun in that
+        # time takes it over, the first's callback gone
+        def screen(kind, what, cb, secs):
+            old = G.screen
+            if old and old["h"] in G.events and G.events[old["h"]] is old["e"]:
+                G.events.pop(old["h"])
+                if old["kind"] == "verify":
+                    G.screens_cut.append(f"the verify screen of {old['what']} was cut off by the {kind} screen: "
+                                         f"it never shows, and its callback never comes")
+            h = float(G.next_handle)
+            later(cb, secs)
+            G.screen = {"kind": kind, "what": what, "h": h, "e": G.events.get(h)}
+
         def win(cb=None, *a):
             rec("Desktop_BeginWinSequence", cb)
             G.flags.add("win")
-            later(cb, 1.0)
+            screen("win", "the contract", cb, 1.0)
             return ()
 
         def lose(no=None, yes=None, reason=None, *a):
             rec("Desktop_BeginLoseSequence", reason)
             G.flags.add("lose")
-            later(no, 1.0)
+            screen("lose", "the contract", no, 1.0)
             return ()
 
-        def verify_screen(cb=None, *a):
-            G.flags.add("win")
-            later(cb, 1.0)
+        def verify_screen(cb=None, suit=None, rank=None, state=None, final=None, *a):
+            rec("Desktop_BeginVerify", f"{_s(suit)}{float(rank or 0):g}")
+            if truthy(final):
+                G.flags.add("win")          # (a face card mission's: the completion screen itself)
+            if not G.VERIFY_LOST:
+                screen("verify", f"{_s(suit)}{float(rank or 0):g}", cb, G.VERIFY_SECONDS)
             return ()
 
         def run_script(cb=None, name=None, *_):
@@ -1369,6 +1389,9 @@ class ContractGame(Game):
     # 0.600: the game's Utility_DoesActorExist is true for any handle, its actor gone or not. On in the
     # crew tests; off elsewhere: 0.521's guards on joined men rely on it and don't hold with it on.
     HANDLES_EXIST = False
+    VERIFY_SECONDS = 4.0          # 0.603: from a verify screen's start to its callback
+    VERIFY_LOST = False           # for tests: its callback never comes
+    TAKE_ALIVE = False            # a card is captured and flown out, not killed and photographed
     NO_SEATING = frozenset()      # 0.599, for tests: vehicles nobody can be put in
 
     def vanish(self, who):
@@ -1471,6 +1494,13 @@ def _act(g, o):
                 g.advance(1.0)
             g.runs_stuck += [f"rehearsal (a runner ducks and loses his order): {w} never got there: standing {what}"
                              for w, what in g.runs_left(live)]
+        if kind == "verify" and g.TAKE_ALIVE and o.get("rank") is not None:
+            for t in live:
+                g.subdued.add(t)
+            g.advance(1.0)
+            for t in live:
+                g.captured.add(t)
+            return
         for t in live:
             g.kill(t)
             if kind == "verify":
@@ -2102,6 +2132,8 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
                      + "; unlocked " + (", ".join(str(a[0]) for n, a in g.calls if n == "Shop_UnlockItem") or "none")
                      + "; level " + str(g.level))
     rep.problems += _standing_run(cid, mg, scripts, world, retail, rows)
+    rep.problems += _card_problems(g, mg)
+    rep.problems += _alive_run(cid, mg, scripts, world, retail, rows)
     # each fail condition on a run of its own
     for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
@@ -2193,6 +2225,50 @@ def _standers(g):
         return set()
     return {_s(w.get("a")) for w in _items(_tbl(g.mission_globals().get("tFoundryStops")) or LuaTable())
             if isinstance(w, LuaTable)} - {v for v in getattr(g.world, "vehicles", {})}
+
+
+def _card_problems(g, mg, alive=False):
+    """0.603: every Deck card a contract verified: its screen not taken over, and
+    its bounty (double alive) paid exactly once, before the completion screen."""
+    if "post_MissionComplete" not in g.flags:
+        return []
+    due = Counter()
+    for name in ("tFoundryObjectives", "tFoundryBonus"):
+        for o in _items(_tbl(mg.get(name)) or LuaTable()):
+            if isinstance(o, LuaTable) and o.get("rank") is not None and truthy(o.get("done")):
+                n = float(o.get("cardpay") or 0) * (2 if alive else 1)
+                if n > 0:
+                    due[n] += int(float(o.get("down") or 0))
+    out = list(g.screens_cut)
+    paid = Counter()
+    for n, a in g.calls:
+        if n == "Desktop_BeginWinSequence":
+            break
+        if n == "Player_AdjustMoney":
+            paid[a[0]] += 1
+    out += [f"a Deck card's bounty of {n:,.0f} was paid {paid[n]} times before the completion screen, not {want}"
+            for n, want in due.items() if paid[n] != want]
+    return out
+
+
+def _alive_run(cid, mg, scripts, world, retail, rows):
+    """0.603: a contract with a Deck card, played again with him taken alive and
+    flown out (the plain run kills and photographs him)."""
+    if not any(isinstance(o, LuaTable) and o.get("rank") is not None
+               for t in ("tFoundryObjectives", "tFoundryBonus") for o in _items(_tbl(mg.get(t)) or LuaTable())):
+        return []
+    g = _new_game(scripts, world, retail)
+    g.TAKE_ALIVE = True
+    if start(g, cid, rows):
+        return []                   # (the plain run says why)
+    g.advance(5.0)
+    mine = dict(g.mission_globals()) if g.mission else {}
+    stalled = play(g)
+    if stalled or "lose" in g.flags:
+        return [f"with its Deck card taken alive: {'stalled at ' + stalled if stalled else 'failed on its own'}; "
+                f"last steps: {' | '.join(n.split(': ', 1)[-1] for n in g.notes[-3:])}"]
+    g.advance(10.0)
+    return [f"with its Deck card taken alive: {p}" for p in _card_problems(g, mine, True)]
 
 
 def _standing_run(cid, mg, scripts, world, retail, rows):

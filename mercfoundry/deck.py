@@ -782,12 +782,36 @@ end
 if c.mail then Mail_Delete(c.mail) end
 -- a contract the meter unlocks (an ace's placed giver) is offered now
 if foundry_SetupContracts then foundry_SetupContracts() end
-iFoundryDeckPay = c.bounty
-if not bDead then iFoundryDeckPay = c.bounty * 2 end
-Desktop_BeginVerify('foundry_DeckPay', c.suit, c.rank, state, FALSE)
+local pay = c.bounty
+if not bDead then pay = c.bounty * 2 end
+table.insert(tFoundryDeckPays, {{ suit = c.suit, rank = c.rank, state = state, pay = pay }})
+if table.getn(tFoundryDeckPays) == 1 then foundry_DeckShow() end
+end
+-- 0.603: one screen at a time, each bounty paid once: as its screen closes, or
+-- 8 s of game time after it began if another screen (a contract completing)
+-- took its place and its callback. The game's clock stands still while it's up.
+tFoundryDeckPays = {{}}
+function foundry_DeckShow()
+local p = tFoundryDeckPays[1]
+if not p or p.due then return end
+p.due = 8
+Event_RelativeTimer('foundry_DeckPayTick', 'b', 1.0)
+Desktop_BeginVerify('foundry_DeckPay', p.suit, p.rank, p.state, FALSE)
+end
+function foundry_DeckPayTick()
+local p = tFoundryDeckPays[1]
+if not p or not p.due then return end
+p.due = p.due - 1
+if p.due > 0 then Event_RelativeTimer('foundry_DeckPayTick', 'b', 1.0) return end
+if Foundry_Log then Foundry_Log('deck: WARNING: the verify screen of ' .. p.suit .. p.rank .. ' never reported closing; paid now') end
+foundry_DeckPay()
 end
 function foundry_DeckPay()
-if iFoundryDeckPay then Player_AdjustMoney(iFoundryDeckPay) end
-iFoundryDeckPay = nil
+local p = tFoundryDeckPays[1]
+if not p or not p.due then return end
+table.remove(tFoundryDeckPays, 1)
+Player_AdjustMoney(p.pay)
+if Foundry_Log then Foundry_Log('deck: ' .. p.suit .. p.rank .. ' bounty paid ' .. p.pay) end
+if tFoundryDeckPays[1] then Event_RelativeTimer('foundry_DeckShow', 'b', 0.5) end
 end
 """

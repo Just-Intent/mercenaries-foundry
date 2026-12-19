@@ -49,7 +49,16 @@ end
 end
 function verb_Down(a) local t = tVerb[a] t.callbackFunc(a, true, t.objectiveName) end
 """,
-    "mission_objective": "", "mission_objectiveverify": "",
+    "mission_objective": "", "mission_objectiveverify": """
+tVerify = {}
+function mission_ObjectiveVerify(t)
+tVerify[t.actorName] = t
+Event_ActorVerified('verify_Dead', 'b', t.actorName)
+Event_ActorCaptured('verify_Taken', 'b', t.actorName)
+end
+function verify_Dead(a) tVerify[a].callbackFunc(a, true) end
+function verify_Taken(a) tVerify[a].callbackFunc(a, false) end
+""",
     "util_misc": """
 function util_ObjMsgPrint(t) end
 function util_MissionAssetNumToMissionSeqNum(q, f, n) return n end
@@ -3004,6 +3013,100 @@ class RetailMechanicsTests(unittest.TestCase):
         del world.emails["help_support"]                     # a mail the build doesn't have is caught
         rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
         self.assertTrue(any("help_support" in p for p in rep.problems), rep.problems)
+
+
+
+CARD_DOC = {"objectives": [{"type": "verify", "text": "Verify him", "targets": ["doc"], "blip": "clubs",
+                            "card": "2", "suit": "clubs", "bounty": 25000}]}
+
+
+class CardScreen(unittest.TestCase):
+    """0.603: a contract that ends on a Deck card waits for the verify screen and its bounty."""
+
+    def game(self, doc=CARD_DOC, alter=lambda s: s, **kw):
+        scripts, world = build(doc)
+        scripts[name_hash("sw_sk30")] = alter(scripts[name_hash("sw_sk30")])
+        r = retail(scripts)
+        g = type("Game", (ct.ContractGame,), kw)(scripts, with_markers(scripts, world), r["called"], r["defined"])
+        self.assertIsNone(ct.start(g, "sw_sk30", {}))
+        g.advance(5.0)
+        return g, dict(g.mission_globals())
+
+    def order(self, g):
+        return [(n, None if n.endswith("Sequence") else a[0]) for n, a in g.calls
+                if n in ("Desktop_BeginVerify", "Player_AdjustMoney", "Desktop_BeginWinSequence", "Desktop_BeginLoseSequence")]
+
+    def test_screen_then_bounty_then_complete(self):
+        for alive, pays in ((False, 25000.0), (True, 50000.0)):
+            g, mg = self.game(TAKE_ALIVE=alive)
+            self.assertIsNone(ct.play(g))
+            self.assertEqual(self.order(g), [("Desktop_BeginVerify", "clubs2"), ("Player_AdjustMoney", pays),
+                                             ("Desktop_BeginWinSequence", None), ("Player_AdjustMoney", 5000.0)])
+            self.assertEqual(ct._card_problems(g, mg, alive), [])
+            notes = [n for n in g.notes if re.search("verify screen: |bounty: |COMPLETE", n)]
+            for n, want in zip(notes, ("started", "closed", "paid", "COMPLETE"), strict=True):
+                self.assertIn(want, n)
+
+    def test_the_old_way_is_caught(self):
+        g, mg = self.game(alter=lambda s: s.replace("if tFoundryCards[1] then\nfoundry_StopTimer()", "if nil then\n", 1))
+        ct.play(g)
+        bad = ct._card_problems(g, mg)
+        self.assertTrue(any("cut off by the win screen" in b for b in bad), bad)
+        self.assertTrue(any("0 times before the completion screen, not 1" in b for b in bad), bad)
+
+    def test_no_callback_pays_once_and_completes(self):
+        g, mg = self.game(VERIFY_LOST=True)
+        self.assertIsNone(ct.play(g))
+        self.assertEqual(ct._card_problems(g, mg), [])
+        self.assertTrue(any("never reported closing" in n for n in g.notes))
+
+    def test_two_cards_one_after_the_other(self):
+        doc = {"objectives": [dict(CARD_DOC["objectives"][0], targets=["doc", "tank1"])]}
+        g, mg = self.game(doc)
+        self.assertIsNone(ct.play(g))
+        self.assertEqual(ct._card_problems(g, mg), [])
+        self.assertEqual([n for n, _ in self.order(g)], ["Desktop_BeginVerify", "Player_AdjustMoney"] * 2
+                         + ["Desktop_BeginWinSequence", "Player_AdjustMoney"])
+
+    def up(self, **kw):
+        g, mg = self.game(**kw)
+        g.kill("doc")
+        g.verified.add("doc")
+        g.advance(1.0)
+        self.assertEqual(self.order(g), [("Desktop_BeginVerify", "clubs2")])
+        return g, mg
+
+    def test_cancelled_or_failed_while_it_is_up_pays_once(self):
+        # cancelled: mission.lua calls pre_MissionFailure, then the lose screen
+        g, mg = self.up()
+        g.invoke(g.mission, "pre_MissionFailure")
+        g.invoke(g.mission, "mission_MissionFailure")
+        g.advance(20.0)
+        self.assertEqual(self.order(g), [("Desktop_BeginVerify", "clubs2"), ("Player_AdjustMoney", 25000.0),
+                                         ("Desktop_BeginLoseSequence", None)])
+        # with more to do yet, a fail condition
+        doc = dict(CARD_DOC, objectives=CARD_DOC["objectives"] + [{"type": "goto", "text": "Go", "zone": "lz"}])
+        g, mg = self.up(doc=doc)
+        g.invoke(g.mission, "foundry_Fail", "x")
+        g.advance(20.0)
+        self.assertEqual(self.order(g), [("Desktop_BeginVerify", "clubs2"), ("Player_AdjustMoney", 25000.0),
+                                         ("Desktop_BeginLoseSequence", None)])
+
+    def test_nothing_fails_it_while_the_end_waits(self):
+        g, mg = self.up()
+        g.invoke(g.mission, "foundry_Fail", "x")
+        g.invoke(g.mission, "custom_FactionAttitudeChange")
+        g.advance(20.0)
+        self.assertIn("post_MissionComplete", g.flags)
+        self.assertNotIn("lose", g.flags)
+        # the player killed: it completes at once, paid
+        g, mg = self.up()
+        g.invoke(g.mission, "custom_HeroKilled")
+        self.assertEqual(self.order(g)[:3], [("Desktop_BeginVerify", "clubs2"), ("Player_AdjustMoney", 25000.0),
+                                             ("Desktop_BeginWinSequence", None)])
+        g.advance(20.0)
+        self.assertEqual(sum(n == "Desktop_BeginWinSequence" for n, _ in self.order(g)), 1)
+        self.assertIn("post_MissionComplete", g.flags)
 
 
 if __name__ == "__main__":
