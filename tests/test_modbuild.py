@@ -82,6 +82,39 @@ class ModBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 modbuild.build(self.project, self.data, self.out)
 
+    def test_new_vehicle_keeps_what_bullets_hit(self):
+        # 0.598: on a vehicle base the new model's boxes, fitted or its own,
+        # take the base's kinds: a body (9) and a hull (6), or one body of 15
+        from mercfoundry import collision, gltf
+        from tests.test_gltf_model import write_glb
+        bare = model.without_collision(self.sr)
+        joint = model.decode(self.mr, self.sr).joints[0].name
+        box = [((0, 1, 0), (1, 1, 1))]
+        two = collision.split_vehicle_boxes(collision.new_block(9, name_hash(joint), box))
+        one = collision.new_block(15, name_hash(joint), box)
+        build(self.data / "streamed.dsk", [
+            (name_hash(n), kind, body) for n, block in (("x_veh_heli", two), ("x_veh_lorry", one), ("x_barrel", one))
+            for kind, body in ((model.MODEL, model.renamed(self.mr, n)),
+                               (model.SEGMENTS, collision.segments_with_block(bare, block)))])
+        doc, binary = gltf.read(gltf.export(model.decode(self.mr, self.sr)))
+        for n in doc["nodes"]:
+            if "mesh" in n:
+                n["name"] = "new_" + n["name"]
+        want = {"x_veh_heli": [9, 6], "x_veh_lorry": [15], "x_barrel": [7]}
+        for base in want:
+            for how in ({}, {"collision": "boxes", "boxes": [[0, 0, 0, 2, 2, 2]]}):
+                name = f"{base}_{'own' if how else 'fitted'}"
+                write_glb(self.project / "models" / f"{name}.glb", doc, binary)
+                self.write(f"models/{name}.new.json", json.dumps({"base": base, **how}))
+        modbuild.build(self.project, self.data, self.out)
+        recs = self.records("streamed.dsk")
+        for base, materials in want.items():
+            for how in ("fitted", "own"):
+                key = name_hash(f"{base}_{how}")
+                shapes = model.decode(recs[(key, model.MODEL)], recs[(key, model.SEGMENTS)]).collision
+                self.assertEqual([s.material for s in shapes], materials, f"{base} {how}")
+                self.assertTrue(all(b.material == s.material for s in shapes for b in s.boxes))
+
     def test_new_model_keeps_unedited_pieces(self):
         # a file with the base's pieces as exported (p<n> names, untouched, as
         # a reskinned character's): they stay, drawn at every level of detail

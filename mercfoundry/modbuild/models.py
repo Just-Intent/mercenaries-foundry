@@ -161,7 +161,10 @@ def _new_models(data, folder, result):
         if dropped_shadow:
             mr = model.without_shadow(mr)
         base_sr = data.archive(a).read(recs[model.SEGMENTS])
-        vehicle = collision.is_vehicle_collision(model.decode(data.archive(a).read(recs[model.MODEL]), base_sr).collision)
+        base_shapes = model.decode(data.archive(a).read(recs[model.MODEL]), base_sr).collision
+        vehicle = collision.is_vehicle_collision(base_shapes)
+        # 0.598: a lorry or a wreck whose one body (15) does both jobs
+        one_body = "_veh_" in base.lower() and bool(base_shapes) and all(sh.material == 15 for sh in base_shapes)
         sr = model.without_collision(base_sr)
         # none of the base's pieces stay: the file's pieces are all new
         empty = model.decode(mr, sr)
@@ -198,7 +201,8 @@ def _new_models(data, folder, result):
         if spec_doc.get("collision") == "boxes":
             # 0.510: the modder's own boxes (Gaza's L-shaped houses: one fitted
             # box per piece filled the cut-out corner; a mesh was too big)
-            block, nboxes = _boxes_collision(nm, ns, spec_doc.get("boxes"), where)
+            block, nboxes = _boxes_collision(nm, ns, spec_doc.get("boxes"), where,
+                                             base_shapes if vehicle or one_body else ())
             ns = collision.segments_with_block(ns, block)
         elif spec_doc.get("collision") == "mesh":
             # a triangle mesh of the coarsest level of detail's pieces (rocks,
@@ -229,6 +233,8 @@ def _new_models(data, folder, result):
             # a vehicle's boxes as its two bodies: one shape alone becomes the
             # driving body and bullets pass through (collision.VEHICLE_BODY)
             ns = collision.split_segments_vehicle_boxes(ns)
+        elif one_body and report.collision_boxes and len(model.decode(nm, ns).collision) == 1:
+            ns = collision.set_segments_flags(ns, {0: 15})
         nm, moved = _move_joints(nm, ns, spec_doc, where)
         result.warnings += [f"model {name}: {w}" for w in rotor_warnings(model.decode(nm, ns))]
         data.new("streamed.dsk", key, model.MODEL, nm)
@@ -392,7 +398,7 @@ def _to_root(root):
     return point, direction
 
 
-def _boxes_collision(mr, sr, boxes, where):
+def _boxes_collision(mr, sr, boxes, where, base=()):
     """0.510: a box shape on the root joint from "boxes": [[x0, y0, z0, x1, y1,
     z1(, yaw(, pitch))], ...], corners in the .glb's own coordinates (as its
     vertices; the import's half turn, x and z negated, applied here too), yaw
@@ -400,7 +406,12 @@ def _boxes_collision(mr, sr, boxes, where):
     about the box's own x axis after the yaw, positive lifting its +z end (a
     walk-in landmark's stair ramp). The material is the one "fitted"
     picks (the model's collision's most used; 7 without any). Returns
-    (block, how many)."""
+    (block, how many).
+
+    0.598: base, the base model's own shapes (taken off before this runs). On
+    a moving vehicle's two, the boxes are written twice, as its body (9) and
+    as the hull bullets hit (6): one shape of 7 becomes a body bullets pass
+    through (collision.VEHICLE_BODY). On a wreck's one shape of 15, they are 15."""
     import math
     from .. import collision
     if not isinstance(boxes, list) or not boxes:
@@ -412,6 +423,8 @@ def _boxes_collision(mr, sr, boxes, where):
     m = model.decode(mr, sr)
     materials = [sh.material for sh in m.collision]
     material = 9 if 6 in materials else (max(set(materials), key=materials.count) if materials else 7)
+    if base and all(sh.material == 15 for sh in base):
+        material = 15
     point, direction = _to_root(m.joints[0])
     out = []
     for k, b in enumerate(boxes, 1):
@@ -440,6 +453,8 @@ def _boxes_collision(mr, sr, boxes, where):
             rows += list(direction((-ax[0], ax[1], -ax[2])))
         out.append((point((-centre[0], centre[1], -centre[2])), half, tuple(rows)))
     joint = name_hash(m.joints[0].name)
+    if collision.is_vehicle_collision(base):
+        return collision.split_vehicle_boxes(collision.new_block(collision.VEHICLE_BODY, joint, out)), len(out)
     # as retail: up to 24 boxes plain, more with a search tree (kind 3, CMOP)
     if len(out) >= collision.TREE_FROM:
         return collision.new_tree_block(material, joint, out), len(out)

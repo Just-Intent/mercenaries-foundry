@@ -106,6 +106,32 @@ class CollisionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _boxes_collision(mr, sr, bad, "models/house.new.json")
 
+    def test_own_boxes_on_a_vehicle(self):
+        # 0.598: on a vehicle's two shapes (a hull of 6, a body of 9) the boxes
+        # are written as both, else bullets pass through; on a wreck's 15, as 15
+        from mercfoundry.modbuild.models import _boxes_collision
+        mr = model_record("heli", [joint("root", (0, 0, 0, 1), (0, 0, 0), "")])
+        sr = segments_record([segm(QUAD, [0, 1, 2, 3], "root")])       # the base's collision is off by now
+        boxes = [[0, 0, 0, 2, 3, 4], [-1, 0, -1, 1, 2, 3, 90]]
+
+        def base(*materials):
+            return [collision.parse(collision.new_block(m, name_hash("root"), [((0, 1, 0), (1, 2, 3))]))[0]
+                    for m in materials]
+        for shapes in (base(6, 9), base(9, 6)):
+            block, n = _boxes_collision(mr, sr, boxes, "m", shapes)
+            self.assertEqual(n, 2)
+            body, hull = collision.parse(block)
+            self.assertEqual((body.material, hull.material, len(body.boxes), len(hull.boxes)), (9, 6, 2, 2))
+            self.assertEqual({b.material for b in hull.boxes}, {6})
+            self.assertEqual([b.corners() for b in body.boxes], [b.corners() for b in hull.boxes])
+            self.assertEqual(body.joint, hull.joint)
+        many = [[k * 3, 0, 0, k * 3 + 2, 1, 1] for k in range(30)]     # no tree: two plain shapes, as "fitted" makes
+        block, _ = _boxes_collision(mr, sr, many, "m", base(6, 9))
+        self.assertEqual([(s.kind, len(s.boxes)) for s in collision.parse(block)], [(2, 30), (2, 30)])
+        for shapes, want in ((base(15), 15), (base(7), 7), (base(11), 7), ((), 7)):
+            (shape,) = collision.parse(_boxes_collision(mr, sr, boxes, "m", shapes)[0])
+            self.assertEqual(shape.material, want)
+
     def test_own_boxes_pitch(self):
         # 0.512: an 8th number pitches a box about its own x, + lifting its
         # +z end (a stair ramp); the .glb's +z is the model's -z
