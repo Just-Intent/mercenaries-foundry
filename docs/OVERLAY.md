@@ -122,6 +122,8 @@ Script commands it adds, for the Lua box or any script:
   (default 45 s) damage with no attacker within radius (default 150 m) of x, z
   gets no blame guess in 0x14720 (recomp_ownerless_damage, zones at 0x87BE00,
   up to 7; "strike" log lines). Cleared on each level load.
+  Since 0.604 a blast someone else set off isn't charged to the player anyway,
+  so it's needed only to make a blast nobody's whoever set it off.
 - `Foundry_MapAi(budget_ms, bodies)` (0.472): until the next level loads, the
   AI scheduler's time a frame (retail 5 ms; 0 keeps it; up to 50), through a
   float at 0x87BF08, and with bodies > 0 that many dead kept (the corpse FIFO
