@@ -367,7 +367,7 @@ class DeckTests(unittest.TestCase):
         self.assertIn("Utility_LoadUtilityScript('foundry_deck')\nfoundry_DeckEnter('newmap')\nfoundry_DeckArm('newmap')",
                       text)
         with_contacts = modbuild.map_script("newmap", {}, [], contacts=True, deck=True)
-        free = with_contacts[with_contacts.index("function foundry_newmap_FreeRoam()"):]
+        free = with_contacts[with_contacts.index("function foundry_newmap_FreeRoamNow()"):]
         self.assertIn("foundry_DeckEnter('newmap')", free.split("\nfunction ")[0])
         # 0.528: a contract's load arms the number cards too, after the mission start
         start = with_contacts[:with_contacts.index("function ")]

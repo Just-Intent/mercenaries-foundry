@@ -1620,6 +1620,37 @@ class NewMapMissionTests(unittest.TestCase):
         self.assertIn("Utility_WriteStringToScribbleMemory('SkipTo_Map', 'isle')", free)
         self.assertIn("Utility_EraseValueFromScribbleMemory('foundry_play_arc')", free)
 
+    def test_free_roam_starts_again_after_an_error(self):
+        """0.612: out of memory on the way left the map with no contracts."""
+        from mercfoundry.luarun import Interpreter
+        _, funcs = missions.map_mission_lua("isle", free_roam=["flags()"])
+        for fails, ran in ((0, 1), (1, 2), (9, 2)):
+            lua = Interpreter()
+            G, log, timers, loads = lua.globals, [], [], []
+            for n in ("Utility_ReadStringFromScribbleMemory", "Utility_WriteStringToScribbleMemory",
+                      "Utility_EraseValueFromScribbleMemory", "collectgarbage"):
+                G[n] = lambda *a: None
+            G["Foundry_Log"] = lambda t=None, *_: log.append(t)
+            G["Event_RelativeTimer"] = lambda f=None, *_: timers.append(f)
+            G["Utility_LoadUtilityScript"] = lambda n=None, *_: loads.append(n)
+            flags = []
+
+            def flag(*_):
+                if len(loads) <= fails:
+                    raise RuntimeError("not enough memory")
+                flags.append(1)
+            G["flags"] = flag
+            lua.run(funcs)
+            todo = ["foundry_isle_FreeRoam"]
+            while todo:
+                try:
+                    lua.call(todo.pop(0))
+                except RuntimeError:
+                    pass
+                todo, timers[:] = todo + timers, []
+            self.assertEqual((len(loads), len(flags)), (ran, 0 if fails == 9 else 1))
+            self.assertEqual(any("second try" in t for t in log), fails == 1)
+
 
 class HqVoicedLinesTest(unittest.TestCase):
     def test_voiced_lines_found_for_subtitles(self):

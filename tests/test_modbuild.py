@@ -1604,8 +1604,8 @@ class MapScriptTests(unittest.TestCase):
             text = modbuild.map_script("newmap_ace", doc, [], contacts=True, back=back)
             self.assertEqual(luacheck.check(text), [])
             self.assertIn("foundry_MoodsEnter('newmap', ", text)
-            free = text[text.index("function foundry_newmap_ace_FreeRoam()"):]
-            self.assertTrue(free.startswith("function foundry_newmap_ace_FreeRoam()\nif foundry_newmap_ace_Back() then return end"))
+            free = text[text.index("function foundry_newmap_ace_FreeRoamNow()"):]
+            self.assertTrue(free.startswith("function foundry_newmap_ace_FreeRoamNow()\nif foundry_newmap_ace_Back() then return end"))
             b = text[text.index("function foundry_newmap_ace_Back()"):]
             self.assertLess(b.index("local f = Utility_ReadStringFromScribbleMemory('foundry_active_faction')"),
                             b.index("foundry_ReturnFromContract()"))       # read before it's settled (and erased)

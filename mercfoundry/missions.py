@@ -12954,6 +12954,7 @@ Utility_LoadUtilityScript('foundry_contracts')
 if not foundry_ReturnFromContract then {P}Said('foundry_contracts did not load before the contract') end
 Utility_WriteStringToScribbleMemory('full_mission_id', q .. '_' .. f .. n)
 {P}Said('running ' .. q .. '_' .. f .. a)
+{P}bRoamAgain = nil
 local ok = Utility_RunLuaScript({_lua(P + 'FreeRoam')}, q .. '_' .. f .. a)
 -- (only noted: what it gives back when it works isn't known yet)
 {P}Said('ran ' .. q .. '_' .. f .. a .. ': ' .. tostring(ok))
@@ -12962,7 +12963,25 @@ end
 function foundry_MapStart()
 return Utility_ReadStringFromScribbleMemory('foundry_map_start') or 'no contract start on a new map yet'
 end
-{_back_lua(P, back) if back else ""}function {P}FreeRoam()
+-- 0.612: free roam starting is what brings the contracts and HQ flags back. An
+-- error on the way (a script out of memory, the contract's own still loaded)
+-- left a map with none of them: looked at 3 s later, and started once more.
+function {P}FreeRoam()
+{P}bRoam = nil
+if not {P}bRoamAgain then Event_RelativeTimer('{P}FreeRoamCheck', 'b', 3.0) end
+collectgarbage()
+{P}FreeRoamNow()
+{P}bRoam = true
+end
+function {P}FreeRoamCheck()
+if {P}bRoam or {P}bRoamAgain then return end
+{P}bRoamAgain = true
+{P}Said('free roam did not finish starting: once more')
+{P}FreeRoam()
+{P}Said('free roam started at the second try')
+{P}bRoamAgain = nil
+end
+{_back_lua(P, back) if back else ""}function {P}FreeRoamNow()
 {f"if {P}Back() then return end" + chr(10) if back else ""}if Utility_ReadStringFromScribbleMemory('foundry_play_arc') then
 -- back from a mission played here: this map's free roam again
 Utility_WriteStringToScribbleMemory('SkipTo_Map', {_lua(map_name)})
