@@ -726,6 +726,7 @@ class ContractGame(Game):
             "Utility_SetSporeAllowHibernation": lambda a=None, on=True, *_: (
                 (G.kept_awake.discard if truthy(on) else G.kept_awake.add)(_s(a)), ())[1],
             "Ai_EnableHornResponse": lambda a=None, on=True, *_: (rec("Ai_EnableHornResponse", _s(a), truthy(on)) or ())[:0],
+            "Foundry_Subtitle": lambda cue=None, secs=None, *_: (cue is not None and float(secs or 0) > 0,),
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
             # 0.509: as the plugin: the distance, why, the watcher's and the target's x, z

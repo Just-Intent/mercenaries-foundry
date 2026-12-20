@@ -165,7 +165,7 @@ class ContractTestTests(unittest.TestCase):
         rep = self.run_one(scripts, world)
         self.assertEqual(rep.problems, [])
         steps = " | ".join(rep.steps)
-        for s in ("foundry1 done", "radio: sw.sk30.radio.foundry1 text only, no recording", "foundry2: 2 of 2 down", "COMPLETE"):
+        for s in ("foundry1 done", "radio: sw.sk30.radio.foundry1 text only, no recording, subtitle for ", "foundry2: 2 of 2 down", "COMPLETE"):
             self.assertIn(s, steps)
         self.assertIn("paid 5,000; mails sw_sk30_initial, sw_sk30_done; unlocked template_support_x", rep.steps[-1])
 

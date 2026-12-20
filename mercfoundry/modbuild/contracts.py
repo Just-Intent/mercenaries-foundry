@@ -479,6 +479,9 @@ def _speaker_names(data, where, asset_id, on, names, result):
         _map_strings(data, on, names, where)
     else:
         _set_strings(data, names)
+        # (an unrecorded line's bank is its own: no voice of the game's has it)
+        names = {k: v for k, v in names.items() if not k.startswith("interface.subtitlename.fs")}
+    if names and on not in getattr(data, "new_maps", set()):
         result.warnings.append(f"{where}: speaker names on {on}, a game map, rename those banks' speakers "
                                f"everywhere ({', '.join(sorted(names))})")
 
@@ -603,6 +606,9 @@ def _apply_missions(data, folder, result, files=None):
             result.warnings += [f"missions/{f.name}: {w}" for w in missions.people_warnings(doc, squad_members)]
         else:
             extras_script = ""
+        # 0.610: caught here, not in a playtest
+        result.warnings += [f"missions/{f.name}: radio line {k} has no recording (a subtitle with no voice): "
+                            f"{(who + ': ') if who else ''}{text[:60]}" for k, who, text in missions.unrecorded(doc)]
         if name_hash(asset_id) not in known:
             result.warnings.append(f"missions/{f.name}: no script {asset_id} (add scripts/{asset_id}.lua)")
         if not (folder / "encounters" / f"{asset_id}.json").exists():

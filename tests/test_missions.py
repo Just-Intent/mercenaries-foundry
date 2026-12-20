@@ -188,7 +188,7 @@ class MissionTests(unittest.TestCase):
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: [])
         self.assertIn("{ when = 'start', sound = 'fio.S10START' }", lua)
         self.assertIn("{ when = 'done', after = 'foundry2', sound = 'fio.S10DONE' }", lua)
-        self.assertIn("{ when = 'zone', zone = 'hill', text = 'sw.allies11.radio.foundry3' }", lua)
+        self.assertIn("{ when = 'zone', zone = 'hill', text = 'sw.allies11.radio.foundry3', cue = 'fsnobody.sw_allies11_r3', secs = 2.5 }", lua)
         self.assertIn("Utility_LoadUtilityScript('util_banter')", lua)
         self.assertIn("banter_Add{ r.sound, prePad = 3.5, callback = foundry_RadioDone }", lua)
         self.assertIn("foundry_Radio('start')", lua)
@@ -213,6 +213,13 @@ class MissionTests(unittest.TestCase):
         self.assertEqual(strings["interface.subtitlename.par"], "Gen. Kedar :")      # the HUD's name for the bank
         self.assertEqual(strings["vo.par.KEDAR01"], "Move out.")
         self.assertEqual(strings["sw.allies11.radio.foundry2"], "[yellow]Gen. Kedar:[n] Good work.")
+        # 0.610: and as a voiced line's subtitle, the name by a bank of the speaker's own
+        cue = missions.silent_cue("sw_allies11", 2, "Gen. Kedar")
+        bank = cue.split(".")[0]
+        self.assertLess(len(bank), 16)                       # (the HUD's buffer for it)
+        self.assertEqual(strings[f"vo.{cue}"], "Good work.")
+        self.assertEqual(strings[f"interface.subtitlename.{bank}"], "Gen. Kedar :")
+        self.assertEqual(missions.silent_cue("sw_sk3", 1, "Gen. Kedar").split(".")[0], bank)
         clash = dict(doc, radio=doc["radio"] + [{"when": "start", "sound": "par.X2", "speaker": "Abu Salem", "text": "x"}])
         with self.assertRaises(ValueError):
             missions.text_plan("sw_allies11", clash, "SW_Allies11")
@@ -835,8 +842,8 @@ class MissionTests(unittest.TestCase):
                "waves": [{"when": "starts:1", "squad": "camp:Ambush", "delay": "30"}],
                "orders": [{"when": "starts:1", "squad": "camp:Ambush", "do": "attack", "delay": 32}]}
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: ["x1"])
-        self.assertIn("text = 'sw.allies11.radio.foundry1', delay = 10, cb = 'foundry_LaterR1' }", lua)
-        self.assertIn("{ when = 'end', text = 'sw.allies11.radio.foundry2' }", lua)              # no delay at the end
+        self.assertRegex(lua, r"text = 'sw.allies11.radio.foundry1', cue = '[\w.]+', secs = [\d.]+, delay = 10, cb = 'foundry_LaterR1' }")
+        self.assertRegex(lua, r"{ when = 'end', text = 'sw.allies11.radio.foundry2', cue = '[\w.]+', secs = [\d.]+ }")              # no delay at the end
         self.assertIn("layer = 'sw_allies11_w1', delay = 30, cb = 'foundry_LaterW1' }", lua)
         self.assertIn("delay = 32, cb = 'foundry_LaterO1' }", lua)
         self.assertIn("function foundry_LaterR1() local x = tFoundryRadio[1] x.due = true foundry_Say(x) end", lua)
@@ -1097,6 +1104,47 @@ class MissionTests(unittest.TestCase):
         self.assertIn("{ map = 'sw', layer = 'my_sw', check = 'my_tank_1' },", lua)
         self.assertIn("{ map = 'nw', layer = 'paths_nw', check = nil },", lua)
         self.assertIn("Utility_ReadLevelFile(l.layer)", lua)
+
+    def test_one_hq_flag_for_a_room_or_its_giver(self):
+        """0.610: an HQ whose room is done, with its ace's giver still on offer: the
+        flag moves to the giver (it was a gold dot on the minimap), one at a time,
+        and goes once nothing is on offer."""
+        from mercfoundry.luarun import Interpreter
+        room, _ = missions.contract("sw_allies20", {"map": "isle", "contact": {"interior": "allies"}}, "t", "d")
+        ace, _ = missions.contract("sw_allies21", {"map": "isle", "contact": {
+            "interior": "allies", "position": [10, 2, 30], "marker": "gold"}, "requires": ["sw_allies20"]}, "t", "d")
+        plain, _ = missions.contract("sw_allies22", {"map": "isle", "contact": {"position": [1, 2, 3]}}, "t", "d")
+        self.assertEqual((ace["blip"], ace["hqflag"], plain["blip"], plain["hqflag"]), ("hqallies", "allies", "blip", None))
+        lua = Interpreter()
+        G, flags, marks, log, memory = lua.globals, {}, {}, [], {}
+        G["TRUE"], G["FALSE"] = True, False                 # (the game's own globals)
+        G["Utility_ReadNumberFromScribbleMemory"] = lambda k=None, *_: (memory.get(k),)
+        G["Utility_GetStringById"] = lambda k=None, *_: (k,)
+        G["Utility_DoesActorExist"] = lambda a=None, *_: (True,)
+        G["Utility_GetActorAsInt"] = lambda a=None, *_: (a,)
+        G["Foundry_Log"] = lambda t=None, *_: log.append(t)
+        G["Objective_Remove"] = lambda n=None, *_: flags.pop(n, None) and None
+        G["Objective_SetTargetVector"] = lambda n, t, text, ty, blip, x, y, z, *on: flags.__setitem__(n, (blip, x, y, z, *on))
+        G["util_SetupSingleTargetActorObjective"] = lambda n, *a: marks.__setitem__(n, a[-4:])
+        lua.run(missions.contracts_script([room, ace, plain]))
+        lua.run(missions.hq_flags_lua("foundry_isle_", {"allies": [100, 5, 100]}))
+        lua.run("sFoundryOnMap = 'isle'")
+        at = lambda: {k: v[:4] for k, v in flags.items()}
+        lua.call("foundry_isle_HqFlags")
+        self.assertEqual(at(), {"foundry_hq_allies": ("hqallies", 100.0, 5.0, 100.0)})
+        memory["foundry_done_sw_allies20"] = 1.0
+        lua.call("foundry_isle_HqFlags")
+        lua.call("foundry_isle_HqFlags")
+        self.assertEqual(at(), {"foundry_hq_allies": ("hqallies", 10.0, 2.0, 30.0)})
+        lua.call("foundry_SetupContracts")
+        self.assertEqual(marks[missions.contact_actor("sw_allies21")], (False, False, True, "hqallies"))   # the ring only
+        self.assertEqual(marks[missions.contact_actor("sw_allies22")], (True, True, True, "blip"))
+        memory["foundry_done_sw_allies21"] = 1.0
+        lua.call("foundry_isle_HqFlags")
+        self.assertEqual(at(), {})
+        self.assertEqual(log, ["hq flag: allies: at the HQ (the room has contracts)",
+                               "hq flag: allies: at the giver of sw_allies21 (the room has none)",
+                               "hq flag: allies: none (nothing on offer)"])
 
     def test_contracts_script(self):
         contact, strings = missions.contract("sw_allies9", {"title": "Field Test", "contact": {"name": "Major X"}},

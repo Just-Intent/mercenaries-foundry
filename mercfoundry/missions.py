@@ -31,6 +31,8 @@ many of its retail contracts (see hqsequence).  The mod supplies the script
 import math
 import re
 
+from .hashing import name_hash
+
 FACTIONS = ("allies", "china", "mafia", "sk")
 MAPS = ("sw", "nw")
 _ID = re.compile(r"^(sw|nw)_(allies|china|mafia|sk)(\d+)$", re.IGNORECASE)
@@ -215,6 +217,13 @@ def text_plan(asset_id, doc, section):
                                  else line["text"])
         if speaker and line.get("sound"):
             speaker_name(strings, str(line["sound"]), speaker, f"radio line {k}")
+        if line.get("text") and not line.get("sound"):
+            # 0.610: shown as a voiced line's subtitle (Foundry_Subtitle), under a
+            # cue name no bank has; the name in front is the speaker's own bank's
+            cue = silent_cue(asset_id, k, speaker)
+            strings[f"vo.{cue}"] = line["text"]
+            if speaker:
+                speaker_name(strings, cue, speaker, f"radio line {k}")
     for m in action_mails(asset_id, doc, key):
         strings[m[2]], strings[m[3]] = m[4], m[5]
     for k, a in enumerate(doc.get("actions") or [], 1):
@@ -507,6 +516,25 @@ def near_of(rest, what, kind="near"):
     if not m or float(m.group(1)) <= 0:
         raise ValueError(f"{what}: {kind} is {kind}:<metres>:<encounter:squad>, not {kind}:{rest}")
     return f"{float(m.group(1)):g}:{m.group(2)}"
+
+
+def silent_cue(asset_id, k, speaker):
+    """The made-up cue name an unrecorded radio line's subtitle goes by. The HUD
+    reads the bank (under 16 letters) for the speaker's name."""
+    bank = f"fs{name_hash(speaker.lower()):08x}" if speaker else "fsnobody"
+    return f"{bank}.{asset_id}_r{k}".lower()
+
+
+def subtitle_seconds(text):
+    """How long a line with no recording stays: about as long as it takes to say."""
+    plain = re.sub(r"\[[^\]]*\]", "", str(text))
+    return max(2.5, min(12.0, 1.0 + len(plain) / 14.0))
+
+
+def unrecorded(doc):
+    """Radio lines with a text and no recording: [(line number, speaker, text)]."""
+    return [(k, str(l.get("speaker") or "").strip(), str(l["text"])) for k, l in enumerate(doc.get("radio") or [], 1)
+            if isinstance(l, dict) and l.get("text") and not str(l.get("sound") or "").strip()]
 
 
 def radio_key(asset_id, k):
@@ -2997,7 +3025,9 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 raise ValueError(f"radio line {k}: \"sound\" is <bank>.<cue>, like fio.S10START, not {sound!r}")
             row += f", sound = {_lua_str(sound)}"
         elif line.get("text"):
-            row += f", text = {_lua_str(radio_key(asset_id, k))}"
+            row += (f", text = {_lua_str(radio_key(asset_id, k))}, "
+                    f"cue = {_lua_str(silent_cue(asset_id, k, str(line.get('speaker') or '').strip()))}, "
+                    f"secs = {subtitle_seconds(line['text']):.1f}")
         else:
             raise ValueError(f"radio line {k}: give a \"sound\", a \"text\" or both")
         if when[0] != "end":
@@ -4553,13 +4583,16 @@ if foundry_Unless(r, 'radio line ' .. tostring(r.sound or r.text)) then r.said =
 r.said = true
 -- 0.541: a voiced line shows only as the game's subtitle (the banter queue's
 -- Radio_QueueMessage, as retail's radio; the player's subtitle setting
--- decides); only a line with no recording is the message at the top
+-- decides). 0.610: so does a line with no recording, for about as long as it
+-- takes to say (Foundry Console queues it in the game's subtitle box); without
+-- Foundry Console it's the message at the top, as before
+local bSub = not r.sound and r.cue and Foundry_Subtitle and Foundry_Subtitle(r.cue, r.secs)
 foundry_Note(r.sound and ('radio: ' .. r.sound .. ' voiced, subtitle only')
-             or ('radio: ' .. r.text .. ' text only, no recording'))
+             or ('radio: ' .. r.text .. ' text only, no recording' .. (bSub and (', subtitle for ' .. r.secs .. ' s') or ', as a message')))
 if r.sound then
 iFoundryRadioPending = iFoundryRadioPending + 1
 banter_Add{{ r.sound, prePad = 3.5, callback = foundry_RadioDone }}
-else
+elseif not bSub then
 util_ObjMsgPrint{{ sMsg = Utility_GetStringById(r.text), sType = 'GENERAL' }}
 end
 end
@@ -10505,6 +10538,21 @@ end
 end
 return any
 end
+-- 0.610: where a faction's one HQ flag goes: its HQ's point while the room has
+-- something to offer, else the giver of its own (an ace's, outside the room) that
+-- has, else nowhere. Both maps draw it from a point, so it shows however far the
+-- giver is; a giver here marks itself in the world only (foundry_SetupContracts).
+function foundry_HqFlagAt(f)
+if not foundry_HqFinished(f) then return 'room' end
+for i, c in tFoundryContracts do
+if c.hqflag == f and c.map == sFoundryOnMap
+and not ((foundry_IsDone(c) and not c.repeatable) or Utility_ReadNumberFromScribbleMemory('foundry_lost_' .. c.id))
+and (not foundry_Unlocked or foundry_Unlocked(c)) then
+return c.id, c
+end
+end
+return 'none'
+end
 """
 
 
@@ -10519,22 +10567,33 @@ def hq_flags_lua(prefix, hqs, skip=()):
     x, y, z, gps, pda, world), as its Lua wrapper (0x114880) reads it and
     sw_sk2 calls it; util_objectives' region helper passes x, y, z before
     the blip, which no retail script calls."""
-    out = HQ_FINISHED_LUA.rstrip("\n").split("\n") + [f"function {prefix}HqFlags()"]
+    points = ", ".join(f"{f} = true" for f in HQ_FACTIONS if f in hqs and f not in skip)
+    out = HQ_FINISHED_LUA.rstrip("\n").split("\n") + [
+        f"tFoundryFlagPoints = {{ {points} }}", "tFoundryHqFlagSaid = {}", f"function {prefix}HqFlags()"]
     for f in HQ_FACTIONS:
         if f not in hqs or f in skip:
             continue
         x, y, z = (float(v) for v in hqs[f])
         name = f"foundry_hq_{f}"
-        out += [f"if foundry_HqFinished({_lua(f)}) then",
-                f"Objective_Remove({_lua(name)})   -- every contract here done: no flag",
+        out += [f"do local at, c = foundry_HqFlagAt({_lua(f)})",
+                f"local x, y, z = {x:.2f}, {y:.2f}, {z:.2f}",
+                "if c then x, y, z = c.px, c.py, c.pz end",
+                f"if tFoundryHqFlagSaid.{f} ~= at then",
+                f"if tFoundryHqFlagSaid.{f} then Objective_Remove({_lua(name)}) end   -- moved: set anew there",
+                f"tFoundryHqFlagSaid.{f} = at",
+                f"if Foundry_Log then Foundry_Log('hq flag: {f}: ' .. (at == 'room' and 'at the HQ (the room has contracts)' "
+                "or c and ('at the giver of ' .. at .. ' (the room has none)') or 'none (nothing on offer)')) end",
+                "end",
+                "if at == 'none' then",
+                f"Objective_Remove({_lua(name)})   -- nothing on offer: no flag",
                 "else",
                 f"Objective_SetShortDescription({_lua(name)}, Utility_GetStringById('standardMission.bouncer.{f}.shortDesc'))",
                 f"Objective_SetLongDescription({_lua(name)}, '')",
                 f"Objective_SetType({_lua(name)}, 'OBJECTIVE_TYPE_PRIMARY')",
                 f"Objective_SetTargetVector({_lua(name)}, {_lua(name)}, "
                 f"Utility_GetStringById('standardMission.bouncer.{f}.tgtCaption'), 'TARGET_TYPE_HQ_{f.upper()}', "
-                f"'hq{f}', {x:.2f}, {y:.2f}, {z:.2f}, TRUE, TRUE, FALSE)",
-                "end"]
+                f"'hq{f}', x, y, z, TRUE, TRUE, FALSE)",
+                "end end"]
     out += [f"if not {prefix}HqFlagsAgain then",
             f"{prefix}HqFlagsAgain = true",
             f"Event_RelativeTimer('{prefix}HqFlagsLater', 'b', 2.0)",
@@ -11382,9 +11441,10 @@ else
 end
 for f, h in {P}Hq do
 local bQuiet = foundry_HqFinished(f)
-if {P}HqWasQuiet[f] ~= bQuiet then
+local sFlag = foundry_HqFlagAt(f)
+if {P}HqWasQuiet[f] ~= sFlag then
 local bFirst = {P}HqWasQuiet[f] == nil
-{P}HqWasQuiet[f] = bQuiet
+{P}HqWasQuiet[f] = sFlag
 if not bFirst and {P}HqFlags then {P}HqFlags() end   -- a contract allowed (or taken) since free roam started
 end
 if Utility_DoesActorExist(h.guard) and {P}HqIn ~= f and bQuiet then
@@ -13169,6 +13229,7 @@ def contract(asset_id, doc, title_key, description_key):
     giver_map = str(c.get("map") or "").lower() or None
     if giver_map is not None and not re.fullmatch(r"[a-z0-9_]+", giver_map):
         raise ValueError("\"contact\" \"map\" is the map the giver is on (its HQ interior, or where it's placed)")
+    hq_flag = interior if c.get("position") and (c.get("marker") or "gold") == "gold" else None
     return {"id": asset_id,
             # 0.395: "contact" "map": the giver on another map than it's played on
             "map": giver_map or (play_map(asset_id, doc) if c.get("position") or interior else None) or map_,
@@ -13187,8 +13248,11 @@ def contract(asset_id, doc, title_key, description_key):
             # the map gets an objective marker of its own (the HQ type moves the
             # faction's HQ icon on the map to it).
             "target_type": marker_type(c, faction),
-            # the faction's HQ blip would move the faction's HQ icon on the map
-            "blip": "blip" if c.get("position") else "hq" + faction,
+            # the faction's HQ blip would move the faction's HQ icon on the map;
+            # 0.610: but a giver of an HQ's own (gold, "interior") is that HQ's:
+            # "blip" drew it as a dot on the minimap and a flag on the PDA map
+            "hqflag": hq_flag,
+            "blip": "hq" + (hq_flag or faction) if hq_flag or not c.get("position") else "blip",
             # A placed giver's side (Ai_SetFaction): civilian unless set, so a
             # character from another faction doesn't attack the player.
             "side": str(c.get("side") or "civ"),
@@ -13258,6 +13322,7 @@ def contracts_script(contracts, insertions=()):
                        _lua(c["desc_key"]), _lua(c["target_type"]) if c["target_type"] else "nil", _lua(c["blip"]),
                        (", px = %.2f, py = %.2f, pz = %.2f, heading = %.1f, side = %s" % (
                            *c["position"], c["heading"], _lua(c["side"])) if c["position"] else "")
+                       + (", hqflag = %s" % _lua(c["hqflag"]) if c.get("hqflag") else "")
                        + (", requires = { %s }" % ", ".join(_lua(r) for r in c["requires"]) if c["requires"] else "")
         + (", closes = { %s }" % ", ".join(_lua(r) for r in c["closes_after"]) if c.get("closes_after") else "")
         + ((", back = %s" % _lua("loc_hq-%s-respawn" % c["return_to"][1]) if c["return_to"][0] == "hq" else
@@ -13496,8 +13561,12 @@ def contracts_script(contracts, insertions=()):
         "tFoundryMarked[name] = iActor",
         "if c.side then foundry_GiverSide(name, c) end   -- a placed giver: not hostile",
         "if c.targettype then",
+        "-- an HQ's own giver where the map has that HQ's flag point: the flag is",
+        "-- foundry_HqFlagAt's, one a faction, so here only the ring in the world",
+        "local bMap = TRUE",
+        "if c.hqflag and tFoundryFlagPoints and tFoundryFlagPoints[c.hqflag] then bMap = FALSE end",
         "util_SetupSingleTargetActorObjective(name, Utility_GetStringById(c.desc), '', 'OBJECTIVE_TYPE_PRIMARY', "
-        "name, Utility_GetStringById(c.name), c.targettype, TRUE, TRUE, TRUE, c.blip)",
+        "name, Utility_GetStringById(c.name), c.targettype, bMap, bMap, TRUE, c.blip)",
         "end",
         "end",
         "-- one use event per giver at a time (this runs again while waiting and",

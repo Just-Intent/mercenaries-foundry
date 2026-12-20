@@ -3388,6 +3388,40 @@ static int lua_arg_text(uint32_t L, int n, char *out, size_t size)
     return 1;
 }
 
+/* Foundry_Subtitle(cue, seconds): a voiced line's subtitle with no voice. The
+ * game's own voice calls give the subtitle box (0x360058) the cue's name and
+ * the sound's length (0xEB750: ten lines at most) and set it going (0x36009D);
+ * it shows the text vo.<cue> with interface.subtitlename.<bank> in front, if the
+ * player has subtitles on. True when it was queued. */
+static int MERC_PLUGIN_CALL cmd_subtitle(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    char cue[128], line[220];
+    uint32_t a2[2] = {L, 2}, b[2] = {L, 0}, scratch = 0, size = 0, before = 0, after = 0;
+    float seconds = 3;
+    uint8_t on = 1;
+    if (lua_arg_text(L, 1, cue, sizeof(cue)) && cue[0]) {
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, a2, &c) && c.st0 > 0 && c.st0 < 60) seconds = (float)c.st0;
+        host->read_guest(host->context, 0x360058u + 0xA0, &before, 4);
+        if (before < 10 && host->guest_scratch(host->context, &scratch, &size) && size >= sizeof(cue)) {
+            uint32_t args[2] = {scratch, 0};
+            memcpy(&args[1], &seconds, 4);
+            host->write_guest(host->context, scratch, cue, strlen(cue) + 1);
+            if (guest(0x000EB750u, 0x360058u, 2, args, &c)) {
+                host->read_guest(host->context, 0x360058u + 0xA0, &after, 4);
+                if (after == before + 1) host->write_guest(host->context, 0x36009Du, &on, 1);
+            }
+        }
+        b[1] = after == before + 1;
+        snprintf(line, sizeof(line), "subtitle: %s, no recording, %s (%.1f s, %u waiting)", cue,
+                 b[1] ? "shown" : "NOT shown: the box's list is full", seconds, before);
+        host->log(host->context, line);
+    }
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    return 1;
+}
+
 /* Foundry_Sample(on): 1/true/'on' starts sampling, 0/false/'off' stops it;
  * no argument just reports. Returns a status line. */
 static int MERC_PLUGIN_CALL cmd_sample(void *ud, uint32_t L)
@@ -8476,6 +8510,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_AiLookAt", cmd_ai_look_at, NULL) ||
         !h->add_lua_command(h->context, "Foundry_PlayHeld", cmd_play_held, NULL) ||
         !h->add_lua_command(h->context, "Foundry_HudHide", cmd_hud_hide, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Subtitle", cmd_subtitle, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveUnseen", cmd_remove_unseen, NULL) ||

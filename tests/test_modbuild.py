@@ -1707,12 +1707,13 @@ class MapScriptTests(unittest.TestCase):
                         text.index("Utility_LoadUtilityScript('util_objectives')"))
         self.assertIn("Objective_SetTargetVector('foundry_hq_china', 'foundry_hq_china', "
                       "Utility_GetStringById('standardMission.bouncer.china.tgtCaption'), 'TARGET_TYPE_HQ_CHINA', "
-                      "'hqchina', 4.00, 5.00, 6.00, TRUE, TRUE, FALSE)", text)    # blip, then x, y, z (sw_sk2's order)
+                      "'hqchina', x, y, z, TRUE, TRUE, FALSE)", text)    # blip, then x, y, z (sw_sk2's order)
+        self.assertIn("foundry_HqFlagAt('china')\nlocal x, y, z = 4.00, 5.00, 6.00", text)
         self.assertIn("Event_RelativeTimer('foundry_newmap_HqFlagsLater', 'b', 2.0)", text)     # once more, later
         self.assertIn("text = 'Chief: Sit down.', seconds = 3", text)
         # a faction whose contracts inside are all done: no flag, no ring or "Enter HQ"
         self.assertIn("function foundry_HqFinished(f)", text)
-        self.assertIn("if foundry_HqFinished('china') then\nObjective_Remove('foundry_hq_china')", text)
+        self.assertIn("if at == 'none' then\nObjective_Remove('foundry_hq_china')", text)
         self.assertIn("if Utility_DoesActorExist(h.guard) and foundry_newmap_HqIn ~= f and bQuiet then", text)
         self.assertIn("local bQuiet = foundry_HqFinished(f)", text)
         self.assertIn("Objective_Remove(h.guard)\nfoundry_newmap_HqUnuse(h.guard)", text)
