@@ -203,6 +203,8 @@ def _new_models(data, folder, result):
             # box per piece filled the cut-out corner; a mesh was too big)
             block, nboxes = _boxes_collision(nm, ns, spec_doc.get("boxes"), where,
                                              base_shapes if vehicle or one_body else ())
+            if vehicle and collision.has_hull_body(base_shapes):
+                block = _hull_body(block, name, result)
             ns = collision.segments_with_block(ns, block)
         elif spec_doc.get("collision") == "mesh":
             # a triangle mesh of the coarsest level of detail's pieces (rocks,
@@ -233,6 +235,8 @@ def _new_models(data, folder, result):
             # a vehicle's boxes as its two bodies: one shape alone becomes the
             # driving body and bullets pass through (collision.VEHICLE_BODY)
             ns = collision.split_segments_vehicle_boxes(ns)
+            if collision.has_hull_body(base_shapes):
+                ns = collision._edit_segments(ns, lambda b: _hull_body(b, name, result))
         elif one_body and report.collision_boxes and len(model.decode(nm, ns).collision) == 1:
             ns = collision.set_segments_flags(ns, {0: 15})
         nm, moved = _move_joints(nm, ns, spec_doc, where)
@@ -459,6 +463,21 @@ def _boxes_collision(mr, sr, boxes, where, base=()):
     if len(out) >= collision.TREE_FROM:
         return collision.new_tree_block(material, joint, out), len(out)
     return collision.new_block(material, joint, out), len(out)
+
+
+def _hull_body(block, name, result):
+    """0.613: a vehicle's box body as one convex hull, on a base whose body is
+    one (collision.body_as_hull): people on foot bumped ours into rolling,
+    retail's not. The boxes stay as its bullet hull."""
+    from .. import collision
+    block, corners, error = collision.body_as_hull(block)
+    result.changes.append(f"model {name}: its body a convex hull of {corners} points around its boxes, as its "
+                          f"base's (boxes stand out of it by {error * 100:.1f} cm at most)")
+    if error > collision.HULL_WARN:
+        result.warnings.append(f"model {name}: its body hull has {corners} points, and a box stands out "
+                               f"of it by {error * 100:.0f} cm (a person or a car can go into that box); fewer or "
+                               f"squarer boxes fit a hull better")
+    return block
 
 
 def _mesh_collision(mr, sr, where, most=None, skip=()):

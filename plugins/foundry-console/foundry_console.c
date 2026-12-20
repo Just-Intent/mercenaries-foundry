@@ -119,6 +119,7 @@ static void hud_release(const char *why);
 static void hide_joints_publish(void);
 static void unseated_poll(double dt);
 static void traffic_watch_poll(double dt);
+static void bump_watch_poll(double dt);
 static void result_screen_watch(double dt);
 static int result_screen_close(const char *how);
 static unsigned hidden_count;
@@ -1806,6 +1807,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     if (sample_playing) upright_update(u->wall_delta_seconds);
     if (sample_playing) unseated_poll(u->wall_delta_seconds);
     if (sample_playing) traffic_watch_poll(u->wall_delta_seconds);
+    if (sample_playing) bump_watch_poll(u->wall_delta_seconds);
     if (sample_playing && hidden_count) hide_joints_update();
     /* 0.574: a pause doesn't end it; a level load does. 0.575: kept and
      * logged while out of gameplay too (an HQ chair's sit and stand take the
@@ -7483,17 +7485,17 @@ static void tw_nearest(uint32_t self, float x, float z, char *out, size_t size)
     else snprintf(out, size, "no object with a model within 30 m");
 }
 
-static void tw_report(const TwTrack *t, const char *what, float x, float z, float fx, float fz, const float *pm)
+/* an object's template and model names ("(a placed vehicle)" with no template) */
+static void object_names(uint32_t obj, char *tmpl, size_t tsize, char *model, size_t msize)
 {
-    if (tw_lines >= TW_LINES) return;
-    char tmpl[72] = "", model[64] = "", lane[160], near_[100], line[600];
     unsigned char head[0x34];
     uint32_t handle = 0, block = 0;
-    if (host->read_guest(host->context, t->obj, head, sizeof(head))) {
+    tmpl[0] = model[0] = 0;
+    if (host->read_guest(host->context, obj, head, sizeof(head))) {
         memcpy(&handle, head + MF_OFF_WorldObject_handle, 4);
-        object_model(t->obj, handle, model, sizeof(model));
+        object_model(obj, handle, model, msize);
     }
-    host->read_guest(host->context, t->obj + MF_OFF_WorldObject_template, &block, 4);
+    host->read_guest(host->context, obj + MF_OFF_WorldObject_template, &block, 4);
     if (block) {
         static uint32_t blocks[0x1000], hashes[0x1000];
         if (host->read_guest(host->context, MF_VAR_g_TemplateTable + 8, blocks, sizeof(blocks)) &&
@@ -7502,11 +7504,18 @@ static void tw_report(const TwTrack *t, const char *what, float x, float z, floa
                 if (hashes[i] && blocks[i] == block) {
                     const char *n = template_name(hashes[i]);
                     if (!n) n = name_for_hash(hashes[i]);
-                    if (n) snprintf(tmpl, sizeof(tmpl), "%s", n);
-                    else snprintf(tmpl, sizeof(tmpl), "0x%08X", hashes[i]);
+                    if (n) snprintf(tmpl, tsize, "%s", n);
+                    else snprintf(tmpl, tsize, "0x%08X", hashes[i]);
                 }
     }
-    if (!tmpl[0]) snprintf(tmpl, sizeof(tmpl), "(a placed vehicle)");
+    if (!tmpl[0]) snprintf(tmpl, tsize, "(a placed vehicle)");
+}
+
+static void tw_report(const TwTrack *t, const char *what, float x, float z, float fx, float fz, const float *pm)
+{
+    if (tw_lines >= TW_LINES) return;
+    char tmpl[72] = "", model[64] = "", lane[160], near_[100], line[600];
+    object_names(t->obj, tmpl, sizeof(tmpl), model, sizeof(model));
     tw_lane(x, z, fx, fz, lane, sizeof(lane));
     tw_nearest(t->obj, x, z, near_, sizeof(near_));
     const float px = pm[12] - x, pz = pm[14] - z;
@@ -7605,6 +7614,130 @@ static void traffic_watch_poll(double dt)
     for (unsigned i = 0; i < tw_count;)                         /* gone, out of reach or no driver now */
         if (!tw[i].seen) tw[i] = tw[--tw_count];
         else i++;
+}
+
+/* 0.613: the bump watch (the big mod, 2026-12-20: its Humvee rolled away
+ * when the player on foot bumped it, retail's beside it didn't move). Always
+ * on. Every 0.5 s the wheeled vehicles within 12 m of the player with nobody
+ * driving them are found; every 0.1 s each one's physics core velocity is
+ * read (as the traffic watch: forward is the body's -z). One standing still
+ * (under 0.15 m/s) that starts moving (over 0.3 m/s) with the player on foot
+ * within 5 m is followed for 2 s:
+ *   bump: <template> (<model>) moved with the player on foot D m off: forward
+ *     m/s every 0.25 s: a b c d e f g h; moved M m in 2 s
+ * Then nothing for that vehicle for 5 s; 100 lines a session at most. */
+#define BW_TRACK 16
+#define BW_LINES 100
+typedef struct {
+    uint32_t obj, actor;
+    float speed, start[2], fwd[8], near_;
+    int following, samples, seen;
+    double clock, quiet;
+} BwTrack;
+static BwTrack bw[BW_TRACK];
+static unsigned bw_count, bw_lines;
+static double bw_scan, bw_step;
+
+static int bw_core(uint32_t actor, float *v, float *f)
+{
+    uint32_t body = 0, core = 0;
+    float q[4];
+    static const float Z[3] = {0, 0, -1};
+    if (!host->read_guest(host->context, actor + 0x2C0u + 0x1Cu, &body, 4) || body < 0x10000u || body >= 0x04000000u ||
+        !host->read_guest(host->context, body + 0x3Cu, &core, 4) || core < 0x10000u || core >= 0x04000000u ||
+        !host->read_guest(host->context, core + 0x30u, q, 16) || !host->read_guest(host->context, core + 0x40u, v, 12))
+        return 0;
+    const float qn = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (!(qn > 0.9f && qn < 1.1f)) return 0;
+    qrot(q, Z, f);
+    return 1;
+}
+
+static void bump_watch_poll(double dt)
+{
+    if (bw_lines >= BW_LINES) return;
+    for (unsigned i = 0; i < bw_count; i++) bw[i].quiet -= dt;
+    bw_scan += dt;
+    if ((bw_step += dt) < 0.1) return;
+    bw_step = 0;
+    const uint32_t player = find_player();
+    float m[16];
+    uint32_t seat = 0;
+    if (!player || !host->read_guest(host->context, player + MF_OFF_Actor_transform, m, sizeof(m))) return;
+    host->read_guest(host->context, player + 0x768u, &seat, 4);
+    const int on_foot = !(seat >= 0x10000u && seat < 0x04000000u);
+    if (bw_scan >= 0.5) {                               /* the vehicles near the player */
+        bw_scan = 0;
+        if (!host->read_guest(host->context, OBJECTS, tw_objects, sizeof(tw_objects))) return;
+        for (unsigned i = 0; i < bw_count; i++) bw[i].seen = bw[i].following;
+        for (unsigned i = 0; i < OBJECT_SLOTS; i++) {
+            const uint32_t obj = tw_objects[i];
+            unsigned char head[0x34];
+            uint32_t actor = 0, vt = 0;
+            uint16_t flags;
+            float pos[3];
+            if (!obj || !host->read_guest(host->context, obj, head, sizeof(head))) continue;
+            memcpy(&flags, head + MF_OFF_WorldObject_flags, 2);
+            if (!(flags & 1) || (flags & 4)) continue;
+            memcpy(pos, head + WORLDOBJECT_POSITION, 12);
+            const float dx = pos[0] - m[12], dz = pos[2] - m[14];
+            if (!(dx * dx + dz * dz <= 12.0f * 12.0f)) continue;
+            if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_actor, &actor, 4) || !actor ||
+                !host->read_guest(host->context, actor, &vt, 4) || (vt != ACTOR_VT_WHEELED && vt != 0x2E1968u)) continue;
+            if (tw_ai_driven(actor, player)) continue;
+            unsigned k;
+            for (k = 0; k < bw_count && bw[k].obj != obj; k++) {}
+            if (k == bw_count) {
+                if (bw_count == BW_TRACK) continue;
+                bw[bw_count] = (BwTrack){0};
+                bw[bw_count].obj = obj;
+                bw[bw_count].actor = actor;
+                bw[bw_count].speed = 99.0f;             /* not standing still until seen so */
+                bw_count++;
+            }
+            bw[k].seen = 1;
+        }
+        for (unsigned i = 0; i < bw_count;)
+            if (!bw[i].seen) bw[i] = bw[--bw_count];
+            else i++;
+    }
+    for (unsigned i = 0; i < bw_count; i++) {
+        BwTrack *b = &bw[i];
+        float v[3], f[3], pos[3];
+        if (!bw_core(b->actor, v, f) || !host->read_guest(host->context, b->obj + WORLDOBJECT_POSITION, pos, 12)) continue;
+        const float speed = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        const float px = pos[0] - m[12], pz = pos[2] - m[14], dist = sqrtf(px * px + pz * pz);
+        const float fwd = v[0] * f[0] + v[1] * f[1] + v[2] * f[2];
+        if (!b->following) {
+            if (b->speed < 0.15f && speed > 0.3f && on_foot && dist < 5.0f && b->quiet <= 0) {
+                b->following = 1;
+                b->samples = 0;
+                b->clock = 0.25;
+                b->near_ = dist;
+                b->start[0] = pos[0];
+                b->start[1] = pos[2];
+            }
+            b->speed = speed;
+            if (!b->following) continue;
+        }
+        if ((b->clock += 0.1) < 0.25) continue;
+        b->clock = 0;
+        b->fwd[b->samples++] = fwd;
+        if (b->samples < 8) continue;
+        char tmpl[72], model[64], line[400];
+        const float mx = pos[0] - b->start[0], mz = pos[2] - b->start[1];
+        object_names(b->obj, tmpl, sizeof(tmpl), model, sizeof(model));
+        snprintf(line, sizeof(line), "bump: %s (%s) moved with the player on foot %.1f m off: forward m/s every 0.25 s:"
+                 " %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f; moved %.2f m in 2 s", tmpl, model[0] ? model : "?",
+                 (double)b->near_, (double)b->fwd[0], (double)b->fwd[1], (double)b->fwd[2], (double)b->fwd[3],
+                 (double)b->fwd[4], (double)b->fwd[5], (double)b->fwd[6], (double)b->fwd[7],
+                 (double)sqrtf(mx * mx + mz * mz));
+        host->log(host->context, line);
+        if (++bw_lines == BW_LINES) host->log(host->context, "bump: 100 lines; no more this session");
+        b->following = 0;
+        b->speed = speed;
+        b->quiet = 5.0;
+    }
 }
 
 static int MERC_PLUGIN_CALL cmd_traffic_watch(void *ud, uint32_t L)

@@ -275,6 +275,63 @@ class CollisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collision.split_vehicle_boxes(split)
 
+    def test_convex_hull(self):
+        cube = [(x, y, z) for x in (0, 1) for y in (0, 2) for z in (0, 3)]
+        verts, planes = collision.convex_hull(cube + [(0.5, 1, 1.5), (1, 1, 1.5), (0.5, 2, 3)])
+        self.assertEqual(sorted(verts), sorted(cube))                     # inner and face points left out
+        self.assertEqual(len(planes), 6)                                  # a face's two triangles one plane
+        for p in planes:
+            self.assertAlmostEqual(sum(c * c for c in p[:3]), 1)
+            self.assertLessEqual(max(p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] for v in cube), 1e-6)
+        self.assertLess(collision.hull_error(planes, [(0.5, 1, 1)]), 0)
+        self.assertAlmostEqual(collision.hull_error(planes, [(0.5, 2.5, 1)]), 0.5)
+        with self.assertRaises(ValueError):
+            collision.convex_hull([(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)])   # flat
+
+    def test_simplified_hull(self):
+        # a round can: many points; dropped while none stands out over the
+        # tolerance, and to `most` whatever that costs
+        import math as m
+        can = [(m.cos(a / 12 * 2 * m.pi), y, m.sin(a / 12 * 2 * m.pi)) for a in range(12) for y in (0, 1)]
+        v, pl, e = collision.simplified_hull(can)
+        self.assertEqual((len(v), e), (24, 0))                            # none could go
+        # a box with a 1 cm bump: the bump goes; 5 cm stays
+        box = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+        v, pl, e = collision.simplified_hull(box + [(0.5, 1.01, 0.5)])
+        self.assertEqual(sorted(v), sorted(box))
+        self.assertAlmostEqual(e, 0.01, places=4)
+        self.assertAlmostEqual(collision.hull_error(pl, box + [(0.5, 1.01, 0.5)]), e, places=6)
+        self.assertEqual(len(collision.simplified_hull(box + [(0.5, 1.05, 0.5)])[0]), 9)
+        v, pl, e = collision.simplified_hull(can, most=8)
+        self.assertLessEqual(len(v), 8)
+        self.assertGreater(e, collision.HULL_TOLERANCE)
+        v, _, _ = collision.simplified_hull(can, planes_most=10)
+        self.assertLessEqual(len(collision.convex_hull(v)[1]), 10)
+
+    def test_body_as_hull(self):
+        # 0.613: a jeep's box body as one convex hull (kind 5), laid out as
+        # retail's hull body with a box bullet hull: cinf 2 shapes, 1 box
+        # shape, no tree, the hull's boxes, 0 meshes, 1 hull, then its points
+        boxes = [((0, 0.5, 0), (1, 0.5, 2)), ((0, 1.25, -0.5), (0.8, 0.25, 1))]
+        split = collision.split_vehicle_boxes(collision.new_block(9, name_hash("root"), boxes))
+        block, corners, error = collision.body_as_hull(split)
+        shapes = collision.parse(block)
+        self.assertEqual([(s.material, s.kind, len(s.boxes)) for s in shapes], [(9, 5, 0), (6, 2, 2)])
+        self.assertEqual(len(shapes[0].vertices), corners)
+        self.assertAlmostEqual(error, 0, places=6)
+        cinf = list(ucfb.iter_chunks(block))[0][1]
+        self.assertEqual(struct.unpack("<9H", cinf), (2, 1, 0, 2, 0, 1, 0, corners, 0))
+        parts = dict(ucfb.iter_chunks(list(ucfb.iter_chunks(block))[1][1]))
+        self.assertEqual(struct.unpack_from("<4I", parts[b"sinf"]), (9, name_hash("root"), 5, 1))
+        self.assertEqual(struct.unpack_from("<IHHH", parts[b"CMSH"]), (9, corners, 0, len(shapes[0].planes)))
+        for b in shapes[1].boxes:
+            self.assertLessEqual(collision.hull_error(shapes[0].planes, b.corners()), 1e-5)
+        self.assertTrue(collision.has_hull_body(shapes))
+        self.assertFalse(collision.has_hull_body(collision.parse(split)))
+        self.assertTrue(collision.is_vehicle_collision(shapes))
+        with self.assertRaises(ValueError):
+            collision.body_as_hull(block)                                  # no box body left
+
 class ImportCollisionTests(unittest.TestCase):
     def setUp(self):
         joints = [joint("root", (0, 0, 0, 1), (0, 0, 0), ""), joint("arm", (0, 0, 0, 1), (5, 0, 0), "root")]

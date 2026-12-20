@@ -92,15 +92,17 @@ class ModBuildTests(unittest.TestCase):
         box = [((0, 1, 0), (1, 1, 1))]
         two = collision.split_vehicle_boxes(collision.new_block(9, name_hash(joint), box))
         one = collision.new_block(15, name_hash(joint), box)
+        hull = collision.body_as_hull(two)[0]                  # a jeep's: a hull body, as retail's
         build(self.data / "streamed.dsk", [
-            (name_hash(n), kind, body) for n, block in (("x_veh_heli", two), ("x_veh_lorry", one), ("x_barrel", one))
+            (name_hash(n), kind, body) for n, block in (("x_veh_heli", two), ("x_veh_lorry", one), ("x_barrel", one),
+                                                        ("x_veh_jeep", hull))
             for kind, body in ((model.MODEL, model.renamed(self.mr, n)),
                                (model.SEGMENTS, collision.segments_with_block(bare, block)))])
         doc, binary = gltf.read(gltf.export(model.decode(self.mr, self.sr)))
         for n in doc["nodes"]:
             if "mesh" in n:
                 n["name"] = "new_" + n["name"]
-        want = {"x_veh_heli": [9, 6], "x_veh_lorry": [15], "x_barrel": [7]}
+        want = {"x_veh_heli": [9, 6], "x_veh_lorry": [15], "x_barrel": [7], "x_veh_jeep": [9, 6]}
         for base in want:
             for how in ({}, {"collision": "boxes", "boxes": [[0, 0, 0, 2, 2, 2]]}):
                 name = f"{base}_{'own' if how else 'fitted'}"
@@ -114,6 +116,15 @@ class ModBuildTests(unittest.TestCase):
                 shapes = model.decode(recs[(key, model.MODEL)], recs[(key, model.SEGMENTS)]).collision
                 self.assertEqual([s.material for s in shapes], materials, f"{base} {how}")
                 self.assertTrue(all(b.material == s.material for s in shapes for b in s.boxes))
+                # 0.613: a body as the base's: a convex hull on a jeep (people
+                # on foot bumped box bodies into rolling), boxes on the helicopter
+                self.assertEqual([s.kind for s in shapes][:1], [5] if base == "x_veh_jeep" else [shapes[0].kind])
+                if base == "x_veh_jeep":
+                    self.assertTrue(shapes[1].boxes and not shapes[0].boxes)
+                    corners = [p for b in shapes[1].boxes for p in b.corners()]
+                    self.assertLessEqual(collision.hull_error(shapes[0].planes, corners), collision.HULL_TOLERANCE)
+                elif base == "x_veh_heli":
+                    self.assertTrue(shapes[0].boxes)
 
     def test_new_model_keeps_unedited_pieces(self):
         # a file with the base's pieces as exported (p<n> names, untouched, as

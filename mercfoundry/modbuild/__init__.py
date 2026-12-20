@@ -201,6 +201,7 @@ from .limits import (
     _path_names,
     _ROUTE,
     _skeleton_fits,
+    _vehicle_class_table,
     _warn_big_texture,
     BIG_GEOMETRY,
     BIG_TEXTURE,

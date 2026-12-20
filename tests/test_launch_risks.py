@@ -131,6 +131,17 @@ class SkeletonFitTests(unittest.TestCase):
         self.assertFalse(modbuild._skeleton_fits(("root", "spine", "pelvis", "hp_weapons"), {civ}))
         self.assertFalse(modbuild._skeleton_fits(("k_glass",) + civ, {civ}))
 
+    def test_vehicle_class_tables_arent_bound_to_one_skeleton(self):
+        # 0.613: retail's large_class drives cargo trucks whose joints are in
+        # other orders; a character table stays bound whatever retail does
+        allies = ("alliescargotruck", "fx_damagesmoke1", "door_rf")
+        nk = ("cargotruck", "hp_cargomax", "door_rf")
+        self.assertTrue(modbuild._vehicle_class_table({"allies_veh_cargotruck", "nk_veh_cargotruck"}, {allies, nk}))
+        self.assertFalse(modbuild._vehicle_class_table({"allies_veh_cargotruck"}, {allies}))
+        self.assertFalse(modbuild._vehicle_class_table({"nk_hum_clubncard", "nk_hum_clubqueencard"},
+                                                       {("root", "a", "b"), ("root", "b", "a")}))
+        self.assertFalse(modbuild._vehicle_class_table(set(), set()))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -636,3 +636,151 @@ def segments_with_block(segments_record: bytes, cshp_body: bytes) -> bytes:
     new_tree = ucfb.pack_children([(b"ucfb", ucfb.pack_children(items, pad_last))], tree_pad)
     packed = script.compress(new_tree)
     return ucfb.wrap(b"CSEG", struct.pack("<II", len(new_tree), len(packed)) + packed, cseg_pad)
+
+
+# --- 0.613: a vehicle's body as one convex hull ---------------------------
+# Retail's jeeps, cars and light trucks (25 of 27) have a convex-hull body
+# (kind 5, about 12 points, 18 at most bar two); ours had their boxes as the
+# body, and a person on foot bumping one set it rolling (the big mod,
+# 2026-12-20: its Humvee rolled, retail's beside it didn't move). Retail has
+# the hull body with a box bullet hull too (10 models: hull 9 + boxes 6).
+HULL_MOST = 24          # points at most (retail: 12 on average, 18 bar four)
+HULL_TOLERANCE = 0.03   # m a box may stand out of the hull while points are dropped
+HULL_WARN = 0.05        # m: more, and the build warns
+HULL_PLANES_MOST = 32   # retail's most: 36 (62 points), then 26
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def convex_hull(points, eps=1e-6):
+    """(vertices, planes) of the points' convex hull: its corner points and
+    one plane per face, (nx, ny, nz, d) with n . p + d <= 0 inside, as
+    retail's hulls (n outward, unit length; a face's triangles merged)."""
+    pts = list(dict.fromkeys(tuple(round(c, 5) for c in p) for p in points))
+    if len(pts) < 4:
+        raise ValueError("a convex hull needs 4 points not in one plane")
+    a = min(range(len(pts)), key=lambda i: pts[i])
+    b = max(range(len(pts)), key=lambda i: _dot(_sub(pts[i], pts[a]), _sub(pts[i], pts[a])))
+    ab = _sub(pts[b], pts[a])
+
+    def off_line(i):
+        c = _cross(ab, _sub(pts[i], pts[a]))
+        return _dot(c, c)
+    c = max(range(len(pts)), key=off_line)
+    n = _cross(ab, _sub(pts[c], pts[a]))
+    d = max(range(len(pts)), key=lambda i: abs(_dot(n, _sub(pts[i], pts[a]))))
+    if off_line(c) < eps ** 2 or abs(_dot(n, _sub(pts[d], pts[a]))) < eps * math.sqrt(_dot(n, n)):
+        raise ValueError("a convex hull needs 4 points not in one plane")
+
+    def face(i, j, k):
+        nn = _cross(_sub(pts[j], pts[i]), _sub(pts[k], pts[i]))
+        length = math.sqrt(_dot(nn, nn))
+        if length < 1e-12:
+            return None
+        nn = (nn[0] / length, nn[1] / length, nn[2] / length)
+        return (i, j, k, nn, -_dot(nn, pts[i]))
+    inside = tuple(sum(pts[i][k] for i in (a, b, c, d)) / 4 for k in range(3))
+    faces = []
+    for i, j, k in ((a, b, c), (a, b, d), (a, c, d), (b, c, d)):
+        f = face(i, j, k)
+        if _dot(f[3], inside) + f[4] > 0:
+            f = face(i, k, j)
+        faces.append(f)
+    for p in range(len(pts)):
+        if p in (a, b, c, d):
+            continue
+        seen = [f for f in faces if _dot(f[3], pts[p]) + f[4] > eps]
+        if not seen:
+            continue
+        edges = set()
+        for f in seen:
+            edges |= {(f[0], f[1]), (f[1], f[2]), (f[2], f[0])}
+        horizon = [e for e in edges if (e[1], e[0]) not in edges]
+        faces = [f for f in faces if f not in seen]
+        faces += [f for f in (face(i, j, p) for i, j in horizon) if f]
+    planes = []
+    for f in faces:
+        n, d = f[3], f[4]
+        if not any(_dot(n, q[:3]) > 1 - 1e-6 and abs(d - q[3]) < 1e-4 for q in planes):
+            planes.append((*n, d))
+    used = sorted({i for f in faces for i in f[:3]})
+    return [pts[i] for i in used], planes
+
+
+def hull_error(planes, points):
+    """How far the farthest point stands out of the hull (m; <= 0 inside)."""
+    return max(max(_dot(q[:3], p) + q[3] for q in planes) for p in points)
+
+
+def simplified_hull(points, most=HULL_MOST, tolerance=HULL_TOLERANCE, planes_most=HULL_PLANES_MOST):
+    """The points' convex hull with corners dropped, the least harmful first,
+    while no point stands out of it by more than `tolerance`, and at most
+    `most` corners and `planes_most` faces whatever that costs. Returns
+    (vertices, planes, error)."""
+    points = list(points)
+    vertices, planes = convex_hull(points)
+    error = max(hull_error(planes, points), 0.0)
+    while len(vertices) > 4:
+        best = None
+        for k in range(len(vertices)):
+            try:
+                v, pl = convex_hull(vertices[:k] + vertices[k + 1:])
+            except ValueError:
+                continue
+            e = max(hull_error(pl, points), 0.0)
+            if best is None or e < best[0]:
+                best = (e, v, pl)
+        if best is None or (best[0] > tolerance and len(vertices) <= most and len(planes) <= planes_most):
+            break
+        error, vertices, planes = best
+    return vertices, planes, error
+
+
+def has_hull_body(shapes) -> bool:
+    """A vehicle whose body (bit 8) is a convex hull, as retail's jeeps,
+    cars and light trucks (tanks, helicopters and big lorries: boxes)."""
+    return any(sh.material & 8 and sh.kind == 5 for sh in shapes)
+
+
+def body_as_hull(cshp_body: bytes):
+    """A vehicle's collision (split_vehicle_boxes: a box body, VEHICLE_BODY,
+    and its copy as the bullet hull) with the body one convex hull (kind 5)
+    around its boxes' corners, simplified (simplified_hull). The bullet hull
+    keeps the boxes, as retail's 10 with a hull body and a box hull. Returns
+    (block, corners, how far a box stands out of the hull in m)."""
+    items, pad_last = ucfb.split(cshp_body)
+    if not items or items[0][0] != b"cinf":
+        raise ValueError("collision block has no cinf header")
+    shapes = parse(cshp_body)
+    body = next((k for k, sh in enumerate(shapes) if sh.material == VEHICLE_BODY and sh.boxes), None)
+    if body is None:
+        raise ValueError("no box body to turn into a hull")
+    shape = shapes[body]
+    corners = [p for box in shape.boxes for p in box.corners()]
+    vertices, planes, error = simplified_hull(corners)
+    cmsh = struct.pack("<IHHH", VEHICLE_BODY, len(vertices), 0, len(planes))
+    cmsh += b"".join(struct.pack("<3f", *v) for v in vertices)
+    cmsh += b"".join(struct.pack("<4f", *p) for p in planes)
+    sinf = struct.pack("<4I", VEHICLE_BODY, shape.joint, 5, 1)
+    seen = -1
+    for k, (tag, b) in enumerate(items):
+        if tag == b"shap":
+            seen += 1
+            if seen == body:
+                items[k] = (b"shap", ucfb.pack_children([(b"sinf", sinf), (b"CMSH", cmsh)]))
+    cinf = bytearray(items[0][1])
+    shapes_n, kind23, trees, total, meshes, hulls = struct.unpack_from("<6H", cinf)
+    struct.pack_into("<6H", cinf, 0, shapes_n, kind23 - (shape.kind in (2, 3)), trees - shape.has_tree,
+                     total - len(shape.boxes), meshes, hulls + 1)
+    items[0] = (b"cinf", _cinf_tail(bytes(cinf), items))
+    return ucfb.pack_children(items, pad_last), len(vertices), error

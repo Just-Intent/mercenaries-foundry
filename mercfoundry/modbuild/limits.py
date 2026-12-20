@@ -446,6 +446,8 @@ def _check_animation_tables(data, result):
     for (table, m), layers in sorted(pairs.items()):
         mine = joints(m)
         theirs = {joints(x) for x in retail.get(table, ())} - {None}
+        if _vehicle_class_table(retail.get(table, ()), theirs):
+            continue
         if mine and theirs and not _skeleton_fits(mine, theirs):
             wrong.append(f"{m} with {table} (made for {', '.join(sorted(retail[table])[:2])}; in "
                          f"{', '.join(sorted(layers)[:3])})")
@@ -455,6 +457,17 @@ def _check_animation_tables(data, result):
             f"{' and more' if len(wrong) > 8 else ''}. A table drives joints by their order in its own "
             f"skeleton; on a different one it moves the wrong bones (and may write past them). Use the table "
             f"the model's own characters use (its AnimationTable in the game's objects)")
+
+def _vehicle_class_table(models, skeletons) -> bool:
+    """0.613: a vehicles' table retail itself puts on skeletons that don't fit
+    each other isn't bound to one (large_class on the Allied and the North
+    Korean cargo trucks, door_rf their 13th and 16th joint; the big mod's
+    control truck was flagged with it). Characters' tables are, whatever
+    retail does (clubs_facecards on its face cards, joints from the 8th in
+    another order, was where a mod's crashes were)."""
+    return bool(models) and all("_veh_" in m for m in models) and any(
+        not _skeleton_fits(a, {b}) and not _skeleton_fits(b, {a}) for a in skeletons for b in skeletons)
+
 
 def _skeleton_fits(mine, theirs) -> bool:
     """A model's skeleton (joint names in order) suits a table made for the
