@@ -419,13 +419,13 @@ def when_of(text, count, what, own=0):
         if " after " in gate:
             raise ValueError(f"{what}: one \"after\" in a moment, not {r!r}")
         g = when_of(gate.strip(), count, what)
-        if g[0] not in ("starts", "done") + AFTER_MOMENTS:
+        if g[0] not in ("starts", "done", "held") + AFTER_MOMENTS:
             raise ValueError(f"{what}: \"after\" names an objective starting or done, or a moment, not {gate.strip()!r}")
         return (b[0], f"{b[1]} after {when_text(g)}")
     if r == "start":
         return ("start",)
     when, _, rest = r.partition(":")
-    if when in ("starts", "done"):
+    if when in ("starts", "done", "held"):     # (0.611: "held:<n>": the end waits for that bonus)
         try:
             k = int(rest)
         except ValueError:
@@ -452,7 +452,7 @@ def when_of(text, count, what, own=0):
         return (when, rest)            # 0.440: "<zone>:<actor>" or "<zone>:<encounter>:<squad>"
     if when in ("detected", "trespass") and re.fullmatch(r"[A-Za-z]+", rest):
         return (when, rest.lower())
-    raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, zone:<name>, dead:<squad>, "
+    raise ValueError(f"{what}: when is start, starts:<n>, done:<n>, held:<n> (the end waits for that bonus), zone:<name>, dead:<squad>, "
                      f"near:<metres>:<squad>, spotted:<metres>:<squad>, alarm:<alarm>, detected:<faction>, trespass:<faction>, "
                      f"filmed, seen:<actor>, "
                      f"arrived:<actor>, sold:<kind>, destroyed:<actor>, killed:<actor>, hostile:<actor>, boarded:<vehicle> (the player), "
@@ -489,9 +489,9 @@ def after_field(item, count, what):
     if not isinstance(gate, str):
         raise ValueError(f"{what}: \"after\" is a moment (\"done:4\", \"starts:2\", \"destroyed:<actor>\", ...)")
     g = when_of(gate, count, f"{what}: \"after\"")
-    if g[0] not in ("starts", "done") + AFTER_MOMENTS:
+    if g[0] not in ("starts", "done", "held") + AFTER_MOMENTS:
         raise ValueError(f"{what}: \"after\" names an objective starting or done, or a moment, not {gate!r}")
-    gn = f"foundry{g[1]}" if g[0] in ("starts", "done") else g[1]
+    gn = f"foundry{g[1]}" if g[0] in ("starts", "done", "held") else g[1]
     return f", aw = '{g[0]}', an = {_lua_str(gn)}, atext = {_lua_str(when_text(g))}"
 
 
@@ -602,7 +602,7 @@ def _actions(asset_id, doc, objs, when_of_, squad_after, zone_centre, squad_memb
         when = when_of_(text, len(objs), what)
         k = prefix + "When" if prefix else "when"
         row = f"{k} = '{when[0]}'"
-        if when[0] in ("starts", "done"):
+        if when[0] in ("starts", "done", "held"):
             row += f", {prefix + 'After' if prefix else 'after'} = 'foundry{when[1]}'"
         elif when[0] in AFTER_MOMENTS:
             after = squad_after(when)
@@ -2408,7 +2408,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if not gate:
             return ""
         g = when_of(gate, len(objs), "a moment's \"after\"")
-        gn = f"foundry{g[1]}" if g[0] in ("starts", "done") else g[1]
+        gn = f"foundry{g[1]}" if g[0] in ("starts", "done", "held") else g[1]
         return f", gw = '{g[0]}', gn = {_lua_str(gn)}"
     for i, o in enumerate(objs, 1):
         kind = o.get("type")
@@ -2426,7 +2426,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if reward:
             head += f", bonus = {reward}"
             when = reveal_of(o, len(objs), i)
-            if when[0] in ("starts", "done"):
+            if when[0] in ("starts", "done", "held"):
                 head += f", reveal = '{when[0]}', after = 'foundry{when[1]}'"
             elif when[0] == "zone":
                 head += f", reveal = 'zone', rzone = {_lua_str(when[1])}"
@@ -2558,6 +2558,11 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                         if not isinstance(cps, (int, float)) or isinstance(cps, bool) or not 0 < cps <= 4:
                             raise ValueError(f"objective {i}: \"catch_up\" \"path_speed\" is above 0, up to 4")
                         row += f", cpath = {_lua_str(cpath.strip())}, cpspeed = {float(cps):g}"
+                        # 0.611: its nodes: one sent along it goes on from the next ahead of him
+                        pp = getattr(zone_centre, "path_points", None) if zone_centre else None
+                        pts = pp(cpath.strip()) if pp else None
+                        if pts and 2 <= len(pts) <= 300:
+                            row += ", cpts = { " + ", ".join(f"{float(q[0]):.1f}, {float(q[2]):.1f}" for q in pts) + " }"
                 # 0.534: how they keep up (foundry_Pace); with "catch_up" that does
                 pace = o.get("follow_speed", "match")
                 if pace not in FOLLOW_SPEEDS:
@@ -2903,7 +2908,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         if c.get("from") not in (None, "", "start"):
             # when it begins: an objective starts or is done, or the player enters a zone
             when = when_of(c["from"], len(objs), f"fail condition {k}")
-            if when[0] in ("starts", "done"):
+            if when[0] in ("starts", "done", "held"):
                 row += f", from = '{when[0]}', after = 'foundry{when[1]}'"
             elif when[0] in AFTER_MOMENTS:
                 row += f", from = '{when[0]}'" + squad_after(when)
@@ -3006,12 +3011,19 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                         for k, c in enumerate(doc.get("fail") or [], 1) if c.get("type") == "escapes")
     fail_cbs += "".join(f"function foundry_Casualty{k}(s, h, b, a, n) foundry_CasualtyHit({k}, n) end\n"
                         for k, c in enumerate(doc.get("fail") or [], 1) if c.get("type") == "casualties")
+    # 0.611: "held:<n>" comes only for a bonus the end waits for
+    for part in ("radio", "music", "weather", "waves", "orders", "actions"):
+        for k, it in enumerate(doc.get(part) or [], 1):
+            mh = re.search(r"\bheld:(\d+)", str((it.get("when") if isinstance(it, dict) else "") or ""))
+            if mh and 1 <= int(mh.group(1)) <= len(objs) and not objs[int(mh.group(1)) - 1].get("hold_completion"):
+                raise ValueError(f"{part} {k}: \"held:{mh.group(1)}\" needs objective {mh.group(1)} to be a bonus "
+                                 f"with \"hold_completion\" (the end never waits for it)")
     radio = []
     for k, line in enumerate(doc.get("radio") or [], 1):
         # "end": as the contract completes (it waits for the line)
         when = ("end",) if line.get("when") == "end" else when_of(line.get("when"), len(objs), f"radio line {k}")
         row = f"when = '{when[0]}'"
-        if when[0] in ("starts", "done"):
+        if when[0] in ("starts", "done", "held"):
             row += f", after = 'foundry{when[1]}'"
         elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
@@ -3043,7 +3055,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             raise ValueError(f"{what}: \"play\" is a track (music.Card_Ace) or \"normal\", not {play!r}")
         when = ("end",) if line.get("when") == "end" else when_of(line.get("when"), len(objs), what)
         row = f"when = '{when[0]}'"
-        if when[0] in ("starts", "done"):
+        if when[0] in ("starts", "done", "held"):
             row += f", after = 'foundry{when[1]}'"
         elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
@@ -3065,7 +3077,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                              f"not {preset!r}")
         when = ("end",) if line.get("when") == "end" else when_of(line.get("when"), len(objs), what)
         row = f"when = '{when[0]}'"
-        if when[0] in ("starts", "done"):
+        if when[0] in ("starts", "done", "held"):
             row += f", after = 'foundry{when[1]}'"
         elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
@@ -3099,7 +3111,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             arrives[n] = wave_layer(asset_id, k)
         when = when_of(w.get("when"), len(objs), what)
         row = f"when = '{when[0]}'"
-        if when[0] in ("starts", "done"):
+        if when[0] in ("starts", "done", "held"):
             row += f", after = 'foundry{when[1]}'"
         elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
@@ -3141,7 +3153,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             members = squad_members(o["squad"])         # (and its layer loads with the script)
         when = when_of(o.get("when"), len(objs), what)
         row = f"when = '{when[0]}'"
-        if when[0] in ("starts", "done"):
+        if when[0] in ("starts", "done", "held"):
             row += f", after = 'foundry{when[1]}'"
         elif when[0] in AFTER_MOMENTS:
             row += squad_after(when)
@@ -7107,6 +7119,16 @@ if tFoundryHeldBy ~= held.name then
 tFoundryHeldBy = held.name
 foundry_Note('complete: waiting for bonus ' .. held.name .. ' (' .. held.kind .. ')')
 end
+-- 0.611 (Tunnel Rat: the ace verified, then silence): said once a bonus, when
+-- no verify screen is up: its objective again, and its "held:<n>" moment
+if not held.heldSaid and not tFoundryCards[1] then
+held.heldSaid = true
+foundry_Note('complete: ' .. held.name .. ' shown again: the contract waits for it')
+util_ObjMsgPrint{{ sMsg = held.text, sType = 'BON_OBJ_ADD', vIdx = 2, sObjective = held.name }}
+foundry_Waves('held', held.name)
+foundry_Actions('held', held.name) foundry_Orders('held', held.name)
+foundry_Radio('held', held.name) foundry_Musics('held', held.name) foundry_Weathers('held', held.name)
+end
 if not bFoundryFinishTick then bFoundryFinishTick = true Event_RelativeTimer('foundry_FinishTick', 'b', 1.0) end
 return
 end
@@ -7115,7 +7137,9 @@ local b = tFoundryActive[tFoundryHeldBy]
 foundry_Note('complete: ' .. tFoundryHeldBy .. ' ' .. ((b and b.wasLost) and 'lost' or 'done') .. ', completing')
 tFoundryHeldBy = nil
 end
-if not bFoundryEndSaid then bFoundryEndSaid = true foundry_Radio('end') foundry_Musics('end') foundry_Weathers('end') end   -- the lines for the end
+-- 0.611 (PIJ 3: the last line played between the verify screen and the
+-- completion): with a card's screen up, the end's lines wait for foundry_EndNow
+if not tFoundryCards[1] then foundry_EndSaid() end
 -- 0.492: completed at once (Gaza: several seconds' wait after the last
 -- objective). It used to wait for every queued radio line, its own "end"
 -- lines too (each 3.5 s late in the banter queue, then the line itself);
@@ -7152,7 +7176,15 @@ else
 foundry_EndNow()
 end
 end
+-- the lines, music and weather for the end, once
+function foundry_EndSaid()
+if bFoundryEndSaid then return end
+bFoundryEndSaid = true
+foundry_Note('complete: the lines for the end')
+foundry_Radio('end') foundry_Musics('end') foundry_Weathers('end')
+end
 function foundry_EndNow()
+foundry_EndSaid()
 bFoundryCompleted = true
 -- 0.572: each bonus that started and wasn't earned, by name (lost, or still under way)
 local sUnearned = ''
@@ -8861,9 +8893,12 @@ end
 -- 0.5 m/s) for 3 s is given the same order again, as often as he stops; each
 -- try 2 s further apart, up to 10, from 3 again once he's gone on for 3 s.
 -- Not one asleep, subdued, aboard, at the path's end, or given another order.
--- The game takes the path's nearest node, or the next if that one is behind
--- the way he faces (0x937B0).
+-- The game takes a vehicle to the path's nearest node, or the next if that one
+-- is behind (0x937B0), but someone on foot to the node he was making for, or
+-- to the first once anything else has taken him off the path (0x84020, 0.611):
+-- Foundry_PathNode has Foundry Console put him back to his own.
 tFoundryStand = tFoundryStand or {}
+tFoundryWalk = {}          -- (whose node on which path Foundry Console keeps)
 function foundry_Keys(t)              -- (a list first: entries come and go while they're looked at)
 local l = {}
 for k, v in pairs(t) do table.insert(l, k) end
@@ -8884,6 +8919,13 @@ local ours = false
 for i, w in ipairs(tFoundryStops or {}) do if w.a == a then ours = true end end
 if not ours then return end
 tFoundryStand[a] = { h = h, po = tFoundryPathOf[a], cmd = tFoundryCmdOf[a], still = 0, tries = 0, wait = 3 + (rest or 0), least = 3 + (rest or 0) }
+if tFoundryPathOf[a] then
+local to = tFoundryPathOf[a].to
+if Foundry_PathNode and tFoundryWalk[a] ~= to then
+tFoundryWalk[a] = to
+foundry_Note('flee: ' .. a .. ' on ' .. to .. (Foundry_PathNode(a, to, 1) and ': kept to the node he gets to' or ': his node is NOT watched'))
+end
+end
 if not bFoundryStandTick then bFoundryStandTick = true Event_RelativeTimer('foundry_StandTick', 'b', 1.0) end
 end
 -- how many looks (1 s) he has stood in a row; nil: not one to look at now
@@ -8983,6 +9025,7 @@ Ai_CommandClearAll(a)
 Actor_SetPosition(a, x, y + 0.2, z)
 foundry_Note(foundry_WedgeSaid(a, w) .. 'placed on node ' .. i .. ', ' .. foundry_Tenths(foundry_FollowDist(x, z, w.lx, w.lz))
              .. ' m on, player ' .. foundry_Tenths(pd) .. ' m off, ' .. (looking and 'looking' or 'not looking'))
+if Foundry_PathNode then Foundry_PathNode(a, po.to, i) end       -- (or he'd walk back to the node he was making for)
 w.lx, w.lz, w.wx, w.sent = x, z, nil, nil
 return true
 end
@@ -10283,6 +10326,16 @@ function foundry_EscortGo(o, a, k)
 if not o.ch then o.ch = {} end
 Ai_CommandClearAll(a)
 if o.cpath then
+-- 0.611 (Tunnel Rat: hostages walked back to their cells at every catch-up):
+-- for someone on foot the game starts a path afresh at its first node,
+-- 'closestnode' or not (0x84020); Foundry_PathNode has them go on from the
+-- nearest one ahead
+local n, nn, past, nd = nil, nil, nil, nil
+if o.cpts then n, nn, past, nd = foundry_FleeNode(a, { pts = o.cpts, mode = 'oneway' }) end
+if n and past and n < nn then n = n + 1 end
+local set = n and Foundry_PathNode and Foundry_PathNode(a, o.cpath, n)
+foundry_Note(o.name .. ': ' .. tostring(a) .. ' sent along ' .. o.cpath .. (n and (' from node ' .. n .. ' of ' .. nn .. ', the next ahead of him') or ' (its nodes not known)')
+             .. (set and '' or ': NOT set, the game may start him at node 1'))
 o.ch[k] = Ai_CommandQueue(a, 'PathMove', o.cpath, o.cpspeed, 'oneway', 'closestnode', 'hiPri')
 else
 o.ch[k] = Ai_CommandQueue(a, 'MoveToActor', 'player0', o.cspeed or 1, 3, 'hiPri')

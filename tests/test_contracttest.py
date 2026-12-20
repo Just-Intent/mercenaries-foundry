@@ -448,6 +448,9 @@ class ContractTestTests(unittest.TestCase):
         self.assertEqual(notes.count("sent back"), 1, notes)
         self.assertIn("flee: runner wedged at (22, -40): placed on node 7, 2 m on, player 178 m off, not looking", notes)
         self.assertEqual(g.riding.get("runner"), "car", notes)
+        # 0.611: kept to his node from the start, and to the one he's put on
+        self.assertEqual([a for n, a in g.calls if n == "Foundry_PathNode"],
+                         [("runner", "flee_path", 1.0), ("runner", "flee_path", 7.0)])
         # near and looking: only at the 6th try; near and not looking: at the 4th
         seen, hidden = run(True, True)[1], run(False, True)[1]
         self.assertIn("placed on node 7, 2 m on, player 0 m off, looking", seen)
@@ -860,6 +863,26 @@ class ContractTestTests(unittest.TestCase):
             build({"objectives": [{"type": "escort", "text": "B", "targets": ["doc"], "zone": "lz",
                                    "catch_up": {"path": "p", "path_speed": 9}}]})
 
+    def test_catch_up_path_from_the_next_node_ahead(self):
+        # 0.611 (Tunnel Rat): the game starts someone on foot at a path's first
+        # node; the contract picks the next ahead and Foundry Console holds him to it
+        doc = {"objectives": [{"type": "escort", "text": "Bring him", "targets": ["doc"], "zone": "lz",
+                               "catch_up": {"path": "tun_out"}}]}
+        scripts, world = build(doc)
+        g = ct.ContractGame(scripts, world, set(), set())
+        ct.start(g, "sw_sk30", {})
+        g.advance(3)
+        o = g.mission_globals()["tFoundryObjectives"].get(1.0)
+        g.mission_globals()["tNodes"] = None
+        o.set("cpts", ct.LuaTable())
+        for i, v in enumerate((10, 0, 20, 0, 40, 0, 80, 0), 1):
+            o.get("cpts").set(float(i), float(v))
+        for x, node in ((0, 1), (12, 2), (39, 3), (41, 4), (79, 4), (90, 4)):
+            g.positions["doc"] = (float(x), 0.0, 0.0)
+            g.invoke(g.mission, "foundry_EscortGo", o, "doc", 1.0)
+            self.assertEqual([a for n, a in g.calls if n == "Foundry_PathNode"][-1], ("doc", "tun_out", float(node)), x)
+            self.assertIn(f"doc sent along tun_out from node {node} of 4, the next ahead of him", g.notes[-1])
+
     def test_a_deliver_whose_vehicle_died_earlier_is_lost(self):
         # 0.550: Gaza's sw_sk20: the van destroyed while he filmed (the objective
         # before), so the next drive's destroyed event never fired: it hung
@@ -1107,6 +1130,52 @@ class ContractTestTests(unittest.TestCase):
                 self.assertIn("bonus foundry2 (escort) started, not earned (still under way)", notes)
         with self.assertRaises(ValueError):
             build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz", "hold_completion": True}]})
+
+    def test_a_held_end_is_told(self):
+        # 0.611 (Tunnel Rat: the ace verified, then silence, the hostages inside):
+        # once his screen has closed, the bonus shown again and its "held:" lines
+        objs = [dict(CARD_DOC["objectives"][0]), {"type": "escort", "text": "Out", "targets": ["nurse"], "zone": "lz",
+                                                  "bonus": 150000, "reveal": "start", "hold_completion": True}]
+        doc = dict(CARD_DOC, objectives=objs, radio=[{"when": "held:2", "text": "They're still inside."},
+                                                     {"when": "end", "text": "Good work."}])
+        scripts, world = build(doc)
+        world.actors |= {"nurse"}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.HOLD_BACK = True
+        ct.start(g, "sw_sk30", {})
+        g.advance(5)
+        self.assertIsNone(ct.play(g))
+        notes = " | ".join(g.notes)
+        order = [notes.index(s) for s in ("complete: waiting for bonus foundry2", "verify screen: clubs2 closed",
+                                          "complete: foundry2 shown again", "radio.foundry1 ", "complete: foundry2 done",
+                                          "complete: the lines for the end", "radio.foundry2 ", "COMPLETE")]
+        self.assertEqual(order, sorted(order), notes)
+        self.assertEqual(notes.count("shown again"), 1)
+        # not told, or the last lines over the verify screen: caught
+        key = name_hash("sw_sk30")
+        for old, new, want in (("held.heldSaid = true\n", "held.heldSaid = true\nif true then return end\n", "stalled at"),):
+            bad = dict(scripts)
+            self.assertIn(old, bad[key])
+            bad[key] = bad[key].replace(old, new)
+            rep = ct.test_contract("sw_sk30", bad, world, retail(bad), {})
+            self.assertTrue(any(want in p for p in rep.problems), rep.problems)
+        with self.assertRaisesRegex(ValueError, "never waits"):
+            build(dict(doc, radio=[{"when": "held:1", "text": "x"}]))
+
+    def test_lines_for_the_end_wait_for_the_last_card(self):
+        # 0.611 (PIJ 3): the last line played between the verify screen and the completion
+        doc = dict(CARD_DOC, radio=[{"when": "end", "text": "Good work."}])
+        scripts, world = build(doc)
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual(rep.problems, [])
+        key, gate = name_hash("sw_sk30"), "if not tFoundryCards[1] then foundry_EndSaid() end"
+        bad = dict(scripts)
+        self.assertIn(gate, bad[key])
+        bad[key] = bad[key].replace(gate, "foundry_EndSaid()")
+        rep = ct.test_contract("sw_sk30", bad, world, retail(bad), {})
+        self.assertIn("its lines for the end started before the last verify screen closed", rep.problems)
 
     def test_a_captive_or_bystander_never_drives(self):
         """0.593 (Signal's getaway): its driver out and subdued beside it isn't put back at the wheel, nor is a passer-by."""

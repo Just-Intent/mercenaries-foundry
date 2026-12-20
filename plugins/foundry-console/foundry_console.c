@@ -1531,6 +1531,7 @@ static void pool_check(const char *when)
     }
 }
 
+static void walkers_update(void);      /* Foundry_PathNode's, below */
 static void fly_update(double dt);     /* Foundry_FlyLoop's, below */
 static void unseen_poll(double dt);    /* Foundry_RemoveUnseen's, below */
 static unsigned unseen_count;
@@ -1801,6 +1802,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     if (sample_playing) pool_watch(u->wall_delta_seconds);
     if (sample_playing) shapes_watch(u->wall_delta_seconds);
     if (sample_playing) fly_update(u->wall_delta_seconds);
+    if (sample_playing) walkers_update();
     if (sample_playing) upright_update(u->wall_delta_seconds);
     if (sample_playing) unseated_poll(u->wall_delta_seconds);
     if (sample_playing) traffic_watch_poll(u->wall_delta_seconds);
@@ -6240,6 +6242,123 @@ static int MERC_PLUGIN_CALL cmd_ai_alert(void *ud, uint32_t L)
     return 1;
 }
 
+/* 0.611: Foundry_PathNode(actor, path, node): someone on foot goes on along
+ * `path` from that node (1 the first), now and after anything takes them off it.
+ * The big mod's hostages walked back to their cells at each catch-up. A
+ * person's brain (vtables 0x2E59E8, 0x2E5D18, 0x2E6290...) keeps a path
+ * follower at +0x6F0: the path at +0x700, its mode +0x704, the node they make
+ * for at +0x708 (16 bits). PathMove's step (0x84020) calls 0x82160 with node 0
+ * each time, which takes it when the path isn't the one being followed already
+ * (+0x18 is the follower), or another thing took over in between (Follow, a
+ * fight, a move elsewhere), and goes on from the node kept otherwise. So
+ * 'closestnode' does nothing for people on foot (it does for vehicles,
+ * 0x937B0): one sent down a path afresh walks to its first node, however far
+ * along he is. (A node of -1 would have the game look for the nearest,
+ * 0x83980; nothing on this way gives one.) Here a person named by a script is
+ * watched each frame: as they take the path up, the node asked for, or else
+ * the last they were making for, is put in place of the 0. Retail's own
+ * people aren't touched. Returns true when watched, false for someone with no
+ * brain of that kind. The same call with no path stops it. */
+#define WALK_FOLLOWER 0x6F0u
+typedef struct { uint32_t handle, obj, brain, path; int want, last, on, said; char who[40], name[64]; } Walker;
+static Walker walkers[32];
+
+static int walker_path(uint32_t brain, uint32_t *path, int *node, uint32_t *mode)
+{
+    uint32_t vt = 0, fn = 0, cur = 0;
+    int16_t n = 0;
+    *path = 0; *node = 0;
+    if (!brain || !host->read_guest(host->context, brain, &vt, 4) || !vt ||
+        !host->read_guest(host->context, vt + 0xB0u, &fn, 4) || fn != 0x82160u) return -1;   /* not (any more) a person's */
+    if (!host->read_guest(host->context, brain + 0x18u, &cur, 4) ||
+        !host->read_guest(host->context, brain + WALK_FOLLOWER + 0x10u, path, 4) ||
+        !host->read_guest(host->context, brain + WALK_FOLLOWER + 0x18u, &n, 2)) return -1;
+    if (mode) host->read_guest(host->context, brain + WALK_FOLLOWER + 0x14u, mode, 4);
+    *node = n;
+    return cur == brain + WALK_FOLLOWER && *path;
+}
+
+static void walker_set(Walker *w, int node, const char *why)
+{
+    const int16_t n = (int16_t)node;
+    if (!host->write_guest(host->context, w->brain + WALK_FOLLOWER + 0x18u, &n, 2)) return;
+    if (w->said++ < 40) {
+        char line[200];
+        snprintf(line, sizeof(line), "path node: %s on %s goes on from node %d (%s)", w->who, w->name, node + 1, why);
+        host->log(host->context, line);
+    }
+}
+
+static void walkers_update(void)
+{
+    for (unsigned i = 0; i < sizeof(walkers) / sizeof(walkers[0]); i++) {
+        Walker *w = &walkers[i];
+        if (!w->handle) continue;
+        MercGuestCall c;
+        uint32_t path = 0, mode = 0;         /* 1 there and back, 2 round and round, else one way */
+        int node = 0;
+        if (!guest(MF_FN_World_ObjectFromHandle, 0, 1, &w->handle, &c) || c.eax != w->obj) { w->handle = 0; continue; }
+        const int on = walker_path(w->brain, &path, &node, &mode);
+        if (on < 0) { w->handle = 0; continue; }
+        if (!on || path != w->path) { w->on = 0; continue; }
+        if (w->want >= 0) {
+            if (node != w->want) { walker_set(w, w->want, "asked for"); node = w->want; }
+            w->want = -1;
+        } else if (node < w->last && (!w->on || (node == 0 && mode != 1 && mode != 2))) {
+            walker_set(w, w->last, "the game had started the path over");
+            node = w->last;
+        }
+        w->on = 1;
+        w->last = node;
+    }
+}
+
+static int MERC_PLUGIN_CALL cmd_path_node(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t a[2] = {L, 1}, obj = 0, brain = 0, handle = 0, m = 0, path = 0, at = 0;
+    char name[64] = {0};
+    int node = 0, was = 0, seen = -1, free_slot = -1, slot = -1;
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, a);
+    if (top < 1 || !guest(MF_FN_Lua_ArgActor, 0, 2, a, &c) || !(obj = c.eax)) return 0;   /* the world object */
+    if (!host->read_guest(host->context, obj + MF_OFF_WorldObject_handle, &handle, 4) || !handle) return 0;
+    if (!guest(MF_FN_World_ObjectFromHandle, 0, 1, &handle, &c) || c.eax != obj) return 0;
+    for (int i = 0; i < (int)(sizeof(walkers) / sizeof(walkers[0])); i++) {
+        if (walkers[i].handle == handle) slot = i;
+        else if (!walkers[i].handle && free_slot < 0) free_slot = i;
+    }
+    if (top >= 2) lua_arg_text(L, 2, name, sizeof(name));
+    if (!name[0]) { if (slot >= 0) walkers[slot].handle = 0; return 0; }
+    if (top >= 3) { a[1] = 3; if (guest(MF_FN_Lua_ArgNumber, 0, 2, a, &c) && c.st0 >= 1) node = (int)c.st0 - 1; }
+    a[1] = 1;
+    if (guest(MF_FN_Lua_ArgAi, 0, 2, a, &c)) brain = c.eax;
+    host->read_guest(host->context, MF_VAR_g_PathManager, &m, 4);
+    if (m) { uint32_t hash = hash_name(name); if (guest(MF_FN_PathManager_FindPath, m, 1, &hash, &c)) path = c.eax; }
+    if (brain && path) seen = walker_path(brain, &at, &was, NULL);
+    if (slot < 0) slot = free_slot;
+    const int ok = seen >= 0 && slot >= 0;
+    if (ok) {
+        Walker *w = &walkers[slot];
+        if (w->handle != handle) { memset(w, 0, sizeof(*w)); w->handle = handle; }
+        if (!lua_arg_text(L, 1, w->who, sizeof(w->who))) w->who[0] = 0;
+        snprintf(w->name, sizeof(w->name), "%s", name);
+        w->obj = obj; w->brain = brain; w->path = path;
+        w->want = w->last = node;
+    } else {
+        static unsigned said;
+        if (said++ < 20) {
+            char line[200];
+            snprintf(line, sizeof(line), "path node: %s: NOT watched (%s)", name, !path ? "no such path" : !brain ? "no AI" :
+                     seen < 0 ? "not a person's AI" : "32 are watched already");
+            host->log(host->context, line);
+        }
+    }
+    uint32_t b[2] = {L, ok ? 1u : 0u};
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    return 1;
+}
+
 /* Foundry_IsEngaging(actor): true when its AI is on alert or fighting
  * (Foundry_AiAlert 1 or 2), false when calm, nil with no AI. */
 static int MERC_PLUGIN_CALL cmd_is_engaging(void *ud, uint32_t L)
@@ -8502,6 +8621,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_FindPlaced", cmd_find_placed, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiAlert", cmd_ai_alert, NULL) ||
         !h->add_lua_command(h->context, "Foundry_IsEngaging", cmd_is_engaging, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_PathNode", cmd_path_node, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiTarget", cmd_ai_target, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MoveObject", cmd_move_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_OwnerlessZone", cmd_ownerless_zone, NULL) ||

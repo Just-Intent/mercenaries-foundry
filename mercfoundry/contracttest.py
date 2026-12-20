@@ -726,6 +726,8 @@ class ContractGame(Game):
             "Utility_SetSporeAllowHibernation": lambda a=None, on=True, *_: (
                 (G.kept_awake.discard if truthy(on) else G.kept_awake.add)(_s(a)), ())[1],
             "Ai_EnableHornResponse": lambda a=None, on=True, *_: (rec("Ai_EnableHornResponse", _s(a), truthy(on)) or ())[:0],
+            # 0.611: someone on foot kept to a node of his path
+            "Foundry_PathNode": lambda a=None, p=None, n=1, *_: (rec("Foundry_PathNode", _s(a), _s(p), float(n or 1)), (p is not None,))[1],
             "Foundry_Subtitle": lambda cue=None, secs=None, *_: (cue is not None and float(secs or 0) > 0,),
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),
@@ -1287,6 +1289,7 @@ class ContractGame(Game):
     # it back
     ESCORT_WALK = False
     WENT_BACK = False
+    HOLD_BACK = False               # 0.611: a "hold_completion" bonus is left until the end waits for it
     PLAYER_CAR = "sim_player_car"   # 0.550: the stand-in player's own car (someone rides with them)
     on_foot = False                 # 0.568: the player out of it (at a hold's zone)
     hp = {}                         # 0.570: health below 100 (a test's hits)
@@ -1876,6 +1879,8 @@ def play(g, stop=None):
         for o in _active(g):
             name = _s(o.get("name"))
             since = g.started.setdefault(name, g.time)
+            if g.HOLD_BACK and truthy(o.get("hold")) and not any(f"complete: {name} shown again" in n for n in g.notes):
+                continue                # 0.611: left until the end waits for it
             if g.time - since >= PACE:
                 _act(g, o)
         _visit_moments(g)
@@ -1996,15 +2001,15 @@ def _results(g, cid, src_globals):
         if _s(u).lower() not in unlocked:
             bad.append(f"the shop item {_s(u)} wasn't unlocked")
     for i, r in enumerate(_items(src_globals.get("tFoundryRadio")), 1):
-        if _s(r.get("when")) == "unboarded":
-            continue                    # 0.593: a fallback for a board order that failed (here he boards)
+        if _s(r.get("when")) in ("unboarded", "held"):
+            continue                    # (0.611: held: _held_run's) 0.593: a fallback for a board order that failed (here he boards)
         if not truthy(r.get("said")):
             bad.append(f"radio line {i} ({_s(r.get('when'))}{' ' + _s(r.get('after') or r.get('zone')) if r.get('after') or r.get('zone') else ''}) never came")
     for i, w in enumerate(_items(src_globals.get("tFoundryWaves")), 1):
-        if not truthy(w.get("loaded")):
+        if _s(w.get("when")) != "held" and not truthy(w.get("loaded")):
             bad.append(f"wave {i} ({_s(w.get('layer'))}) never came")
     for i, o in enumerate(_items(src_globals.get("tFoundryOrders")), 1):
-        if _s(o.get("when")) == "unboarded":
+        if _s(o.get("when")) in ("unboarded", "held"):
             continue
         if not truthy(o.get("given")):
             bad.append(f"order {i} ({_s(o.get('act'))} to {_s(o.get('squad'))}) never given")
@@ -2250,6 +2255,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     rep.problems += _card_problems(g, mg)
     rep.problems += _alive_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _paused_run(cid, scripts, world, retail, rows)
+    rep.problems += _held_run(cid, mg, scripts, world, retail, rows)
     # each fail condition on a run of its own
     for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
@@ -2356,6 +2362,11 @@ def _card_problems(g, mg, alive=False):
                 if n > 0:
                     due[n] += int(float(o.get("down") or 0))
     out = list(g.screens_cut)
+    # 0.611 (PIJ 3): the lines for the end come once the last card's screen has closed
+    said = [i for i, n in enumerate(g.notes) if "complete: the lines for the end" in n]
+    shut = [i for i, n in enumerate(g.notes) if re.search(r"verify screen: \S+ (closed|cut short|WARNING)", n)]
+    if said and shut and said[0] < shut[-1]:
+        out.append("its lines for the end started before the last verify screen closed")
     paid = Counter()
     for n, a in g.calls:
         if n == "Desktop_BeginWinSequence":
@@ -2384,6 +2395,32 @@ def _paused_run(cid, scripts, world, retail, rows):
         return ["paused as its completion screen was asked for: the screen never came and the contract never ended"]
     n = sum("end screen: win closed" in x for x in g.notes)
     return [] if n == 1 else [f"paused as its completion screen was asked for: it ended {n} times, not once"]
+
+
+def _held_run(cid, mg, scripts, world, retail, rows):
+    """0.611: a contract with a "hold_completion" bonus, played again with the main
+    objectives done first (Tunnel Rat's ace verified, the hostages still
+    inside): the player is told what the end waits for, and it ends once that's done."""
+    if not any(isinstance(o, LuaTable) and truthy(o.get("hold")) for o in _items(_tbl(mg.get("tFoundryBonus")) or LuaTable())):
+        return []
+    g = _new_game(scripts, world, retail)
+    g.HOLD_BACK = True
+    if start(g, cid, rows):
+        return []                   # (the plain run says why)
+    g.advance(5.0)
+    mine = dict(g.mission_globals()) if g.mission else {}
+    stalled = play(g)
+    what = "with its held bonus left to the end"
+    if stalled or "lose" in g.flags:
+        return [f"{what}: {'stalled at ' + stalled if stalled else 'failed on its own'}; "
+                f"last steps: {' | '.join(n.split(': ', 1)[-1] for n in g.notes[-3:])}"]
+    g.advance(10.0)
+    waited = {m.group(1) for m in (re.search(r"complete: waiting for bonus (\S+)", n) for n in g.notes) if m}
+    out = [f"{what}: the end waited for {n} and the player wasn't told" for n in sorted(waited)
+           if not any(f"complete: {n} shown again" in x for x in g.notes)]
+    out += [f"{what}: radio line {i} (held {_s(r.get('after'))}) never came" for i, r in enumerate(_items(mine.get("tFoundryRadio")), 1)
+            if _s(r.get("when")) == "held" and _s(r.get("after")) in waited and not truthy(r.get("said"))]
+    return out + [f"{what}: {p}" for p in _card_problems(g, mine)]
 
 
 def _alive_run(cid, mg, scripts, world, retail, rows):

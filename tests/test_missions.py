@@ -746,8 +746,8 @@ class MissionTests(unittest.TestCase):
                "unlocks": ["template_support_deliverH2"], "done_mail": {"subject": "Thanks", "body": "Good work."}}
         lua = missions.objectives_script("sw_allies11", doc, lambda squad: [])
         self.assertIn("{ when = 'end', sound = 'fio.S10DONE' }", lua)
-        self.assertIn("if not bFoundryEndSaid then bFoundryEndSaid = true foundry_Radio('end') foundry_Musics('end') "
-                      "foundry_Weathers('end') end", lua)
+        self.assertIn("foundry_Radio('end') foundry_Musics('end') foundry_Weathers('end')", lua)
+        self.assertIn("if not tFoundryCards[1] then foundry_EndSaid() end", lua)        # 0.611: not over a verify screen
         self.assertIn("tFoundryUnlocks = { 'template_support_deliverH2' }", lua)
         self.assertIn("sFoundryDoneMail = 'sw_allies11_done'", lua)
         self.assertIn("for i, s in ipairs(tFoundryUnlocks) do Shop_UnlockItem(s) end", lua)
