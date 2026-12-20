@@ -175,8 +175,15 @@ def _new_models(data, folder, result):
                                                      fresh_bounds=True)
         else:
             from .. import gltf_model
+            # 0.614: joints the .new.json poses with {"position", "rotation" or
+            # "axis"} are posed first: the file's pieces bind to the new pose
+            # and stay where it draws them (a drone's propeller on a rotor
+            # joint turned to spin about the nose)
+            mr, posed = _move_joints(mr, sr, spec_doc, where, posed_only=True)
             nm, ns, report = gltf_model.import_gltf(mr, sr, f, material_hash=_glb_textures(data, name, f, result),
-                                                    no_collision=nocoll, fresh_bounds=True)
+                                                    no_collision=nocoll, fresh_bounds=True, fixed_joints=posed)
+            if posed:
+                result.changes.append(f"model {name}: joints posed, its pieces drawn on them ({', '.join(posed)})")
         # the base's pieces the file didn't take over (other levels of detail
         # or damage states the import left alone) go too; originals stay
         # first, in order, the file's new pieces after them
@@ -239,7 +246,7 @@ def _new_models(data, folder, result):
                 ns = collision._edit_segments(ns, lambda b: _hull_body(b, name, result))
         elif one_body and report.collision_boxes and len(model.decode(nm, ns).collision) == 1:
             ns = collision.set_segments_flags(ns, {0: 15})
-        nm, moved = _move_joints(nm, ns, spec_doc, where)
+        nm, moved = _move_joints(nm, ns, spec_doc, where, posed_too=f.suffix.lower() == ".obj")
         result.warnings += [f"model {name}: {w}" for w in rotor_warnings(model.decode(nm, ns))]
         data.new("streamed.dsk", key, model.MODEL, nm)
         data.new("streamed.dsk", key, model.SEGMENTS, ns)
@@ -535,28 +542,99 @@ def _mesh_collision(mr, sr, where, most=None, skip=()):
     _mesh_collision.last_count = len(tris)
     return collision.mesh_block(verts, tris, name_hash(root.name)), simplified
 
-def _move_joints(mr, sr, spec_doc, where):
+def _is_xyz(v, n=3):
+    return isinstance(v, (list, tuple)) and len(v) == n and all(
+        isinstance(c, (int, float)) and not isinstance(c, bool) for c in v)
+
+
+def _arc(a, b):
+    """The shortest-turn unit quaternion (x, y, z, w) taking direction a onto b."""
+    la, lb = math.sqrt(sum(c * c for c in a)), math.sqrt(sum(c * c for c in b))
+    a, b = [c / la for c in a], [c / lb for c in b]
+    d = sum(x * y for x, y in zip(a, b))
+    if d < -1 + 1e-9:                       # opposite: half a turn about any axis square to a
+        side = (1.0, 0.0, 0.0) if abs(a[0]) < 0.9 else (0.0, 0.0, 1.0)
+        ax = (a[1] * side[2] - a[2] * side[1], a[2] * side[0] - a[0] * side[2], a[0] * side[1] - a[1] * side[0])
+        n = math.sqrt(sum(c * c for c in ax))
+        return (ax[0] / n, ax[1] / n, ax[2] / n, 0.0)
+    ax = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    q = (ax[0], ax[1], ax[2], 1 + d)
+    n = math.sqrt(sum(c * c for c in q))
+    return tuple(c / n for c in q)
+
+
+def _move_joints(mr, sr, spec_doc, where, posed_only=False, posed_too=True):
     """models/<name>.new.json "joints": {<joint>: [x, y, z]}: each joint's
     rest translation (relative to its parent joint, as the skeleton keeps
     it) replaced, its rotation kept, and the pieces bound to it go with it:
     a vehicle's seat and dock points (hp_seat_lf, hp_dock_lf: where the
     rider sits and gets on) and its wheels (a motorcycle on a car's
-    skeleton). Returns (model record, names moved)."""
+    skeleton).
+
+    0.614: {<joint>: {"position": [x, y, z], "rotation": [x, y, z, w]}} or
+    {..., "axis": [x, y, z]} poses the joint: position from its parent as
+    above (left out: kept), rotation its local quaternion as the skeleton
+    keeps it, or axis the model-space direction its local y is to point
+    along (the axis the game spins a rotor's pieces about), turned the
+    least way there. On a glb model these are posed before the file is read
+    (posed_only), so its pieces bind to the new pose where it draws them;
+    the bare form moves afterwards, its pieces with it (posed_too=False).
+    Returns (model record, names moved)."""
     joints = spec_doc.get("joints") or {}
     if not isinstance(joints, dict):
-        raise ValueError(f"{where}: \"joints\" is {{<joint>: [x, y, z]}} (its position from its parent joint)")
+        raise ValueError(f"{where}: \"joints\" is {{<joint>: [x, y, z]}} (its position from its parent joint) "
+                         f"or {{<joint>: {{\"position\": [x, y, z], \"axis\": [x, y, z]}}}}")
     if not joints:
         return mr, []
-    have = {j.name.lower(): j for j in model.decode(mr, sr).joints}
+    js = model.decode(mr, sr).joints
+    have = {j.name.lower(): j for j in js}
     moved = []
-    for name, pos in joints.items():
+    for name, pose in joints.items():
         j = have.get(str(name).lower())
         if j is None:
             raise ValueError(f"{where}: \"joints\": the model has no joint {name!r} "
                              f"(it has {', '.join(sorted(have)[:12])}{' ...' if len(have) > 12 else ''})")
-        if not (isinstance(pos, (list, tuple)) and len(pos) == 3 and all(isinstance(v, (int, float)) for v in pos)):
-            raise ValueError(f"{where}: \"joints\" {name}: give [x, y, z] (metres from its parent joint)")
-        mr = model.with_joint_pose(mr, j.name, j.rotation, [float(v) for v in pos])
+        posed = isinstance(pose, dict)
+        if posed_only and not posed or not posed_too and posed:
+            continue
+        if not posed:
+            if not _is_xyz(pose):
+                raise ValueError(f"{where}: \"joints\" {name}: give [x, y, z] (metres from its parent joint)")
+            mr = model.with_joint_pose(mr, j.name, j.rotation, [float(v) for v in pose])
+            moved.append(j.name)
+            continue
+        extra = set(pose) - {"position", "rotation", "axis"}
+        if extra or not pose:
+            raise ValueError(f"{where}: \"joints\" {name}: give \"position\": [x, y, z] (metres from its parent "
+                             f"joint) and/or \"rotation\": [x, y, z, w] (its local turn) or \"axis\": [x, y, z] "
+                             f"(where its local y points, in model space)"
+                             + (f", not {', '.join(sorted(map(str, extra)))}" if extra else ""))
+        if "rotation" in pose and "axis" in pose:
+            raise ValueError(f"{where}: \"joints\" {name}: \"rotation\" or \"axis\", not both")
+        pos = j.translation
+        if "position" in pose:
+            if not _is_xyz(pose["position"]):
+                raise ValueError(f"{where}: \"joints\" {name}: \"position\" is [x, y, z] (metres from its parent joint)")
+            pos = tuple(float(v) for v in pose["position"])
+        rot = j.rotation
+        if "rotation" in pose:
+            q = pose["rotation"]
+            n = math.sqrt(sum(c * c for c in q)) if _is_xyz(q, 4) else 0
+            if n < 1e-6:
+                raise ValueError(f"{where}: \"joints\" {name}: \"rotation\" is a quaternion [x, y, z, w]")
+            rot = tuple(float(c) / n for c in q)
+        elif "axis" in pose:
+            a = pose["axis"]
+            if not _is_xyz(a) or sum(c * c for c in a) < 1e-12:
+                raise ValueError(f"{where}: \"joints\" {name}: \"axis\" is a direction [x, y, z] in model space")
+            xf = model.joint_transforms(js)
+            world = xf[name_hash(j.name)][0]
+            parent = xf.get(name_hash(j.parent)) if j.parent and j.parent.lower() != j.name.lower() else None
+            new_world = model._qmul(_arc(model._qrot(world, (0.0, 1.0, 0.0)), [float(c) for c in a]), world)
+            pr = parent[0] if parent else (0.0, 0.0, 0.0, 1.0)
+            rot = model._qmul((-pr[0], -pr[1], -pr[2], pr[3]), new_world)
+        mr = model.with_joint_pose(mr, j.name, rot, pos)
+        js = model.decode(mr, sr).joints
         moved.append(j.name)
     return mr, moved
 

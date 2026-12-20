@@ -39,9 +39,17 @@ class ModelSpecTests(unittest.TestCase):
         Scene.save_model_spec(self.s, "ruin", "fitted", mesh_triangles=None)
         self.assertNotIn("collision", self.read("ruin"))
         for bad in ({"collision": "box"}, {"mesh_triangles": 1}, {"joints": {"a": [1, 2]}},
+                    {"joints": {"a": {"axis": [0, 1, 0], "rotation": [0, 0, 0, 1]}}}, {"joints": {"a": {"spin": [1, 2, 3]}}},
                     {"textures": {"a b": "c"}}, {"colour": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 Scene.save_model_spec(self.s, "ruin", **bad)
+
+    def test_posed_joints_are_kept(self):
+        # 0.614: a joint turned as well as moved
+        self.write("drone", {"base": "veh_heli"})
+        joints = {"rotor": {"position": [0, 1.56, -4.72], "axis": [0, 0, -1]}, "hp_seat": [0, 1, 0]}
+        Scene.save_model_spec(self.s, "drone", joints=joints)
+        self.assertEqual(self.read("drone")["joints"], joints)
 
     def test_a_copy_keeps_its_collision_and_swaps_textures(self):
         self.write("hmmwv_idf", {"base": "veh_hmmwv", "copy": True})

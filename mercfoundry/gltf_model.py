@@ -255,9 +255,11 @@ def _conj(q):
     return (-q[0], -q[1], -q[2], q[3])
 
 
-def read_skeleton(path, model):
+def read_skeleton(path, model, fixed=()):
     """(joints, notes): the model's skeleton as edited in the file, or
-    (None, notes) when it is unchanged.
+    (None, notes) when it is unchanged. Joints named in `fixed` (lower case:
+    posed by the model's .new.json) keep the model's pose whatever the file's
+    nodes say.
 
     Moved joints: a game joint's node that sits somewhere else gets the new
     position; its rotation is kept (Blender may re-orient bones on export,
@@ -294,7 +296,8 @@ def read_skeleton(path, model):
     # New world positions (model space) of the game joints; rotations stay.
     new_pos = {}
     for key, (rot, pos) in xforms.items():
-        new_pos[key] = _flip(_point(world_of(node_of[key]), (0.0, 0.0, 0.0))) if key in node_of else None
+        new_pos[key] = _flip(_point(world_of(node_of[key]), (0.0, 0.0, 0.0))) \
+            if key in node_of and key not in fixed else None
     joints, moved, notes = [], [], []
     world_rot = {k: t[0] for k, t in xforms.items()}
 
@@ -425,13 +428,14 @@ def guess_view(model, pieces):
 
 
 def import_gltf(model_record, segments_record, path, lod=None, damaged=None, material_hash=None,
-                collision=True, no_collision=(), fresh_bounds=False):
+                collision=True, no_collision=(), fresh_bounds=False, fixed_joints=()):
     """Return (model record, segments record, Report), like import_obj.
     lod/damaged default to what the file records, else a best guess from
-    the piece names in it."""
+    the piece names in it. fixed_joints: joints the file mustn't move (posed
+    by the model's .new.json, the record already in their new pose)."""
     from . import model_import
     m = mdl.decode(model_record, segments_record)
-    joints, notes = read_skeleton(path, m)
+    joints, notes = read_skeleton(path, m, {str(n).lower() for n in fixed_joints})
     if joints is not None:
         # The new skeleton goes in first: pieces are then read against it (a
         # piece under a new joint belongs to it) and stored in its joint space.

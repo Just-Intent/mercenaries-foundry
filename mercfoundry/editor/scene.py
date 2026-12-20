@@ -1580,7 +1580,7 @@ class Scene:
         boxes), "fitted" (a box fitted to each piece; the default) or "mesh"
         (the pieces' own triangles, simplified to "mesh_triangles", 400 by
         default), shadow (false: no shadow mesh), and (0.437) "nocoll" (pieces
-        with no collision), "joints" ({joint: [x, y, z]}), "centre_line" (a
+        with no collision), "joints" ({joint: [x, y, z]}, or {joint: {"position", "rotation" or "axis"}}), "centre_line" (a
         wheel model drawn at x 0), "locked" (in locked.dsk too), "textures" (a
         copy's re-skin: {game texture: the mod's}). Other keys stay."""
         import re
@@ -1623,10 +1623,22 @@ class Scene:
                 doc.pop("nocoll", None)
         if "joints" in more:
             joints = more["joints"] or {}
-            if not isinstance(joints, dict) or not all(isinstance(v, list) and len(v) == 3 for v in joints.values()):
-                raise ValueError("joints are {joint: [x, y, z]} (from its parent)")
+            def pose_ok(v):
+                # [x, y, z], or {"position": [x, y, z], "rotation": [x, y, z, w] or "axis": [x, y, z]} (0.614)
+                if isinstance(v, list):
+                    return len(v) == 3
+                return (isinstance(v, dict) and v and set(v) <= {"position", "rotation", "axis"}
+                        and not ("rotation" in v and "axis" in v)
+                        and all(isinstance(x, list) and len(x) == (4 if k == "rotation" else 3) for k, x in v.items()))
+
+            def numbers(v):
+                return [x if isinstance(x, (int, float)) else float(x) for x in v]
+            if not isinstance(joints, dict) or not all(pose_ok(v) for v in joints.values()):
+                raise ValueError("joints are {joint: [x, y, z]} (from its parent), or {joint: {\"position\": "
+                                 "[x, y, z], \"rotation\": [x, y, z, w] or \"axis\": [x, y, z]}}")
             if joints:
-                doc["joints"] = {str(k): [x if isinstance(x, (int, float)) else float(x) for x in v] for k, v in joints.items()}
+                doc["joints"] = {str(k): numbers(v) if isinstance(v, list) else {a: numbers(x) for a, x in v.items()}
+                                 for k, v in joints.items()}
             else:
                 doc.pop("joints", None)
         for k in ("centre_line", "locked"):

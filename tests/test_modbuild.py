@@ -126,6 +126,55 @@ class ModBuildTests(unittest.TestCase):
                 elif base == "x_veh_heli":
                     self.assertTrue(shapes[0].boxes)
 
+    def test_new_model_poses_joints(self):
+        # 0.614: "joints": {"arm": {"position", "axis"}} turns the joint so its
+        # local y (what the game spins a rotor about) points along the axis;
+        # the file's pieces on it stay where it draws them. The bare [x, y, z]
+        # moves the joint and its pieces with it, as before
+        from mercfoundry import gltf
+        from tests.test_gltf_model import write_glb
+        m = model.decode(self.mr, self.sr)
+        doc, binary = gltf.read(gltf.export(m))
+        for n in doc["nodes"]:
+            if "mesh" in n:
+                n["name"] = "new_" + n["name"]
+        drawn = sorted(tuple(round(c, 5) + 0 for c in v) for p in m.pieces if p.joint == name_hash("arm") for v in p.positions)
+        poses = {"posed": {"arm": {"position": [0, 2, -3], "axis": [0, 0, -1]}},
+                 "turned": {"arm": {"rotation": [0, 0, 0, 2]}},
+                 "moved": {"arm": [0, 2, -3]}}
+        for name, joints in poses.items():
+            write_glb(self.project / "models" / f"{name}.glb", doc, binary)
+            self.write(f"models/{name}.new.json", json.dumps({"base": "sample", "joints": joints}))
+        result = modbuild.build(self.project, self.data, self.out)
+        recs = self.records("streamed.dsk")
+
+        def built(name):
+            nm = model.decode(recs[(name_hash(name), model.MODEL)], recs[(name_hash(name), model.SEGMENTS)])
+            rot, pos = model.joint_transforms(nm.joints)[name_hash("arm")]
+            pts = sorted(tuple(round(c, 5) + 0 for c in v) for p in nm.pieces if p.joint == name_hash("arm") for v in p.positions)
+            return model._qrot(rot, (0.0, 1.0, 0.0)), pos, pts
+        for name in ("posed", "turned"):
+            axis, pos, pts = built(name)
+            self.assertEqual(len(pts), len(drawn))
+            for a, b in zip(pts, drawn):                                    # where the file draws them
+                self.assertTrue(all(abs(x - y) < 1e-4 for x, y in zip(a, b)), (name, a, b))
+        axis, pos, _ = built("posed")
+        self.assertTrue(all(abs(x - y) < 1e-5 for x, y in zip(axis, (0, 0, -1))), axis)
+        self.assertTrue(all(abs(x - y) < 1e-5 for x, y in zip(pos, (0, 2, -3))), pos)
+        axis, pos, _ = built("turned")
+        self.assertTrue(all(abs(x - y) < 1e-5 for x, y in zip(axis, (0, 1, 0))), axis)
+        self.assertTrue(all(abs(x - y) < 1e-5 for x, y in zip(pos, (5, 0, 0))), pos)
+        _, pos, pts = built("moved")                                         # the pieces went with it
+        self.assertTrue(all(abs(x - y) < 1e-5 for x, y in zip(pos, (0, 2, -3))), pos)
+        self.assertTrue(all(abs(a[i] - b[i] - (0, 2, -3)[i] + (5, 0, 0)[i]) < 1e-4
+                            for a, b in zip(pts, drawn) for i in range(3)))
+        self.assertIn("model posed: joints posed, its pieces drawn on them (arm)", result.changes)
+        for bad, msg in (({"arm": {"axis": [0, 0, 0]}}, "direction"), ({"arm": {"axis": [0, 1, 0], "rotation": [0, 0, 0, 1]}}, "not both"),
+                         ({"arm": {"spin": 1}}, "not spin"), ({"arm": {"rotation": [1, 2]}}, "quaternion")):
+            self.write("models/posed.new.json", json.dumps({"base": "sample", "joints": bad}))
+            with self.assertRaisesRegex(ValueError, msg):
+                modbuild.build(self.project, self.data, self.out)
+
     def test_new_model_keeps_unedited_pieces(self):
         # a file with the base's pieces as exported (p<n> names, untouched, as
         # a reskinned character's): they stay, drawn at every level of detail
