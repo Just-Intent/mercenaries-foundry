@@ -2090,6 +2090,29 @@ def follow_marker_name(asset_id, k):
     return f"foundry_follow_{asset_id.lower()}_{k}"
 
 
+def back_marker_name(asset_id):
+    """0.608: the marker someone wedged on his path is sent back to."""
+    return f"foundry_back_{asset_id.lower()}"
+
+
+def has_runner(doc):
+    """0.608: someone the standing watch looks at (an escapes fail's or a
+    verify's target) may be sent down a oneway path or to board a vehicle."""
+    return (any(isinstance(c, dict) and c.get("type") == "escapes" for c in doc.get("fail") or [])
+            or any(isinstance(o, dict) and o.get("type") == "verify" for o in doc.get("objectives") or [])) \
+        and any(isinstance(o, dict) and (o.get("do") == "board" or (o.get("do") == "path" and o.get("oneway")))
+                for o in doc.get("orders") or [])
+
+
+def back_markers(asset_id, doc, layer_doc):
+    """[object spec] for the mission's own layer (0.608): the one marker its
+    wedged runners are sent back to, moved as it's needed."""
+    if not has_runner(doc):
+        return []
+    return [{"from": POST_MARKER_FROM, "name": back_marker_name(asset_id),
+             "position": _first_position(layer_doc), "yaw": 0.0}]
+
+
 def _first_position(doc):
     """Any [x, y, z] "position" in a layer doc (where a follow's marker waits
     until it's first moved)."""
@@ -3173,6 +3196,8 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             pts = pp(str(o.get("to"))) if pp else None      # (a looping one too: Signal, Zourob)
             if pts and 2 <= len(pts) <= 300:
                 row += ", pts = { " + ", ".join(f"{float(q[0]):.1f}, {float(q[2]):.1f}" for q in pts) + " }"
+                if o.get("oneway") and has_runner(doc):     # 0.608: their heights, for one put on a node
+                    row += ", py = { " + ", ".join(f"{float(q[1]):.2f}" for q in pts) + " }"
             # 0.602: its longest pause: one standing that long at a point isn't stuck
             pr = getattr(zone_centre, "path_rest", None) if zone_centre else None
             rest = pr(str(o.get("to"))) if pr else 0
@@ -3474,6 +3499,7 @@ tSupport = {{              -- support items for the mission (retail's: mission.l
 tFoundryBonus = {{         -- bonus objectives, shown at the start or on their "reveal"
 {bonus_table}
 }}
+sFoundryBackMark = {_lua_str(back_marker_name(asset_id)) if has_runner(doc) else "nil"}     -- 0.608: where a wedged runner is sent back to
 tFoundryStops = {{ {stop_table} }}     -- 0.579: watched for "stopped:" (escapes, verify targets)
 tFoundryStopVeh = {{ {veh_table} }}    -- (the contract's vehicles: what one's aboard)
 -- 0.584: who the contract needs alive; a map script asks Foundry_ContractGuard(x, z, r)
@@ -8817,7 +8843,89 @@ w.still = 0
 w.wait = w.wait + 2
 if w.wait > 10 and w.wait > (w.least or 3) then w.wait = 10 if (w.least or 3) > 10 then w.wait = w.least end end
 end
+-- 0.608 (PA 3, in game: the ace wedged against a bench, the same path given
+-- six times into the same bench): how many tries in a row at one spot (under
+-- 0.5 m from the last; under 2 m once he's been sent back, and is stuck there
+-- again). The 2nd sends him back to the node before the nearest, or 2 m
+-- sideways; from the 4th he's put on the next node ahead once the player
+-- doesn't face him or is over 25 m off, at the 6th whatever the player does.
+function foundry_Wedged(a, w)
+local x, z = w.lx, w.lz
+if w.wx and foundry_FollowDist(x, z, w.wx, w.wz) < (w.sent and 2 or 0.5) then w.wn = w.wn + 1
+else w.wx, w.wz, w.wn, w.sent = x, z, 1, nil end
+return w.wn
+end
+function foundry_WedgeSaid(a, w)
+return 'flee: ' .. a .. ' wedged at (' .. foundry_Tenths(w.lx) .. ', ' .. foundry_Tenths(w.lz) .. '): '
+end
+-- sent to a spot first (the contract's one marker, so one at a time): false if he can't be
+function foundry_SendBack(a, w, bx, by, bz, what)
+local u = tFoundryBackFor
+if u and u.w.b and (tFoundryStand[u.a] == u.w or tFoundryBoardWatch[u.a] == u.w) then return false end
+if not sFoundryBackMark or not Utility_DoesActorExist(sFoundryBackMark) then return false end
+Actor_SetPosition(sFoundryBackMark, bx, by, bz)
+Ai_CommandClearAll(a)
+if not Ai_Command(a, 'MoveToActor', sFoundryBackMark, 1.0, 1, 'hiPri') then return false end
+tFoundryBackFor = { a = a, w = w }
+w.b = { x = bx, z = bz, t = 0, still = 0 }
+w.sent = true
+w.h = nil
+foundry_Note(foundry_WedgeSaid(a, w) .. 'sent ' .. what)
+return true
+end
+function foundry_SendAside(a, w, tx, tz)
+local x, y, z = Actor_GetPosition(a)
+local l = foundry_FollowDist(x, z, tx, tz)
+if l < 0.1 then return false end
+w.side = 0 - (w.side or -1)                 -- (one side, the next time the other)
+return foundry_SendBack(a, w, x + (tz - z) / l * 2 * w.side, y, z - (tx - x) / l * 2 * w.side, '2 m sideways')
+end
+-- on his way back: true until he's there, has stopped, or 8 s have gone
+function foundry_GoingBack(a, w)
+local b = w.b
+local x, y, z = Actor_GetPosition(a)
+if not x then w.b = nil return false end
+b.t = b.t + 1
+if b.lx and foundry_FollowDist(x, z, b.lx, b.lz) < 0.3 then b.still = b.still + 1 else b.still = 0 end
+b.lx, b.lz = x, z
+if foundry_FollowDist(x, z, b.x, b.z) >= 1.5 and b.still < 2 and b.t < 8 then return true end
+w.b = nil
+w.still = 0
+w.lx, w.lz = x, z
+return false
+end
+-- put on the next node of his path ahead: what's said of it, nil if not now
+function foundry_PutAhead(a, w, po, force)
+local k, n, past = foundry_FleeNode(a, po)
+if not k then return nil end
+local pd = foundry_Apart(a, 'player0') or 0
+local looking = Actor_IsFacing('player0', a)
+if looking and pd <= 25 and not force then return nil end
+local i = k
+if past or foundry_FollowDist(w.lx, w.lz, po.pts[k * 2 - 1], po.pts[k * 2]) < 1 then i = k + 1 end
+if i > n then i = (po.mode == 'oneway') and n or 1 end
+local x, z = po.pts[i * 2 - 1], po.pts[i * 2]
+local ox, oy, oz = Actor_GetPosition(a)
+local y = po.py and po.py[i] or oy
+-- (the ground there if it's a little above the node; not a tunnel's roof)
+local g = Utility_GetTerrainHeightAtXZ and Utility_GetTerrainHeightAtXZ(x, z)
+if g and g > y and g < y + 1 then y = g end
+Ai_CommandClearAll(a)
+Actor_SetPosition(a, x, y + 0.2, z)
+foundry_Note(foundry_WedgeSaid(a, w) .. 'placed on node ' .. i .. ', ' .. foundry_Tenths(foundry_FollowDist(x, z, w.lx, w.lz))
+             .. ' m on, player ' .. foundry_Tenths(pd) .. ' m off, ' .. (looking and 'looking' or 'not looking'))
+w.lx, w.lz, w.wx, w.sent = x, z, nil, nil
+return true
+end
 function foundry_BoardStand(a, w)
+if w.b then
+if foundry_GoingBack(a, w) then return end
+w.gave = w.n
+Ai_CommandClearAll(a)
+w.h = Ai_CommandQueue(a, 'Operate', w.v, w.seat, 'hiPri')
+foundry_Note('board: ' .. tostring(a) .. ' told to board ' .. w.v .. ' again from there')
+return
+end
 local n = foundry_Standing(a, w)
 if not n then return end
 local off = foundry_Apart(a, w.v) or 0
@@ -8828,6 +8936,11 @@ local st = w.h and Ai_CommandStatus and Ai_CommandStatus(a, w.h)
 local s, how = foundry_StandSaid(a, w, st)
 foundry_StandAgain(w)
 w.gave = w.n
+local wn = foundry_Wedged(a, w)
+if off >= 6 and (wn == 2 or wn == 4 or wn == 6 or wn == 8) then
+local vx, vy, vz = Actor_GetPosition(w.v)
+if vx and foundry_SendAside(a, w, vx, vz) then return end
+end
 Ai_CommandClearAll(a)
 w.h = Ai_CommandQueue(a, 'Operate', w.v, w.seat, 'hiPri')
 foundry_Note('board: ' .. tostring(a) .. ' ' .. s .. ', ' .. foundry_Tenths(off) .. ' m off ' .. w.v .. how
@@ -8845,8 +8958,23 @@ else any = true end
 end
 if any and not bFoundryOver then Event_RelativeTimer('foundry_StandTick', 'b', 1.0) else bFoundryStandTick = false end
 end
+function foundry_PathAgain(a, w)
+local po, p = w.po, tFoundryPace[a]
+if p and p.kind ~= 'flee' then p = nil end
+Ai_CommandClearAll(a)
+local h = Ai_Command(a, 'PathMove', po.to, po.speed * (p and p.f or 1), po.mode, 'closestnode', po.pri)
+if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
+w.h = h
+return h
+end
 function foundry_StandStep(a, w)
 local po = w.po
+if w.b then
+if foundry_GoingBack(a, w) then return true end
+local h = foundry_PathAgain(a, w)
+foundry_Note('flee: ' .. a .. ' sent on along ' .. po.to .. ' from there' .. (h and '' or ': PathMove REFUSED'))
+return true
+end
 local st = w.h and Ai_CommandStatus and Ai_CommandStatus(a, w.h)
 if st == 3 then return false end                    -- (done: its own event gives "arrived:")
 local n = foundry_Standing(a, w)
@@ -8867,17 +8995,21 @@ if n < w.wait then return true end
 local s, how = foundry_StandSaid(a, w, st)
 local k, nn, past = foundry_FleeNode(a, po)
 foundry_StandAgain(w)
-Ai_CommandClearAll(a)
-local h = Ai_Command(a, 'PathMove', po.to, po.speed * (p and p.f or 1), po.mode, 'closestnode', po.pri)
-if h and tFoundryArriveCb[a] then Event_AiCommandStatus(tFoundryArriveCb[a], 'b', a, h, 3) end
-w.h = h
+local wn = foundry_Wedged(a, w)
+if wn == 2 and k then
+if k > 1 and foundry_SendBack(a, w, po.pts[k * 2 - 3], po.py and po.py[k - 1] or 0, po.pts[k * 2 - 2], 'back to node ' .. (k - 1)) then return true end
+local i = (k < nn) and k + 1 or k
+if k == 1 and foundry_SendAside(a, w, po.pts[i * 2 - 1], po.pts[i * 2]) then return true end
+end
+if wn >= 4 then foundry_PutAhead(a, w, po, wn >= 6) end
+local h = foundry_PathAgain(a, w)
 foundry_Note('flee: ' .. a .. ' ' .. s .. ' on ' .. po.to .. how .. ': path given again (' .. w.tries .. ')'
              .. (k and (', nearest node ' .. k .. ' of ' .. nn .. (past and ', behind him' or ', ahead')) or '')
              .. (de and (', ' .. foundry_Tenths(de) .. ' m from its end') or '') .. (h and '' or ': PathMove REFUSED'))
 return true
 end
 function foundry_PathOf(a, o)
-tFoundryPathOf[a] = { to = o.to, speed = tonumber(o.speed) or 1, mode = o.pargs[1] or 'oneway', pri = o.pargs[3], pts = o.pts, pend = o.pend }
+tFoundryPathOf[a] = { to = o.to, speed = tonumber(o.speed) or 1, mode = o.pargs[1] or 'oneway', pri = o.pargs[3], pts = o.pts, py = o.py, pend = o.pend }
 end
 -- 0.588 (Tunnel Rat: the ace ran out, then back): the node of his path
 -- nearest him, how many, and whether he is past it toward the next (a
@@ -8960,6 +9092,7 @@ local d, own, ps = foundry_PaceLook(a, p)
 local po = tFoundryPathOf[a]
 p.since = p.since + 1
 p.told = p.told + 1
+if tFoundryStand[a] and tFoundryStand[a].b then return end      -- (0.608: sent back, wedged)
 foundry_FleeBack(a, p, po)
 if not d or not po or d > 150 or ps < 2 or own < 0.5 then return end   -- (one standing: subdued, waiting, arrived)
 local foot = foundry_OnFoot(a)

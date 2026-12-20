@@ -270,6 +270,7 @@ class ContractGame(Game):
         self.ai_default = {}
         # 0.578: the drive model (FOLLOW_DRIVE)
         self.drive_default, self.drive_cmd, self.anchored, self.speeds, self.heading = {}, {}, {}, {}, {}
+        self.wedged = set()         # 0.608: who met RUN_WEDGE's spot
         self.runs, self.run_drops, self.runs_stuck = {}, {}, []      # 0.602: the runner model (RUN_PATHS)
         self.drive_goal = {}        # 0.592: where each MoveToActor was aimed when given (DRIVE_SNAPSHOT)
         self.drive_nearest, self.drive_turned, self.drive_ring = {}, {}, {}
@@ -312,6 +313,7 @@ class ContractGame(Game):
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
+        self.held_captures = {}     # 0.608: passes a "subdued:" capture has waited
         self.with_problems = []     # 0.607: hold objectives whose clock ran without their "with" people
         self.alerts = {}            # 0.594: actor -> Foundry_AiTarget's answer (level, type, on the player, grudge, who)
         self.orders_of = {}         # 0.605 (GUARD_AI): actor -> [(command, target)], as the game queues them
@@ -1009,6 +1011,7 @@ class ContractGame(Game):
     RUN_PATHS = False
     RUN_DROPS = 1                 # (how many times each loses it)
     RUN_SPEED = 4.0
+    RUN_WEDGE = False             # 0.608: and stops for good half way between two nodes, whatever path he's given
 
     def drop_run(self, who, what):
         """False when this one is dropped (each kind RUN_DROPS times)."""
@@ -1021,7 +1024,16 @@ class ContractGame(Game):
     def run_order(self, args, h):
         args = list(args)
         who = _s(args[0]) if args else None
-        if who not in _standers(self) or len(args) < 3 or (_s(args[1]) or "").lower() != "pathmove":
+        if who not in _standers(self) or len(args) < 3:
+            return
+        if (_s(args[1]) or "").lower() == "attack":            # (told to fight since: not on his way any more)
+            self.runs.pop(who, None)
+            return
+        if (_s(args[1]) or "").lower() == "movetoactor":       # 0.608: sent back, wedged
+            x, _, z = self.where(_s(args[2]))
+            self.runs[who] = {"h": h, "to": None, "pts": [(x, z)], "i": 0, "status": 2}
+            return
+        if (_s(args[1]) or "").lower() != "pathmove":
             return
         for o in _items(_tbl(self.mission_globals().get("tFoundryOrders")) or LuaTable()):
             if isinstance(o, LuaTable) and _s(o.get("act")) == "path" and truthy(o.get("oneway")) \
@@ -1044,13 +1056,18 @@ class ContractGame(Game):
             tx, tz = r["pts"][r["i"]]
             d = ((tx - x) ** 2 + (tz - z) ** 2) ** 0.5
             step = self.RUN_SPEED * dt
+            if self.RUN_WEDGE and r["to"] and len(r["pts"]) > 1 and r["i"] == max(1, len(r["pts"]) // 2):
+                (ax, az), (bx, bz) = r["pts"][r["i"] - 1], r["pts"][r["i"]]
+                if 0.6 < d <= max(0.7, ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5 / 2 + step):
+                    self.wedged.add(who)
+                    continue
             if d > step:
                 self.positions[who] = (x + (tx - x) / d * step, y, z + (tz - z) / d * step)
                 continue
             self.positions[who] = (tx, y, tz)
             if r["i"] + 1 >= len(r["pts"]):
                 r["status"] = 3
-            elif r["i"] + 1 >= len(r["pts"]) / 2 and not self.drop_run(who, r["to"]):
+            elif not self.RUN_WEDGE and r["i"] + 1 >= len(r["pts"]) / 2 and not self.drop_run(who, r["to"]):
                 r["status"] = None
                 self.notes.append(f"[sim] {who} ducks at node {r['i'] + 1} of {len(r['pts'])} of {r['to']}: his path order is dropped")
             else:
@@ -1065,6 +1082,9 @@ class ContractGame(Game):
         out = []
         for who in live:
             r = self.runs.get(who)
+            if r and r["to"] is None:
+                out.append((who, "on his way back"))
+                continue
             if r and (self.distance_to(who, r["pts"][-1]) < 6.0 or _s((_tbl(self.mission_globals().get("tFoundryCmdOf"))
                                                                       or LuaTable()).get(who)) != f"path {r['to']}"):
                 r = None                         # (there, by distance, or told something else since)
@@ -1540,7 +1560,8 @@ def _act(g, o):
                     if not g.runs_left(live):
                         break
                 g.advance(1.0)
-            g.runs_stuck += [f"rehearsal (a runner ducks and loses his order): {w} never got there: standing {what}"
+            how = "is wedged half way" if g.RUN_WEDGE else "ducks and loses his order"
+            g.runs_stuck += [f"rehearsal (a runner {how}): {w} never got there: standing {what}"
                              for w, what in g.runs_left(live)]
         if kind == "verify" and g.TAKE_ALIVE and o.get("rank") is not None:
             for t in live:
@@ -1748,6 +1769,19 @@ def _visit_moments(g):
             later = {_s(t) for o in _items(_tbl(g.mission_globals().get("tFoundryObjectives")) or LuaTable())
                      if isinstance(o, LuaTable) and _s(o.get("kind")) == "subdue" and not truthy(o.get("done"))
                      for t in _items(o.get("targets"))}
+            # 0.608: nor one an "unless" of something still to come names, for 3
+            # passes (what it's for may wait on the capture itself)
+            mg = g.mission_globals()
+            due = sum(1 for tab, done in (("tFoundryOrders", "given"), ("tFoundryActions", "given"), ("tFoundryRadio", "said"))
+                      for x in _items(_tbl(mg.get(tab)) or LuaTable())
+                      if isinstance(x, LuaTable) and not truthy(x.get(done))
+                      and any(isinstance(u, LuaTable) and _s(u.get("k")) == "subdued" and _s(u.get("a")) == name
+                              for u in _items(_tbl(x.get("ul")) or LuaTable())))
+            was, passes = g.held_captures.get(name, (None, 0))
+            passes = passes + 1 if due == was else 1        # (3 passes with none of them coming)
+            g.held_captures[name] = (due, passes)
+            if due and passes <= 3:
+                later.add(name)
             if name not in g.dead and name not in waiting | later:
                 g.subdued.add(name)
         elif kind == "hostile":
@@ -2355,13 +2389,16 @@ def _standing_run(cid, mg, scripts, world, retail, rows):
             and named & ({_s(t) for t in _items(o.get("members"))} - set(getattr(world, "vehicles", {})))]
     if not runs:
         return []
-    g = _new_game(scripts, world, retail)
-    g.RUN_PATHS = True
-    if start(g, cid, rows):
-        return []                   # (the plain run says why)
-    g.advance(5.0)
-    play(g)
-    return g.runs_stuck
+    out = []
+    for wedge in (False, True):     # 0.608: and once wedged against something half way (a big mod's target, at a bench)
+        g = _new_game(scripts, world, retail)
+        g.RUN_PATHS, g.RUN_WEDGE = True, wedge
+        if start(g, cid, rows):
+            return []               # (the plain run says why)
+        g.advance(5.0)
+        play(g)
+        out += g.runs_stuck
+    return out
 
 
 def _guard_run(cid, mg, scripts, world, retail, rows):

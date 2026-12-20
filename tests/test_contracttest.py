@@ -418,7 +418,73 @@ class ContractTestTests(unittest.TestCase):
             self.assertNotEqual(broken[name_hash("sw_sk30")], src)
             rep = ct.test_contract("sw_sk30", broken, world, retail(scripts), {})
             self.assertEqual([p for p in rep.problems if "rehearsal" in p],
-                             [f"rehearsal (a runner ducks and loses his order): runner never got there: {what}"], rep.problems)
+                             [f"rehearsal (a runner ducks and loses his order): runner never got there: {what}"]
+                             + [f"rehearsal (a runner is wedged half way): runner never got there: {what}"], rep.problems)
+
+    def test_a_wedged_runner_gets_past(self):
+        """0.608 (PA 3, in game: the ace against a bench, given the same path six
+        times into it): sent back to the node before, then put on the next one."""
+        def run(facing=False, near=False, marker=True, t=90, **world_):
+            scripts, world = self.ducking()
+            if marker:
+                world.actors.add(missions.back_marker_name("sw_sk30"))
+            g = ct.ContractGame(scripts, world, set(), set())
+            g.RUN_PATHS, g.RUN_WEDGE, g.facing = True, True, facing
+            ct.start(g, "sw_sk30", {})
+            for _ in range(t):
+                g.positions["player0"] = (22.0, 0.0, -40.0) if near else (200.0, 0.0, -40.0)
+                g.advance(1.0)
+            return g, " | ".join(g.notes)
+        g, notes = run()
+        self.assertIn("flee: runner wedged at (22, -40): sent back to node 5 | ", notes)
+        self.assertIn("flee: runner sent on along flee_path from there", notes)
+        self.assertEqual(notes.count("sent back"), 1, notes)
+        self.assertIn("flee: runner wedged at (22, -40): placed on node 7, 2 m on, player 178 m off, not looking", notes)
+        self.assertEqual(g.riding.get("runner"), "car", notes)
+        # near and looking: only at the 6th try; near and not looking: at the 4th
+        seen, hidden = run(True, True)[1], run(False, True)[1]
+        self.assertIn("placed on node 7, 2 m on, player 0 m off, looking", seen)
+        self.assertIn("player 0 m off, not looking", hidden)
+        before = lambda s: s.split("placed on node")[0].count("path given again")
+        self.assertEqual((before(hidden), before(seen)), (2, 4))
+        # without its marker (an older build) he's still put on
+        g, notes = run(marker=False)
+        self.assertNotIn("sent back", notes)
+        self.assertEqual(g.riding.get("runner"), "car", notes)
+        # who gets one, and the paths' heights only there
+        scripts, world = self.ducking()
+        self.assertIn(", py = {", scripts[name_hash("sw_sk30")])
+        doc = {"orders": [{"when": "start", "targets": ["a"], "do": "path", "to": "p", "oneway": True}]}
+        self.assertEqual(missions.back_markers("sw_sk30", doc, {}), [])
+        doc["fail"] = [{"type": "escapes", "targets": ["a"], "zone": "z"}]
+        self.assertEqual([m["name"] for m in missions.back_markers("sw_sk30", doc, {})], ["foundry_back_sw_sk30"])
+
+    def test_a_wedged_runner_told_to_attack_since(self):
+        """0.608 (sw_china22): an attack order 25 s on is the contract's own way out."""
+        doc = {"objectives": [{"type": "destroy", "text": "Take him", "targets": ["runner"]}],
+               "orders": [{"when": "start", "targets": ["runner"], "do": "path", "to": "flee_path", "oneway": True},
+                          {"when": "start", "delay": 10, "targets": ["runner"], "do": "attack"}],
+               "fail": [{"type": "escapes", "targets": ["runner"], "zone": "away", "flee_speed": "walk"}]}
+        _, world = self.ducking()
+        zc = lambda z: [1.0, 2.0, 3.0]
+        nodes = [[4.0 * i, 0.0, -40.0] for i in range(12)]
+        zc.path_end, zc.path_points = (lambda n: nodes[-1]), (lambda n: nodes)
+        scripts = {**build(doc)[0], name_hash("sw_sk30"): missions.objectives_script("sw_sk30", doc, lambda n: [], [], zc)}
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual([p for p in rep.problems if "rehearsal" in p], [])
+
+    def test_one_wedged_on_his_way_to_board(self):
+        """0.608: sent 2 m aside, one side then the other."""
+        scripts, world = self.ducking()
+        world.actors.add(missions.back_marker_name("sw_sk30"))
+        g = ct.ContractGame(scripts, world, set(), set())
+        g.RUN_PATHS, g.no_board = True, ("runner",)
+        ct.start(g, "sw_sk30", {})
+        g.advance(120)
+        notes = " | ".join(g.notes)
+        self.assertGreaterEqual(notes.count("sent 2 m sideways"), 2)
+        self.assertIn("board: runner told to board car again from there", notes)
+        self.assertTrue(g.where("runner")[2] != -40.0)
 
     def test_a_paced_runner_still_arrives_and_boards(self):
         """0.590 (Sanctuary: courier3's bike waited on "arrived:", watched on his
@@ -2480,6 +2546,9 @@ class RetailMechanicsTests(unittest.TestCase):
             g = ct.ContractGame(scripts, world, set(), set())
             ct.start(g, "sw_sk30", {})
             ct._visit_moments(g)
+            self.assertNotIn("officer", g.subdued)      # 0.608: his run ("unless" names him) is still to come
+            for _ in range(4):
+                ct._visit_moments(g)
             self.assertEqual("officer" in g.subdued, not kept)
 
     def test_a_crew_that_cannot_be_seated_is_given_up(self):
