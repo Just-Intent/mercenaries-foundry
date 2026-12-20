@@ -119,6 +119,8 @@ static void hud_release(const char *why);
 static void hide_joints_publish(void);
 static void unseated_poll(double dt);
 static void traffic_watch_poll(double dt);
+static void result_screen_watch(double dt);
+static int result_screen_close(const char *how);
 static unsigned hidden_count;
 static void shop_level_reset(void);
 static int MERC_PLUGIN_CALL cmd_sample(void *ud, uint32_t L);
@@ -1304,8 +1306,10 @@ static void hud_command(const char *line)
         hud_status();
     } else if (!strcmp(cmd, "objectives")) {
         hud_objectives();
+    } else if (!strcmp(cmd, "continue")) {
+        if (!result_screen_close("/continue")) append_output("No contract screen is up.");
     } else {
-        append_output("/spawn <template>  /near  /probe  /pick <n>  /up /down /left /right /here /remove  /money [n]  /objectives");
+        append_output("/spawn <template>  /near  /probe  /pick <n>  /up /down /left /right /here /remove  /money [n]  /objectives  /continue");
     }
 }
 
@@ -1592,6 +1596,203 @@ static void shapes_watch(double dt)
     host->log(host->context, line);
 }
 
+/* ---- The verify, win and lose screens (0.609; a contract complete screen that
+ * took no button) ----
+ * One screen object (0x42AB68): +0x04 the input set kept for when it closes,
+ * +0x14 its kind, +0x24 its step (5 and 0xA the fade, 0x1E builds the page,
+ * 0x28 waits for its button, 0x32 ends it), +0x28 the script and +0x2C/+0xAC
+ * the callback's names. The page is meant to be up with the input set
+ * "disabled" (15). Anything that sets another (the player's own actor changing
+ * state, a script's Player_EnableControl) made the port read the keys for
+ * that set instead of the menu's, so no key was Continue. Here, each frame it's
+ * up: another set is put back to 15 and kept for when the screen closes. A
+ * screen asked for and replaced before it began (the pause menu, opened in the
+ * same moment) is asked for again. And a way out: three confirm presses with
+ * the page still up after 10 s, or /continue, end it by the game's own last
+ * step, which runs its callback. */
+#define RS_OBJECT      0x42AB68u
+#define RS_MAIN_GROUP  0x413F6Cu
+#define RS_MAIN_STATE  0x413F68u
+#define RS_INPUT       0x323608u      /* +0x4C4 the set, +0x4C8 its part */
+#define RS_UNPLUGGED   0x413FBCu
+#define RS_IN_GAME     0x4249D707u
+#define RS_PLAY        0xC2CBD863u
+static const uint32_t rs_states[4] = {0xA11AED03u, 0xF5A9EFA7u, 0x65872ADEu, 0xA64B64FCu};
+static const char *rs_kinds[4] = {"win", "lose", "verify", "final verify"};
+static const char *rs_inputs[16] = {"none", "helicopter", "car", "tank", "on foot", "scope", "targeting",
+    "satellite", "8", "on foot (9)", "sniper scope", "mounted gun", "PDA", "briefing", "use only", "disabled"};
+static int rs_up = -1, rs_step, rs_shown, rs_moves, rs_presses, rs_confirm, rs_unplugged, rs_lost_tries;
+static uint32_t rs_last_state;
+static double rs_time, rs_page, rs_first, rs_lost, rs_since_log;
+
+static uint32_t rs_read(uint32_t at)
+{
+    uint32_t v = 0;
+    host->read_guest(host->context, at, &v, 4);
+    return v;
+}
+
+static const char *rs_state_name(uint32_t s, char *buf, size_t size)
+{
+    for (int i = 0; i < 4; i++) if (s == rs_states[i]) { snprintf(buf, size, "the %s screen", rs_kinds[i]); return buf; }
+    snprintf(buf, size, "%s", s == RS_PLAY ? "play" : s == 0x7084D38Du ? "the pause menu" :
+             s == 0x53ACCC57u ? "the controller-unplugged pause" : s == 0xC92C594Cu ? "the PDA" :
+             s == 0xDDFB69D8u ? "a message" : s == 0x96E4CADCu ? "loading" : s == 0x9F19476Eu ? "a scene" : "");
+    if (!buf[0]) snprintf(buf, size, "state %08X", s);
+    return buf;
+}
+
+static const char *rs_input_name(uint32_t set)
+{
+    return set < 16 ? rs_inputs[set] : "?";
+}
+
+/* The keyboard's and mouse's usual confirms, and the A the game itself sees */
+static int rs_confirm_down(void)
+{
+    DWORD pid = 0;
+    HWND front = GetForegroundWindow();
+    GetWindowThreadProcessId(front, &pid);
+    if (!typing && pid == GetCurrentProcessId() && front != wnd &&
+        ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_SPACE) | GetAsyncKeyState(VK_LBUTTON)) & 0x8000))
+        return 1;
+    uint32_t pad = rs_read(0x413F90u), table = pad ? rs_read(pad) : 0, fn = table ? rs_read(table + 0x64) : 0;
+    MercGuestCall c;
+    return fn && guest(fn, pad, 0, NULL, &c) && (c.eax & 0xFF);
+}
+
+static int result_screen_close(const char *how)
+{
+    char line[200];
+    uint32_t end = 0x32;
+    if (rs_up < 0 || rs_read(RS_OBJECT + 0x24) != 0x28) return 0;
+    snprintf(line, sizeof(line), "result screen: %s ENDED by %s after %.1f s up (its button never answered); its callback runs now",
+             rs_kinds[rs_up], how, rs_page);
+    host->log(host->context, line);
+    host->write_guest(host->context, RS_OBJECT + 0x24, &end, 4);
+    return 1;
+}
+
+static void result_screen_watch(double dt)
+{
+    char line[320], a[48], b[48], cb[64] = "";
+    uint32_t state = rs_read(RS_MAIN_STATE);
+    int in_game = rs_read(RS_MAIN_GROUP) == RS_IN_GAME, up = -1;
+    for (int i = 0; in_game && i < 4; i++) if (state == rs_states[i]) up = i;
+    if (state != rs_last_state && (rs_up >= 0 || up >= 0)) {
+        snprintf(line, sizeof(line), "result screen: main state %s -> %s", rs_state_name(rs_last_state, a, sizeof(a)),
+                 rs_state_name(state, b, sizeof(b)));
+        host->log(host->context, line);
+    }
+    rs_last_state = state;
+
+    if (up != rs_up) {
+        if (rs_up >= 0) {
+            snprintf(line, sizeof(line), "result screen: %s closed after %.1f s (%s%.1f s, %d confirm presses, input set moved %d times)",
+                     rs_kinds[rs_up], rs_time, rs_shown ? "page up " : "page never shown, ", rs_page, rs_presses, rs_moves);
+            host->log(host->context, line);
+        }
+        if (up >= 0) {
+            read_text(RS_OBJECT + 0xAC, cb, sizeof(cb));
+            snprintf(line, sizeof(line), "result screen: %s started, callback %s, input set %u (%s) part %u", rs_kinds[up],
+                     cb[0] ? cb : "none", rs_read(RS_INPUT + 0x4C4), rs_input_name(rs_read(RS_INPUT + 0x4C4)), rs_read(RS_INPUT + 0x4C8));
+            host->log(host->context, line);
+        }
+        rs_up = up;
+        rs_step = rs_shown = rs_moves = rs_presses = rs_unplugged = 0;
+        rs_confirm = 1;                       /* one held from before isn't a press */
+        rs_time = rs_page = rs_first = rs_since_log = 0;
+    }
+
+    if (up < 0) {
+        /* asked for (its script and callback are kept) and not up, in play: lost */
+        int waiting = in_game && state == RS_PLAY && rs_read(RS_OBJECT + 0x28) != 0;
+        if (waiting) read_text(RS_OBJECT + 0xAC, cb, sizeof(cb));
+        if (!waiting || !cb[0]) { rs_lost = 0; if (!waiting) rs_lost_tries = 0; return; }
+        if ((rs_lost += dt) < 0.5 || rs_lost_tries >= 5) return;
+        rs_lost = 0;
+        rs_lost_tries++;
+        uint32_t kind = rs_read(RS_OBJECT + 0x14), was = 0;
+        /* its kind is only written as it starts: told by the callback's name */
+        was = strstr(cb, "Fail") ? 1 : strstr(cb, "CardPay") ? 2 : 0;
+        uint32_t args[2] = {RS_IN_GAME, rs_states[was]};
+        MercGuestCall c;
+        guest(0x0017A0A0u, 0, 2, args, &c);
+        snprintf(line, sizeof(line), "result screen: %s asked for (callback %s, last kind %u) and lost to another screen "
+                 "before it began: asked for again (%d)", rs_kinds[was], cb, kind, rs_lost_tries);
+        host->log(host->context, line);
+        return;
+    }
+
+    uint32_t step = rs_read(RS_OBJECT + 0x24), set = rs_read(RS_INPUT + 0x4C4), part = rs_read(RS_INPUT + 0x4C8);
+    uint8_t unplugged = 0;
+    rs_time += dt;
+    host->read_guest(host->context, RS_UNPLUGGED, &unplugged, 1);
+    if ((unplugged != 0) != rs_unplugged) {
+        rs_unplugged = unplugged != 0;
+        snprintf(line, sizeof(line), "result screen: the game takes the controller as %s%s", rs_unplugged ? "UNPLUGGED" : "back",
+                 rs_unplugged ? ": it waits for Start over the page" : "");
+        host->log(host->context, line);
+    }
+    if ((int)step != rs_step) {
+        if (step == 0x28) {
+            rs_shown = 1;
+            snprintf(line, sizeof(line), "result screen: %s shown after %.1f s of fade; input set %u (%s), kept for after: %u (%s)",
+                     rs_kinds[up], rs_time, set, rs_input_name(set), rs_read(RS_OBJECT + 4), rs_input_name(rs_read(RS_OBJECT + 4)));
+            host->log(host->context, line);
+        } else if (step == 0x32) {
+            snprintf(line, sizeof(line), "result screen: %s answered after %.1f s up", rs_kinds[up], rs_page);
+            host->log(host->context, line);
+        }
+        rs_step = (int)step;
+    }
+    if (step != 0x28) return;
+    rs_page += dt;
+
+    if (set != 15) {
+        uint32_t args[2] = {15, 0};
+        uint8_t on = 1;
+        MercGuestCall c;
+        rs_moves++;
+        if (rs_moves <= 5) {
+            snprintf(line, sizeof(line), "result screen: the game set the input to %u (%s) part %u with the %s page up (%.1f s): "
+                     "put back to the page, that set kept for after", set, rs_input_name(set), part, rs_kinds[up], rs_page);
+            host->log(host->context, line);
+        }
+        host->write_guest(host->context, RS_OBJECT + 4, &set, 4);
+        guest(0x000A3F80u, RS_INPUT, 2, args, &c);
+        host->write_guest(host->context, 0x413FB4u, &on, 1);   /* as the page sets it: 0xA3F80(15) clears it */
+    }
+
+    int down = rs_confirm_down();
+    if (down && !rs_confirm) {
+        if (++rs_presses == 1) rs_first = rs_page;
+        if (rs_presses <= 10) {
+            snprintf(line, sizeof(line), "result screen: confirm pressed (%d), %.1f s up", rs_presses, rs_page);
+            host->log(host->context, line);
+        }
+    }
+    if (down && !rs_confirm && rs_presses >= 3 && rs_page >= 10 && rs_page - rs_first >= 4)
+        result_screen_close("the third confirm press");
+    rs_confirm = down;
+    if ((rs_since_log += dt) >= 15) {
+        uint32_t page = rs_read(0x42AA80u);
+        rs_since_log = 0;
+        snprintf(line, sizeof(line), "result screen: %s still up, %.0f s; input set %u, %d confirm presses; page %08X, choice %08X, "
+                 "flags %08X %08X; controller %s", rs_kinds[up], rs_page, set, rs_presses, page ? rs_read(page) : 0,
+                 page ? rs_read(page + 0x60) : 0, page ? rs_read(page + 0x64) : 0, page ? rs_read(page + 0x68) : 0,
+                 unplugged ? "UNPLUGGED" : "there");
+        host->log(host->context, line);
+    }
+
+    /* F7's line: the game only runs scripts in play, so /continue is taken here */
+    EnterCriticalSection(&lock);
+    int typed_it = pending_lua_serial >= 0 && strstr(pending_lua, "/continue") != NULL;
+    if (typed_it) pending_lua_serial = -1;
+    LeaveCriticalSection(&lock);
+    if (typed_it) { result_screen_close("/continue"); append_output("> /continue\r\n  ok"); }
+}
+
 static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
 {
     (void)ud;
@@ -1609,6 +1810,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
      * player's control) */
     if (hud_hold) hud_hold_update(u->wall_delta_seconds);
     if (sample_playing) hide_joints_publish();
+    result_screen_watch(u->wall_delta_seconds);
     live_update(u->wall_delta_seconds);
     maptex_poll(u->wall_delta_seconds);
     maptext_poll(u->wall_delta_seconds);

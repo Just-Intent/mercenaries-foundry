@@ -26,16 +26,23 @@ Utility_SetCurrentMissionData(sMissionAssetID)
 Event_RelativeTimer('mission_Init2', 'b', 1)
 end
 function mission_Init2() Mail_Post(sMissionAssetID .. '_initial') post_InitialNotifications() end
-function mission_MissionComplete() Desktop_BeginWinSequence('mission_Complete3') end
-function mission_Complete3()
+function mission_MissionComplete()
+if pre_MissionComplete then pre_MissionComplete() end   -- as retail's
+Desktop_BeginWinSequence('mission_MissionComplete3')
+end
+function mission_MissionComplete3()
 post_MissionComplete()
 local t = Utility_ReadMissionData()
 Player_AdjustMoney(t.fContractFee)
 if pre_MissionCleanup then pre_MissionCleanup() end
 Utility_CloseThisScript()
 end
-function mission_MissionFailure() Desktop_BeginLoseSequence('mission_Lost', 'mission_Lost', sReasonForFailure) end
-function mission_Lost() if pre_MissionCleanup then pre_MissionCleanup() end Utility_CloseThisScript() end
+function mission_MissionFailure()
+if pre_MissionFailure then pre_MissionFailure() end
+Desktop_BeginLoseSequence('mission_MissionFailureRetryNo', 'mission_MissionFailureRetryYes', sReasonForFailure)
+end
+function mission_MissionFailureRetryYes() end
+function mission_MissionFailureRetryNo() if pre_MissionCleanup then pre_MissionCleanup() end Utility_CloseThisScript() end
 function mission_RemoveObjective(s) end
 function mission_RemoveObjectiveTarget(s, a) end
 """,
@@ -3375,6 +3382,39 @@ class CardScreen(unittest.TestCase):
         self.assertIsNone(ct.play(g))
         self.assertEqual(ct._card_problems(g, mg), [])
         self.assertTrue(any("never reported closing" in n for n in g.notes))
+
+    def test_verify_midway_then_complete_and_a_lost_end_screen(self):
+        """0.609: a card verified mid-way, then COMPLETE; and the pause menu opened
+        as the completion screen is asked for, so it never comes: the contract
+        still ends, once."""
+        doc = {"objectives": [CARD_DOC["objectives"][0],
+                              {"type": "destroy", "text": "Destroy it", "targets": ["tank1"]}]}
+        ends = ["end screen: win asked for", "end screen: win closed"]
+        for paused in (False, True):
+            g, mg = self.game(doc, PAUSE_AT_END=paused)
+            ct.play(g)
+            g.advance(15.0)
+            self.assertEqual(ct._card_problems(g, mg), [])
+            self.assertIn("post_MissionComplete", g.flags)
+            said = [n for n in g.notes if "end screen: " in n]
+            self.assertEqual(sum("win closed" in n for n in said), 1, said)
+            self.assertEqual(any("never reported closing" in n for n in said), paused, said)
+            for want in ends:
+                self.assertTrue(any(want in n for n in said), said)
+
+    def test_a_lost_lose_screen_and_the_old_way(self):
+        g, mg = self.game(PAUSE_AT_END=True)
+        g.invoke(g.mission, "mission_MissionFailure")
+        g.advance(15.0)
+        self.assertEqual(sum("end screen: lose closed (mission_MissionFailureRetryNo" in n for n in g.notes), 1, g.notes[-5:])
+        # without its watch, test-contracts says so
+        scripts, world = build(CARD_DOC)
+        k = name_hash("sw_sk30")
+        self.assertEqual(scripts[k].count("Event_RelativeTimer('foundry_EndTick'"), 1)
+        scripts[k] = scripts[k].replace("Event_RelativeTimer('foundry_EndTick'", "local x = ('foundry_EndTick'")
+        scripts[k] = scripts[k].replace("local x = ('foundry_EndTick', 'b', iFoundryEndWait)", "")
+        self.assertIn("paused as its completion screen was asked for: the screen never came and the contract never ended",
+                      ct.test_contract("sw_sk30", scripts, with_markers(scripts, world), retail(scripts), {}).problems)
 
     def test_two_cards_one_after_the_other(self):
         doc = {"objectives": [dict(CARD_DOC["objectives"][0], targets=["doc", "tank1"])]}

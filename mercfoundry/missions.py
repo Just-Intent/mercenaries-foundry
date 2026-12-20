@@ -4912,6 +4912,8 @@ end
 return nil
 end
 function foundry_EscortIn(aActor, boundaryName, oSeen)
+-- 0.609: the zone's event passes a third value of its own (true), not an objective
+if type(oSeen) ~= 'table' then oSeen = nil end
 local k = Utility_GetActorAsInt(aActor)
 local o = oSeen or foundry_EscortOf(aActor, k)
 if not o or o.kind ~= 'escort' or o.done or o.zone ~= boundaryName or o.inZone[k] then return end
@@ -6853,6 +6855,40 @@ end
 function pre_MissionFailure()
 bFoundryCardHold = false
 foundry_CardsFlush('the contract ended')
+foundry_EndScreen('lose')
+end
+function pre_MissionComplete() foundry_EndScreen('win') end
+-- 0.609: the win or lose screen's own watch. The contract ends in the screen's
+-- callback; one lost before it began (the pause menu opened in that moment
+-- takes its place) never calls it. The game's clock stands still while the page is
+-- up, so 10 s of it without the callback means there's no screen: the contract
+-- ends without one (a lost one as if the retry was declined). Whichever comes
+-- first ends it, once.
+iFoundryEndWait = 10
+function foundry_EndScreen(kind)
+foundry_Note('end screen: ' .. kind .. ' asked for')
+tFoundryEnd = {{ kind = kind, at = Mission_GetTime() }}
+if not bFoundryEndWraps then
+bFoundryEndWraps = true
+local fWin, fNo, fYes = mission_MissionComplete3, mission_MissionFailureRetryNo, mission_MissionFailureRetryYes
+function mission_MissionComplete3() if foundry_EndOnce('mission_MissionComplete3') then fWin() end end
+function mission_MissionFailureRetryNo() if foundry_EndOnce('mission_MissionFailureRetryNo') then fNo() end end
+function mission_MissionFailureRetryYes() if foundry_EndOnce('mission_MissionFailureRetryYes') then fYes() end end
+end
+Event_RelativeTimer('foundry_EndTick', 'b', iFoundryEndWait)
+end
+function foundry_EndOnce(name)
+local t = tFoundryEnd
+if not t then foundry_Note('end screen: ' .. name .. ' again, ignored') return false end
+tFoundryEnd = nil
+foundry_Note('end screen: ' .. t.kind .. ' closed (' .. name .. ', ' .. foundry_Tenths(Mission_GetTime() - t.at) .. ' s of game time after it was asked for)')
+return true
+end
+function foundry_EndTick()
+local t = tFoundryEnd
+if not t then return end
+foundry_Note('end screen: WARNING: ' .. t.kind .. ' never reported closing, ending the contract without it')
+if t.kind == 'win' then mission_MissionComplete3() else mission_MissionFailureRetryNo() end
 end
 
 function foundry_Arrived(playerActor, boundaryName)

@@ -497,12 +497,16 @@ class ContractGame(Game):
         def win(cb=None, *a):
             rec("Desktop_BeginWinSequence", cb)
             G.flags.add("win")
+            if G.PAUSE_AT_END:          # 0.609: the pause menu took its place: no page, no callback
+                return ()
             screen("win", "the contract", cb, 1.0)
             return ()
 
         def lose(no=None, yes=None, reason=None, *a):
             rec("Desktop_BeginLoseSequence", reason)
             G.flags.add("lose")
+            if G.PAUSE_AT_END:
+                return ()
             screen("lose", "the contract", no, 1.0)
             return ()
 
@@ -842,9 +846,10 @@ class ContractGame(Game):
         if k == "Event_ActorInBoundary":
             zone = a[1] if len(a) > 1 else None
             inside = truthy(a[2]) if len(a) > 2 else True
+            # 0.609: the game passes in or out too (an escort's callback took it for its objective)
             if inside:
-                return (who, zone) if zone in self.zones.get(who, ()) else None
-            return (who, zone) if ("left", who, zone) in pulses else None
+                return (who, zone, True) if zone in self.zones.get(who, ()) else None
+            return (who, zone, False) if ("left", who, zone) in pulses else None
         if k == "Event_AiIsPassenger":
             want = truthy(a[1]) if len(a) > 1 else True
             if want:
@@ -1457,6 +1462,7 @@ class ContractGame(Game):
     # 0.600: the game's Utility_DoesActorExist is true for any handle, its actor gone or not. On in the
     # crew tests; off elsewhere: 0.521's guards on joined men rely on it and don't hold with it on.
     HANDLES_EXIST = False
+    PAUSE_AT_END = False          # 0.609: the pause menu opened as the win or lose screen was asked for
     VERIFY_SECONDS = 4.0          # 0.603: from a verify screen's start to its callback
     VERIFY_LOST = False           # for tests: its callback never comes
     TAKE_ALIVE = False            # a card is captured and flown out, not killed and photographed
@@ -2242,6 +2248,7 @@ def test_contract(cid, scripts, world, retail, rows, stall_drops=False):
     rep.problems += _gunner_run(cid, mg, scripts, world, retail, rows)
     rep.problems += _card_problems(g, mg)
     rep.problems += _alive_run(cid, mg, scripts, world, retail, rows)
+    rep.problems += _paused_run(cid, scripts, world, retail, rows)
     # each fail condition on a run of its own
     for i, f in enumerate(_items(mg.get("tFoundryFail")), 1):
         rep.problems += _fail_run(cid, i, scripts, world, retail, rows, rep)
@@ -2357,6 +2364,25 @@ def _card_problems(g, mg, alive=False):
     out += [f"a Deck card's bounty of {n:,.0f} was paid {paid[n]} times before the completion screen, not {want}"
             for n, want in due.items() if paid[n] != want]
     return out
+
+
+def _paused_run(cid, scripts, world, retail, rows):
+    """0.609: the contract played again, the pause menu opened as its completion
+    screen is asked for: the screen never comes, nor its callback, and the
+    contract must still end, once."""
+    g = _new_game(scripts, world, retail)
+    g.PAUSE_AT_END = True
+    if start(g, cid, rows):
+        return []                   # (the plain run says why)
+    g.advance(5.0)
+    play(g)
+    if "win" not in g.flags:
+        return []
+    g.advance(15.0)
+    if "post_MissionComplete" not in g.flags:
+        return ["paused as its completion screen was asked for: the screen never came and the contract never ended"]
+    n = sum("end screen: win closed" in x for x in g.notes)
+    return [] if n == 1 else [f"paused as its completion screen was asked for: it ended {n} times, not once"]
 
 
 def _alive_run(cid, mg, scripts, world, retail, rows):
