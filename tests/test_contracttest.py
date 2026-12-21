@@ -2904,6 +2904,29 @@ class RetailMechanicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(dict(doc, remove=[{"targets": ["officer"], "max_wait": -1}]))
 
+    def test_wave_layers_wait_for_their_moment(self):
+        """0.615: an order naming a wave's member made the script read that
+        wave's layer at the start, in place of the map layers it uses."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"},
+                              {"type": "destroy", "text": "Blow it up", "targets": ["tank1", "tank2"]}],
+               "waves": [{"when": "starts:2", "objects": ["late"]}],
+               "orders": [{"when": "starts:2", "targets": ["late"], "do": "hold"}]}
+        src = missions.objectives_script("sw_sk30", doc, lambda n: [], ["isle_market"], lambda z: [1.0, 2.0, 3.0])
+        starts = [l for l in src.splitlines() if l.endswith("-- its squads or zones")]
+        self.assertEqual(starts, ["Utility_ReadLevelFile('isle_market')   -- its squads or zones"])
+        self.assertIn("wave = 'sw_sk30_w1'", src)
+        scripts, world = build(doc)
+        world.actors.add("late")
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertEqual([p for p in rep.problems if "wave layer" in p], [])
+        # the old script, reading it at the start, is reported
+        h = name_hash("sw_sk30")
+        at = scripts[h].index("tFoundryWaves = {")
+        end = scripts[h].index("\n}\n", at) + 3
+        scripts[h] = scripts[h][:end] + "Utility_ReadLevelFile('sw_sk30_w1')\n" + scripts[h][end:]
+        rep = ct.test_contract("sw_sk30", scripts, world, retail(scripts), {})
+        self.assertIn("wave layer sw_sk30_w1 read before its moment (when 'starts'): its people are there early", rep.problems)
+
     def test_deliver_several_vehicles(self):
         """0.538: "vehicles": each marked; done when "need" are in; a destroyed one's
         marker off, failed only once too few are left (Gaza's sw_allies24)."""
@@ -2921,6 +2944,13 @@ class RetailMechanicsTests(unittest.TestCase):
                   "marker: foundry1v3 on apc2", "deliver: tank1 reached square (1 of 1); 3 of 3 alive",
                   "foundry1 done", "COMPLETE"):
             self.assertIn(s, steps)
+        # 0.615: once "need" are in, every vehicle's marker goes, not only the one that came
+        g = ct._new_game(scripts, world, retail(scripts))
+        self.assertFalse(ct.start(g, "sw_sk30", {}))
+        g.advance(5.0)
+        ct.play(g)
+        gone = {str(a[0]) for n, a in g.calls if n == "Objective_Remove"}
+        self.assertLessEqual({"foundry1v1", "foundry1v2", "foundry1v3"}, gone)
         # one missing of three, need 3: lost at once
         scripts, world = build(dict(doc, objectives=[dict(doc["objectives"][0], need=3)]))
         world.actors |= {"tank1", "apc1"}

@@ -484,6 +484,8 @@ fail the build (traffic routes, the name table, texture sizes and memory, model 
   script points `PlayerStartLocationName` at the one in play, looked at each
   second while it names the map's medevac point (a contract's HQ respawn
   point is left alone). The editor's panel shows only the one-point form.
+  A save made in free roam here, once loaded, starts there too (0.615; before,
+  at the map's "start", which is now only where a first trip arrives).
   **HQ respawn points** (`"hq_respawn": {"<faction>": {"position", "heading"?}}`):
   locations `loc_hq-<faction>-respawn` added to the map's world, where a
   death during a contract from that faction puts the player (retail's scripts

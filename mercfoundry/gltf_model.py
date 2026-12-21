@@ -35,6 +35,10 @@ from .model_import import ObjPiece
 IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
 
 
+# A retail muzzle joint (hp_barreltip_*) relative to its barrel: its y ahead (-z).
+_MUZZLE_AHEAD = (0.0, -math.sqrt(0.5), math.sqrt(0.5), 0.0)
+
+
 def _node_matrix(n):
     if "matrix" in n:
         return [float(v) for v in n["matrix"]]
@@ -349,6 +353,14 @@ def read_skeleton(path, model, fixed=()):
             ppos = resolved_pos(pkey) if pkey in game else new_world[pkey][1]
             local_rot = mdl._qmul(_conj(prot), rot)
             local_pos = mdl._qrot(_conj(prot), tuple(a - b for a, b in zip(pos, ppos)))
+            if key.startswith("hp_barreltip") and abs(local_rot[3]) > 0.9999:
+                # 0.615: a gun fires along its muzzle joint's own +y, and every
+                # retail one is turned so that's ahead (-z) of its barrel; an
+                # empty with no turn of its own fired straight up
+                local_rot = _MUZZLE_AHEAD
+                rot = mdl._qmul(prot, local_rot)
+                notes.append(f"{n['name']}: no turn of its own, so turned to fire ahead (-z) along its barrel, as "
+                             "the game's muzzle joints are; turn the empty itself for another way (its game y is where it fires)")
             pname = known[pkey].name if pkey in known else pkey
             joint = mdl.Joint(n["name"], local_rot, local_pos, pname)
             joints.append(joint)

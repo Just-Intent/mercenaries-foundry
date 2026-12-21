@@ -1205,8 +1205,24 @@ tFoundrySounds = tFoundrySounds or {}
 if Audio_PlaySound and not fFoundryPlaySound then
 fFoundryPlaySound = Audio_PlaySound
 function Audio_PlaySound(...)
+-- 0.615: a stream plays one wave at a time, so this one stops another long
+-- sound still playing from the same stream (its cues' "stream")
+local cue = tostring(arg[1])
+local st = tFoundryCueStream and tFoundryCueStream[cue]
+if st and Audio_SoundIsPlaying then
+local cut = {}
+for h, c in pairs(tFoundrySounds) do
+if tFoundryCueStream[c] == st then table.insert(cut, h) end
+end
+for _, h in ipairs(cut) do
+if Audio_SoundIsPlaying(h) and Foundry_Log then
+Foundry_Log('sound: ' .. tFoundrySounds[h] .. ' stopped by ' .. cue .. ' (both play from stream ' .. st .. ')')
+end
+tFoundrySounds[h] = nil
+end
+end
 local h = fFoundryPlaySound(unpack(arg))
-if h and Audio_SoundIsPlaying then tFoundrySounds[h] = tostring(arg[1]) end
+if h and Audio_SoundIsPlaying then tFoundrySounds[h] = cue end
 return h
 end
 end
@@ -1228,8 +1244,9 @@ if not w then return end
 for h, cue in pairs(w.on) do
 if not Audio_SoundIsPlaying(h) then
 tFoundrySounds[h] = nil
-Foundry_Log('sound: ' .. cue .. ' stopped by ' .. w.by .. ' (a voice line, started half a second before; '
-            .. 'a long sound beside voice lines wants a non-voiceover "category", as the ambient streams)')
+Foundry_Log('sound: ' .. cue .. ' stopped by ' .. w.by .. ' (a voice line, started half a second before, '
+            .. 'on stream ' .. (tFoundryCueStream and tFoundryCueStream[w.by] or 'vo') .. '; the sound: '
+            .. (tFoundryCueStream and tFoundryCueStream[cue] or 'vo') .. ')')
 end
 end
 end
@@ -3163,8 +3180,9 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
                 zone_centre(when[1])
         if named:
             # named objects of a wave ("waves" "objects"): given once their layer is up
-            layers = sorted({arrives[n] for n in named if n in arrives})
-            wave = ("", layers[0]) if layers else None
+            # (0.615: its own name: `layers` are the ones the script reads at the start)
+            up_with = sorted({arrives[n] for n in named if n in arrives})
+            wave = ("", up_with[0]) if up_with else None
             row += f", act = '{act}', enc = false, squad = {_lua_str(', '.join(named))}"
         else:
             wave = wave_of.get((enc.lower(), sq.lower()))
@@ -4847,6 +4865,7 @@ end
 -- Finish fast: the clock ran out first; the bonus is lost.
 function foundry_TooSlow(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT then return end
+if foundry_ClockLater(foundry_TooSlow, hDisplay) then return end
 local o = tFoundryFast
 if not o or o.done or bFoundryOver then return end
 o.done = true
@@ -4922,8 +4941,27 @@ end
 elseif f.lveh then s = s .. ', ' .. f.lveh .. ' not in the world' end
 foundry_Note(s)
 end
+-- 0.615: a clock at its limit is told from inside the game's own loop over the
+-- displays (hud.lua's HUD_TrayUpdate); taking one off and adding the next
+-- there broke that loop ("invalid key for `next'"), so what follows waits
+-- until it's over.
+tFoundryClocksOut = {{}}
+function foundry_ClockLater(fDone, hDisplay)
+if bFoundryClockNow then return false end
+table.insert(tFoundryClocksOut, {{ fDone, hDisplay }})
+Event_RelativeTimer('foundry_ClocksOut', 'b', 0.01)
+return true
+end
+function foundry_ClocksOut()
+local t = tFoundryClocksOut
+tFoundryClocksOut = {{}}
+bFoundryClockNow = true
+for i, c in ipairs(t) do c[1](c[2], HUD.STATE.LIMIT) end
+bFoundryClockNow = false
+end
 function foundry_TimeUp(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT then return end
+if foundry_ClockLater(foundry_TimeUp, hDisplay) then return end
 if tFoundryTimer and not tFoundryTimer.off then foundry_LegMissed(tFoundryTimer) foundry_FailCond(tFoundryTimer) end
 end
 function foundry_Left(playerActor, boundaryName)
@@ -5113,6 +5151,7 @@ Event_ActorInBoundary('foundry_HoldIn', 'b', 'player0', o.zone, true)
 end
 function foundry_HoldDone(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT then return end
+if foundry_ClockLater(foundry_HoldDone, hDisplay) then return end
 local o = tFoundryHolding
 if not o or o.done or not o.holding then return end
 if o.hud then HUD_RemoveTrayDisplay(o.hud) o.hud = nil end
@@ -5666,6 +5705,7 @@ end
 -- Defend: they live until the clock runs out (at least "keep" of them).
 function foundry_DefendDone(hDisplay, eState)
 if eState ~= HUD.STATE.LIMIT or bFoundryOver then return end
+if foundry_ClockLater(foundry_DefendDone, hDisplay) then return end
 for sName, o in pairs(tFoundryActive) do          -- several can run at once: the clock says which
 if o.kind == 'defend' and not o.done and o.hud == hDisplay then
 if o.post and not o.back then
@@ -6639,6 +6679,14 @@ tFoundryHandleTarget = {{}}  -- 0.520: a joined man Foundry marked itself (by Ut
 -- A destroy's other marked sets (0.445), taken down with it.
 function foundry_RemoveParts(o)
 for k = 2, (o.parts or 0) do mission_RemoveObjective(o.name .. 'p' .. k) end
+-- 0.615: each target's and vehicle's own marker too: with "need" below their
+-- number, the rest kept theirs until the contract ended
+for j, a in ipairs(o.targets or {{}}) do
+Objective_Remove(o.name .. 'v' .. j)
+Objective_Remove(o.name .. 'd' .. j)
+Objective_Remove(o.name .. 'c' .. j)
+Objective_Remove(o.name .. 'i' .. j)
+end
 end
 function foundry_DestroyArm(o)
 if o.done then return end
@@ -7970,12 +8018,6 @@ function foundry_Unmark(o)
 Objective_Remove(o.name)
 mission_RemoveObjective(o.name)
 foundry_RemoveParts(o)
-for j, a in ipairs(o.targets or {}) do
-Objective_Remove(o.name .. 'v' .. j)
-Objective_Remove(o.name .. 'd' .. j)
-Objective_Remove(o.name .. 'c' .. j)
-Objective_Remove(o.name .. 'i' .. j)
-end
 end
 -- An "either" objective's other one, done first (0.440): dropped, unpaid.
 function foundry_Drop(o)

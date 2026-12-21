@@ -1616,6 +1616,24 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn("foundry_isle_Medevac()", text)
         self.assertIn("{ loc = 'loc_medevac-1', after = nil, till = 'sw_china20' },", text)
         self.assertIn("Utility_WriteStringToScribbleMemory('PlayerStartLocationName', pick)", text)
+        # 0.615: a loaded save's player goes to that point too, not "start" (a first trip's)
+        from mercfoundry import luarun
+        lua = modbuild.map_script("isle", {"from": "blank", "start": {"position": [9, 9, 9]}, "medevac": med}, [],
+                                  contacts=True)
+        self.assertEqual(luacheck.check(lua), [])
+        at = lua.index("if Utility_ReadNumberFromScribbleMemory('foundry_resume_black') and not")
+        self.assertLess(lua.index("Actor_SetPosition('player0', 9"), at)
+        part = lua[at:lua.index("\nend\nend\n", at) + 8]
+        for mem, want in (({"foundry_resume_black": 1}, (1.0, 2.0, 3.0)),
+                          ({"foundry_resume_black": 1, "foundry_done_sw_china20": 1}, (4.0, 5.0, 6.0)),
+                          ({"foundry_resume_black": 1, "mission_accepted": 1}, None), ({}, None)):
+            put = []
+            it = luarun.Interpreter()
+            it.globals["Utility_ReadNumberFromScribbleMemory"] = lambda k, *_: [mem.get(k)]
+            it.globals["Actor_SetPosition"] = lambda a, *p: put.append(p) or []
+            it.globals["Actor_SetYaw"] = lambda *_: []
+            it.run(part, "resume")
+            self.assertEqual(put, [want] if want else [])
         # the world: loc_playerstart at the default, loc_medevac-1 beside it
         doc = {"format": world.FORMAT, "name": "isle", "strings": [], "chunks": [
             {"tag": "NAME"}, {"tag": "TNAM", "hex": "00"}, {"tag": "INFO", "rest": "0000000000000000"}, {"tag": "TABL"},

@@ -1,4 +1,5 @@
 import json
+import math
 import struct
 import tempfile
 import unittest
@@ -251,6 +252,26 @@ class GltfModelImportTests(unittest.TestCase):
         self.assertEqual([round(v, 4) for v in new.translation], [0, 0, 0.2])
         self.assertEqual(struct.unpack_from("<I", dict(chunk_items(nm))[b"INFO"], 56)[0], 4)
         self.assertEqual(model.joint_transforms(m.joints)[name_hash("hp_new")][1][0], 0.5)
+
+    def test_new_muzzle_fires_ahead(self):
+        # 0.615: a gun fires along its muzzle joint's y; an empty with no turn of its own
+        # (a pillion gun's) is turned as retail's, its y along the barrel's -z
+        a = node(self.doc, "bone_a")
+        for name, turn in (("hp_barreltip_a", None), ("hp_barreltip_b", [math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5)])):
+            n = {"name": name, "translation": [0.0, 0.0, 0.3]}
+            if turn:
+                n["rotation"] = turn
+            self.doc["nodes"].append(n)
+            self.doc["nodes"][a].setdefault("children", []).append(len(self.doc["nodes"]) - 1)
+        nm, ns, rep = self.run_import()
+        self.assertEqual(sum("turned to fire ahead" in w for w in rep.warnings), 1)
+        at = model.joint_transforms(model.decode(nm, ns).joints)
+        ahead = model._qrot(at[name_hash("hp_barreltip_a")][0], (0, 1, 0))
+        base = model._qrot(at[name_hash("bone_a")][0], (0, 0, -1))
+        for x, y in zip(ahead, base):
+            self.assertAlmostEqual(x, y, places=4)
+        own = model._qrot(at[name_hash("hp_barreltip_b")][0], (0, 1, 0))     # its own turn kept
+        self.assertAlmostEqual(abs(own[2]), 1.0, places=4)
 
     def test_unchanged_skeleton_rebuilds_exactly(self):
         self.assertEqual(gltf_model.with_skeleton(self.mr, self.model.joints), self.mr)

@@ -595,6 +595,14 @@ class ContractGame(Game):
 
         def read_level(name=None, *_):
             rec("Utility_ReadLevelFile", _s(name))
+            # 0.615: a wave's layer read before its moment (foundry_Wave marks
+            # it loaded first): its people stand there from the start
+            w = next((w for w in _items(_tbl(g.get("tFoundryWaves")) or LuaTable())
+                      if isinstance(w, LuaTable) and _s(w.get("layer")).lower() == _s(name).lower()), None)
+            if w is not None and not w.get("loaded"):
+                p = f"wave layer {_s(name)} read before its moment (when {_s(w.get('when'))!r}): its people are there early"
+                if p not in G.with_problems:
+                    G.with_problems.append(p)
             return ()
 
         def unlock(t=None, *_):

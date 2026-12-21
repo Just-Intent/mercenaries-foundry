@@ -6875,7 +6875,11 @@ static void unseen_poll(double dt)
         }
         snprintf(lua, sizeof(lua),
             "local n = '%s' if not Utility_DoesActorExist(n) then return 'gone' end "
-            "local I = Utility_GetActorAsInt local p = I(Utility_GetActor('player0')) "
+            /* 0.615: Utility_GetActorsVehicle gives nothing for someone on foot,
+             * and Utility_GetActorAsInt raises an error for nothing: one a
+             * second while the player was in a vehicle and he wasn't */
+            "local function I(a) if a then return Utility_GetActorAsInt(a) end end "
+            "local p = I(Utility_GetActor('player0')) "
             "local pv = I(Utility_GetActorsVehicle('player0')) "
             /* 0.576: a vehicle's riders (never the player) go with it */
             "local function R(n) local c = 0 "

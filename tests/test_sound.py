@@ -590,6 +590,14 @@ class SoundModTest(unittest.TestCase):
         playing[7] = False
         it.run("foundry_VoCutCheck()\n", "vo4")
         self.assertIn("sound: son.gaza_adhan stopped by ap3.roger", " | ".join(log))
+        # 0.615: a long sound another one on its stream stops is named as such
+        log.clear()
+        playing[7] = True
+        it.run("tFoundryCueStream = { ['son.adhan'] = 'vo3', ['son.pass'] = 'vo3', ['son.other'] = 'vo4' }\n"
+               "Audio_PlaySound('son.adhan')\nAudio_PlaySound('son.pass')\n", "vo5")
+        self.assertEqual(log, ["sound: son.adhan stopped by son.pass (both play from stream vo3)"])
+        it.run("Audio_PlaySound('son.other')\n", "vo6")
+        self.assertEqual(len(log), 1)
 
     def test_new_cue_that_exists(self):
         (self.mod / "sounds" / "fx" / "new").mkdir()
@@ -635,30 +643,38 @@ class VoiceStreamTest(unittest.TestCase):
 
     def test_second_stream(self):
         new = self.mod / "sounds" / "leu" / "new"
-        for n in ("radio1", "adhan", "hq1"):
+        for n in ("radio1", "adhan", "drone", "hq1"):
             (new / f"{n}.wav").write_bytes(xwb.wav(tone(4000, 500), 1, 22050))
         (new / "adhan.json").write_text('{"category": "sfx_loud", "3d": false}')
+        (new / "drone.json").write_text('{"category": "sfx_loud", "3d": false}')
         (new / "hq1.json").write_text('{"stream": "vo2"}')
         out = Path(self.tmp.name) / "out"
         result = modbuild.build(self.mod, self.data, out)
-        line = next(c for c in result.changes if c.startswith("voice streams:"))
-        self.assertIn("2 new cues on the second voice stream, vo2 (dataxbox/sound/vo/vo2.xwb", line)
-        self.assertIn("leu.adhan, leu.hq1", line)
+        lines = [c for c in result.changes if c.startswith("voice streams:")]
+        self.assertIn("1 new cue on the second voice stream, vo2 (dataxbox/sound/vo/vo2.xwb", lines[0])
+        self.assertIn("leu.hq1", lines[0])
+        # 0.615: a stream plays one wave at a time, so each long sound has its own
+        self.assertIn("1 new cue on a sound stream, vo3 (dataxbox/sound/vo/vo3.xwb", lines[1])
+        self.assertIn("1 new cue on a sound stream, vo4 (dataxbox/sound/vo/vo4.xwb", lines[2])
         ini = (out / "rsm_xbox.ini").read_text()
-        self.assertIn("bank vo\tdataxbox/sound/vo/vo.xwb\nbank vo2\tdataxbox/sound/vo/vo2.xwb\n\n[SoundBanks]", ini)
-        vo2 = xwb.parse((out / "DATAxbox/SOUND/vo/vo2.xwb").read_bytes())
-        self.assertEqual((vo2.name, vo2.streaming, vo2.alignment, len(vo2.entries)), ("vo2", True, 2048, 2))
+        self.assertIn("bank vo\tdataxbox/sound/vo/vo.xwb\nbank vo2\tdataxbox/sound/vo/vo2.xwb\n"
+                      "bank vo3\tdataxbox/sound/vo/vo3.xwb\nbank vo4\tdataxbox/sound/vo/vo4.xwb\n\n[SoundBanks]", ini)
+        for s in ("vo2", "vo3", "vo4"):
+            wb = xwb.parse((out / f"DATAxbox/SOUND/vo/{s}.xwb").read_bytes())
+            self.assertEqual((wb.name, wb.streaming, wb.alignment, len(wb.entries)), (s, True, 2048, 1))
         sb = xsb.parse((out / "DATAxbox/SOUND/vo/leu/leu.xsb").read_bytes())
-        self.assertEqual(sb.wave_banks, ["vo", "vo2"])
+        self.assertEqual(sorted(sb.wave_banks), ["vo", "vo2", "vo3", "vo4"])
         self.assertEqual(sb.cue_waves(sb.cue("one")), [("vo", 0)])
         self.assertEqual(sb.cue_waves(sb.cue("radio1")), [("vo", 1)])           # radio stays on vo
-        self.assertEqual(sorted(w for c in ("adhan", "hq1") for w in sb.cue_waves(sb.cue(c))), [("vo2", 0), ("vo2", 1)])
+        self.assertEqual([sb.cue_waves(sb.cue(c)) for c in ("hq1", "adhan", "drone")],
+                         [[("vo2", 0)], [("vo3", 0)], [("vo4", 0)]])
         self.assertEqual(len(xwb.parse((out / "DATAxbox/SOUND/vo/vo.xwb").read_bytes()).entries), 2)
         arc = dsk.Archive(out / "assets.dsk")
         reg = arc.read(arc.records[0])
-        self.assertIn(b"bank\0vo2\0wave_entry_index\0", reg)
-        # a stream that isn't vo or vo2
-        (new / "hq1.json").write_text('{"stream": "vo3"}')
+        for s in (b"vo2", b"vo3", b"vo4"):
+            self.assertIn(b"bank\0" + s + b"\0wave_entry_index\0", reg)
+        # a stream that isn't one
+        (new / "hq1.json").write_text('{"stream": "vo9"}')
         with self.assertRaises(ValueError):
             modbuild.build(self.mod, self.data, Path(self.tmp.name) / "out2")
 

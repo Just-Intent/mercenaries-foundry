@@ -310,6 +310,31 @@ def _gates_lua(G, gates):
            "end"]
     return "\n".join(out) + "\n"
 
+def _saved_at_lua(name, doc):
+    """0.615: where a free-roam save made on this map puts the player once
+    loaded: its medevac point ("medevac", by act), the first whose "after" is
+    done and "until" isn't, else its default one (medevac_acts)."""
+    from ..missions import _lua_str, player_yaw
+    from .objects import medevac_acts
+    default, acts = medevac_acts(doc.get("medevac"), f"maps/{name}.json")
+
+    def done(c):
+        return f"Utility_ReadNumberFromScribbleMemory({_lua_str('foundry_done_' + c)})"
+
+    def put(loc, spot):
+        x, y, z = (float(v) for v in spot["position"])
+        return [f"Actor_SetPosition('player0', {x:.2f}, {y:.2f}, {z:.2f})",
+                f"Actor_SetYaw('player0', {player_yaw(spot.get('heading')):.1f})",
+                f"if Foundry_Log then Foundry_Log('map {name.lower()}: a loaded save, at the medevac point {loc}') end"]
+    out = ["if Utility_ReadNumberFromScribbleMemory('foundry_resume_black')"
+           " and not Utility_ReadNumberFromScribbleMemory('mission_accepted') then   -- a loaded save (foundry_ResumeAfter)"]
+    for k, (loc, spot, after, until) in enumerate(acts):
+        cond = " and ".join(([done(after)] if after else []) + ([f"not {done(until)}"] if until else [])) or "true"
+        out += [f"{'elseif' if k else 'if'} {cond} then"] + put(loc, spot)
+    out += (["else"] if acts else []) + put("loc_playerstart", default) + (["end"] if acts else [])
+    return out + ["end"]
+
+
 def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None, inside=None, deck=False, gates=None,
                back=None, back_in=False, challenges=False,
                tunnels=()):
@@ -379,6 +404,11 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
         x, y, z = (float(v) for v in start["position"])
         lines.append(f"Actor_SetPosition('player0', {x:.2f}, {y:.2f}, {z:.2f})")
         lines.append(f"Actor_SetYaw('player0', {__import__('mercfoundry.missions', fromlist=['player_yaw']).player_yaw(start.get('heading')):.1f})")
+    if doc.get("medevac") and contacts:
+        # 0.615: a save made in free roam here, loaded: at the medevac point
+        # its act has (as retail's: PlayerStartLocationName), not "start",
+        # which is where a first trip arrives
+        lines += _saved_at_lua(name, doc)
     if back_in:
         # 0.395: back from a contract on a "like" map of this one: where it said
         lines.append(f"foundry_{name.lower()}_BackIn()")

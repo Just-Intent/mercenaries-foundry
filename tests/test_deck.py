@@ -361,6 +361,27 @@ class DeckTests(unittest.TestCase):
         n = len(events)
         it.call("foundry_DeckArm", "newmap", "free roam")
         self.assertEqual([e[1] for e in events[n:]], ["newmap_card_clubs03"])   # the verified one isn't
+        # 0.615: a contract's end reads the script again in the same state and arms again:
+        # the watch before it is cancelled, and a card is shown, screened and paid once
+        cancelled = []
+        g["Event_CancelEvent"] = lambda h, *_: cancelled.append(h) or []
+        for _ in range(3):
+            n = len(events)
+            it.run(lua, "deck")
+            it.call("foundry_DeckArm", "newmap", "free roam")
+            self.assertEqual([e[1] for e in events[n:]], ["newmap_card_clubs03"])
+            self.assertIn(n, cancelled)                    # the last watch's handle
+        live.add("newmap_card_clubs03")
+        for _ in range(4):                                 # every watch left over would call this
+            it.call("foundry_DeckWake", "newmap_card_clubs03", False)
+        self.assertEqual(len(objs), 2)
+        paid.clear()
+        for _ in range(4):
+            it.call("foundry_DeckVerified", "newmap_card_clubs03", False)
+            for _ in range(9):
+                it.call("foundry_DeckPayTick")
+            it.call("foundry_DeckPay")
+        self.assertEqual((len(verify), len(paid)), (2, 1))
 
     def test_map_and_free_roam_hooks(self):
         text = modbuild.map_script("newmap", {}, [], deck=True)
