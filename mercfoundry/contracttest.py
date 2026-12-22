@@ -610,8 +610,8 @@ class ContractGame(Game):
             G._unlock(_s(t), True)
             return ()
 
-        def voice(sound=None, cb=None, *a):
-            rec("Audio_PlayVoiceoverCB", _s(sound))
+        def voice(sound=None, cb=None, who=None, *a):
+            rec("Audio_PlayVoiceoverCB", *((_s(sound),) + ((_s(who),) if who is not None else ())))
             later(cb, VOICE_SECONDS)
             return (float(G.next_handle), VOICE_SECONDS)
 
@@ -1012,7 +1012,12 @@ class ContractGame(Game):
     def guard_on(self, who):
         """What one's AI is on: (command, its target or path)."""
         q = self.guard_queue(who)
-        return q[0] if q else ((self.ai_default.get(who) or "wait").lower(), None)
+        on = q[0] if q else ((self.ai_default.get(who) or "wait").lower(), None)
+        # 0.616: a man at a gun with a grudge against the player fires on him
+        # (0x664D0), no order of his own needed
+        if on[0] != "attack" and self.seats.get(who) == "gunner" and self.grudge_until.get(who, 0.0) > self.time:
+            return ("attack", "player0")
+        return on
 
     def guard_alert(self, who):
         cmd, at = self.guard_on(who)

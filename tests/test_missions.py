@@ -205,6 +205,17 @@ class MissionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 missions.objectives_script("sw_allies11", dict(doc, radio=[bad]), lambda squad: [])
 
+    def test_radio_line_said_by_someone_there(self):
+        """0.616: "from": a fighter says it, heard where they stand; the radio if they're gone."""
+        doc = {"objectives": [{"type": "goto", "text": "A", "zone": "a"}],
+               "radio": [{"when": "start", "sound": "kan.gzh1", "text": "Move!", "from": "sw_china20_cell1"}]}
+        lua = missions.objectives_script("sw_china20", doc, lambda squad: [])
+        self.assertIn("sound = 'kan.gzh1', from = 'sw_china20_cell1' }", lua)
+        self.assertIn("Audio_PlayVoiceoverCB(r.sound, 'foundry_RadioDone', r.from)", lua)
+        for bad in ({"when": "start", "text": "x", "from": "a"}, {"when": "start", "sound": "kan.x", "from": 3}):
+            with self.assertRaises(ValueError):
+                missions.objectives_script("sw_china20", dict(doc, radio=[bad]), lambda squad: [])
+
     def test_radio_speakers_and_staged_lines(self):
         doc = {"objectives": [{"type": "goto", "text": "A", "zone": "a"}],
                "radio": [{"when": "start", "sound": "par.KEDAR01", "speaker": "Gen. Kedar", "text": "Move out."},

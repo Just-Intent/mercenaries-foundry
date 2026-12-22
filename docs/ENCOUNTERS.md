@@ -373,7 +373,7 @@ The generated script also handles:
     "drive: <v> arrived at (x, z), N m from where it started, M m driven".
 
   These events don't say which condition they're for, so each condition gets its own callback (`foundry_Failed<k>`).
-- `"radio"`: lines `{"when": ..., "sound": "<bank>.<cue>", "text": ...}`. `"when"` takes the same values as `"reveal"`. A voiced line goes through the banter queue (`banter_Add`, which `Radio_QueueMessage` wraps for Fiona's bank) 3.5 s late so the objective message it comes with doesn't hide its subtitle (`vo.<bank>.<cue>`); a line with no sound shows its text as a message (`util_ObjMsgPrint`, `GENERAL`). The contract completes after the last voiced line has played.
+- `"radio"`: lines `{"when": ..., "sound": "<bank>.<cue>", "text": ...}`. `"when"` takes the same values as `"reveal"`. A voiced line goes through the banter queue (`banter_Add`, which `Radio_QueueMessage` wraps for Fiona's bank) 3.5 s late so the objective message it comes with doesn't hide its subtitle (`vo.<bank>.<cue>`); a line with no sound shows its text as a message (`util_ObjMsgPrint`, `GENERAL`). The contract completes after the last voiced line has played. 0.616: `"from": "<actor>"` on a voiced line has that actor say it, heard from where they stand (`Audio_PlayVoiceoverCB` with the actor, as retail's Ace says his lines), not through the banter queue, so it can overlap a radio line; if they're dead or gone it plays on the radio as usual. Give its cue `{"3d": true}` (a leader's bank plays flat, and a flat cue sounds the same wherever it's played from), and no radio band.
 
 Zones and squads these use load from the mod's map layers like the objectives'.
 

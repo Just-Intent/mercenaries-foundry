@@ -169,6 +169,20 @@ class ContractTestTests(unittest.TestCase):
             self.assertIn(s, steps)
         self.assertIn("paid 5,000; mails sw_sk30_initial, sw_sk30_done; unlocked template_support_x", rep.steps[-1])
 
+    def test_a_line_said_by_someone_there(self):
+        """0.616: a radio line "from" an actor is said by them (the game's call with the actor); with them
+        dead it goes on the radio; the end waits for it either way."""
+        for dead, said in ((False, "radio: kan.gzh1 said by doc"), (True, "radio: kan.gzh1: doc is gone, so on the radio")):
+            doc = dict(DOC, radio=[{"when": "end", "sound": "kan.gzh1", "from": "doc"}], fail=[])
+            scripts, world = build(doc)
+            if dead:
+                scripts[name_hash("sw_sk30")] += "\nlocal fA = Actor_IsAlive\nfunction Actor_IsAlive(a) if a == 'doc' then return false end return fA(a) end\n"
+            rep = self.run_one(scripts, world)
+            self.assertEqual(rep.problems, [])
+            steps = " | ".join(rep.steps)
+            self.assertIn(said, steps)
+            self.assertIn("COMPLETE", steps)
+
     def test_a_zone_the_build_lacks_stalls_and_is_named(self):
         doc = dict(DOC, objectives=[{"type": "goto", "text": "Go", "zone": "lzz"}] + DOC["objectives"][1:])
         scripts, world = build(doc)
@@ -708,6 +722,30 @@ class ContractTestTests(unittest.TestCase):
         world.actors.discard("foundry_post_sw_sk30_2")
         rep = self.run_one(scripts, world, markers=False)
         self.assertTrue(any("post marker 'foundry_post_sw_sk30_2'" in p for p in rep.problems), rep.problems)
+
+    def test_defend_post_held_once_he_has_stopped(self):
+        """0.616 (Signal: back on the post from ducking, held mid-stride, his legs running): a held filmer
+        reaching the post still moving is told to wait and held once he's stopped (3 s at most)."""
+        for moving, line in ((2, "tank1 stopped after "), (99, "tank1 stopped after 3 s (3 m/s)")):
+            doc = {"objectives": [{"type": "board", "text": "In", "targets": ["tank1"]},
+                                  {"type": "defend", "text": "Film", "targets": ["tank1"], "seconds": 30,
+                                   "on_foot": True, "post": [50, 0, 50], "watch": [50, 0, 90], "vehicle": "tank2",
+                                   "film_free": False}]}
+            scripts, world = build(doc)
+            world.strings["sw.sk30.obj.foundry2.foot"] = "Let him out"
+            world.actors.add("foundry_post_sw_sk30_2")
+            key = name_hash("sw_sk30")
+            src = "nFast = %d\n" % moving + scripts[key]
+            src = src.replace("Actor_GetVelocity(a) or 0) or 0",
+                              "(function() nFast = nFast - 1 if nFast >= 0 then return 3 end return 0 end)()) or 0")
+            self.assertIn("nFast = nFast - 1", src)
+            scripts[key] = src
+            rep = self.run_one(scripts, world)
+            self.assertEqual(rep.problems, [])
+            steps = " | ".join(rep.steps)
+            self.assertIn("tank1 at the post at 3 m/s: held once he has stopped", steps)
+            self.assertIn(line, steps)
+            self.assertLess(steps.index("held once he has stopped"), steps.index("film: tank1 held:"))
 
     def _post_doc(self):
         doc = {"objectives": [{"type": "board", "text": "In", "targets": ["tank1"]},
@@ -2391,10 +2429,10 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertEqual(new.drive_problems(10), [], " | ".join(new.notes))
         self.assertLess(new.positions["truck"][2], new.positions["player0"][2] - 3, " | ".join(new.notes))
 
-    def crew_game(self, lost=(), crewed=True, facing=False, at=(0.0, 0.0, 60.0)):
+    def crew_game(self, lost=(), crewed=True, facing=False, at=(0.0, 0.0, 60.0), catch=False):
         doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
                "actions": [{"when": "start", "delay": 10, "do": "pursue", "targets": ["hum", "tank"], "faction": "nk",
-                            "spawn": [{"template": "template_hum", "count": 1}], "seconds": 60, "catch_up": False,
+                            "spawn": [{"template": "template_hum", "count": 1}], "seconds": 60, "catch_up": catch,
                             **({} if crewed else {"crewed": False})}]}
 
         def members(n):
@@ -2417,6 +2455,27 @@ class RetailMechanicsTests(unittest.TestCase):
         g.positions.update({"player0": (0.0, 0.0, 0.0), "hum": at, "tank": at})
         ct.start(g, "sw_sk30", {})
         return g
+
+    def test_pursuers_caught_up_apart_and_out_of_sight(self):
+        """0.616 (PIJ 2, user: the IDF Humvees and bikes "moving closer to me jump by jump, all overlapping
+        each other, and with their sides facing me"): each ground one is put on the route well inside
+        "catch_up", 20 m further back than the one before it, turned the way the player went, never in
+        the player's sight, and not again for 8 s."""
+        def run(facing):
+            g = self.crew_game(at=(0.0, 0.0, -400.0), facing=facing, catch=150)
+            for s in range(40):                  # the player drives off along +z at 10 m/s
+                g.positions["player0"] = (0.0, 0.0, 10.0 * s)
+                g.advance(1)
+            return g, [n for n in g.notes if "pursue: " in n and "caught up" in n]
+        g, puts = run(False)
+        hum = [n for n in puts if "pursue: hum caught up" in n]
+        tank = [n for n in puts if "pursue: tank caught up" in n]
+        self.assertTrue(hum and tank, puts)
+        self.assertIn("(52.5 to 90, checked in 1 s)", hum[0])
+        self.assertIn("(72.5 to 110, checked in 1 s)", tank[0])
+        self.assertNotEqual(g.positions["hum"], g.positions["tank"])
+        self.assertLessEqual(len(hum), 4, puts)              # 30 s of chase: 8 s at least between two
+        self.assertEqual(run(True)[1], [])                   # in sight: never
 
     def seat(self, g, v, seat):
         return [w for w, x in g.riding.items() if x == v and g.seats.get(w) == seat and w not in g.dead]
@@ -2552,7 +2611,7 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertNotIn(driver, g.grudge_until)
         g.advance(9)
         self.assertRegex(notes(), r"gunner: hum: on player0 \d s into the pursue, 60 m off \(on the player or their vehicle, type 7")
-        self.assertRegex(notes(), r"gunner: hum 10 s into the pursue, 60 m from player0: on the player .*Attack given 1 times; "
+        self.assertRegex(notes(), r"gunner: hum 10 s into the pursue, 60 m from player0: on the player .*grudge renewed; "
                                   r"on them \d+ of the last 10 s; .* at 100 health")
         self.assertIn("gunner: tank 10 s into the pursue, 60 m from player0: NOBODY at the gun", notes())
         # an order that took him off it, and one put in for another
@@ -2576,7 +2635,7 @@ class RetailMechanicsTests(unittest.TestCase):
         run = lambda scripts: ct._gunner_run("sw_sk30", mg, scripts, g.world, {"called": set(), "defined": set()}, {})
         scripts = dict(g.scripts)
         self.assertEqual(run(scripts), [])
-        bad = scripts[name_hash("sw_sk30")].replace("m.cmd = Ai_Command(r, 'Attack', q.target, 'hiPri')", "")
+        bad = scripts[name_hash("sw_sk30")].replace("foundry_GunEnemy(r, q, ride)", "")
         self.assertNotEqual(bad, scripts[name_hash("sw_sk30")])
         out = " | ".join(run({**scripts, name_hash("sw_sk30"): bad}))
         self.assertIn("pursue (action 1): hum_crew2, the gunner of hum, isn't attacking the player 8 s in (he's on wait", out)

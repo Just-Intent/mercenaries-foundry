@@ -1795,6 +1795,54 @@ static void result_screen_watch(double dt)
     if (typed_it) { result_screen_close("/continue"); append_output("> /continue\r\n  ok"); }
 }
 
+/* 0.616 (the big mod: faction icons over everyone near the end of a contract,
+ * again): the game's flag mode (the byte at 0x35D5E8, which retail's TOGGLE
+ * FLAGS flips: D-pad left, the left arrow key by default) logged when it
+ * changes, with how long before that D-pad left or the left arrow was last
+ * pressed, so a press can be told from something else turning it on */
+typedef DWORD (WINAPI *xinput_get_fn)(DWORD, void *);
+static void flagmode_poll(void)
+{
+    static int had = -1, tried;
+    static ULONGLONG pressed;
+    static xinput_get_fn xget;
+    static WORD was_pad;
+    static int was_key;
+    if (!tried) {
+        tried = 1;
+        HMODULE x = LoadLibraryA("xinput1_4.dll");
+        if (!x) x = LoadLibraryA("xinput9_1_0.dll");
+        if (x) xget = (xinput_get_fn)(void *)GetProcAddress(x, "XInputGetState");
+    }
+    int key = (GetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
+    if (key && !was_key) pressed = GetTickCount64();
+    was_key = key;
+    if (xget) {
+        unsigned char st[16] = {0};                 /* XINPUT_STATE: packet, then wButtons */
+        WORD pad = 0;
+        if (xget(0, st) == 0) memcpy(&pad, st + 4, 2);
+        pad &= 0x0004;                              /* XINPUT_GAMEPAD_DPAD_LEFT */
+        if (pad && !was_pad) pressed = GetTickCount64();
+        was_pad = pad;
+    }
+    unsigned char b = 0;
+    if (!host->read_guest(host->context, 0x35D5E8, &b, 1)) return;
+    int now = b != 0;
+    if (had >= 0 && now != had) {
+        char line[220];
+        if (pressed)
+            snprintf(line, sizeof(line), "flag mode %s: faction icons over %s; D-pad left or the left arrow "
+                     "(TOGGLE FLAGS) last pressed %.1f s before", now ? "on" : "off",
+                     now ? "everyone" : "officers only", (GetTickCount64() - pressed) / 1000.0);
+        else
+            snprintf(line, sizeof(line), "flag mode %s: faction icons over %s; D-pad left and the left arrow "
+                     "(TOGGLE FLAGS) not pressed since the game started", now ? "on" : "off",
+                     now ? "everyone" : "officers only");
+        host->log(host->context, line);
+    }
+    had = now;
+}
+
 static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
 {
     (void)ud;
@@ -1820,6 +1868,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     maptext_poll(u->wall_delta_seconds);
     ownerless_poll(u->wall_delta_seconds);
     hq_dump_poll(u->wall_delta_seconds);
+    if (host->in_gameplay(host->context)) flagmode_poll();
     if (host->in_gameplay(host->context)) ground_probe_poll(u->wall_delta_seconds);
     if (host->in_gameplay(host->context)) heli_trace_poll(u->wall_delta_seconds);
     if (sample_playing) unseen_poll(u->wall_delta_seconds);
@@ -6889,6 +6938,12 @@ static void unseen_poll(double dt)
             "Objective_Remove(n) Actor_Remove(n) return c end "
             "if pv == I(Utility_GetActor(n)) then return 'wait|the player is in it' end "
             "if pv ~= p and I(Utility_GetActorsVehicle(n)) == pv then "
+            /* 0.616 (the big mod: the player went through taking out a captive
+             * that was gone, the IDF officer removed from his seat): a captive
+             * aboard waits for the player to get out and lift him down, as
+             * the game does; then he goes once out of sight (20 s at most, then
+             * removed seated as before) */
+            "if %d == 0 and Actor_IsSubdued and Actor_IsSubdued(n) then return 'wait|a captive in the player\\'s vehicle: once the player has taken him out' end "
             /* 0.544: past max_wait (or 8 tries with none), still aboard: his
              * orders cleared, kicked out, and removed seated or not; what each
              * call gave is logged, and he stays queued until he's gone */
@@ -6909,7 +6964,7 @@ static void unseen_poll(double dt)
             "if dd < %.0f then return 'near|' .. dd end "
             "if dd < %.0f and Foundry_Sees('player0', n, %.0f, 140, 0, 1) then return 'seen|' .. dd end "
             "local c = R(n) return 'removed|' .. dd .. '|' .. c",
-            u->name, (late || (u->max_wait <= 0 && u->told >= 8)) ? 1 : 0,
+            u->name, u->waited > 20.0 ? 1 : 0, (late || (u->max_wait <= 0 && u->told >= 8)) ? 1 : 0,
             u->riding >= 2.0 ? 1 : 0, u->told >= 1 ? 1 : 0, (u->told && !u->out) ? 1 : 0, late,
             u->near_ * u->near_, u->far_ * u->far_, u->far_);
         int st = lua_line_any(lua, res, sizeof(res));

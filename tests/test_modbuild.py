@@ -1984,13 +1984,13 @@ class MapScriptTests(unittest.TestCase):
         self.assertEqual(missions.interiors("maps/newmap.json", "newmap", doc)["sk"]["chair"]["clips"][2],
                          "mafia_getupchair_player")
         # no "object": the build places retail's chair of the style in the
-        # player's frame (yaw = heading + 180; mafia's seat 0.44 m behind)
+        # player's frame (yaw = heading + 180; mafia's 0.56 m behind (0.616))
         doc["interiors"]["sk"]["chair"] = {"position": [10, 0, 20], "heading": 0, "style": "mafia"}
         placed = missions.interiors("maps/newmap.json", "newmap", doc)["sk"]["chair"]
         self.assertTrue(placed["place"])
         tpl, pos, yaw = missions.chair_placement(placed)
         self.assertEqual((tpl, yaw), ("template_hq-mafia-chair", 0.0))      # a prop at Y reads Actor_GetYaw 180 - Y: -heading
-        self.assertAlmostEqual(pos[2], 19.56)
+        self.assertAlmostEqual(pos[2], 19.44)
         # the allies' chair where retail's measured (0.244's hq dump in its
         # briefing): at the player's spot with the player's yaw, drawn seated
         doc["interiors"]["sk"]["chair"] = {"position": [3700, 87.54, 3702.6], "heading": 180, "style": "allies"}

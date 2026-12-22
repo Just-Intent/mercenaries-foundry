@@ -3053,6 +3053,17 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
             if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", sound):
                 raise ValueError(f"radio line {k}: \"sound\" is <bank>.<cue>, like fio.S10START, not {sound!r}")
             row += f", sound = {_lua_str(sound)}"
+            # 0.616 (the big mod: its fighters' lines "sound like radio lines, rather than like they're coming
+            # from the combatants speaking them"): "from": an actor who says it, heard from where they stand
+            # (Audio_PlayVoiceoverCB with the actor, as retail's Ace says his lines from 'card'); radio as
+            # before if they're gone. The cue has to be 3D for that ({"3d": true} in its json).
+            who = line.get("from")
+            if who is not None:
+                if not isinstance(who, str) or not who.strip():
+                    raise ValueError(f"radio line {k}: \"from\" is the actor who says it, a name, not {who!r}")
+                row += f", from = {_lua_str(who.strip())}"
+        elif line.get("from") is not None:
+            raise ValueError(f"radio line {k}: \"from\" needs a \"sound\" (who says it out loud)")
         elif line.get("text"):
             row += (f", text = {_lua_str(radio_key(asset_id, k))}, "
                     f"cue = {_lua_str(silent_cue(asset_id, k, str(line.get('speaker') or '').strip()))}, "
@@ -4619,7 +4630,13 @@ r.said = true
 local bSub = not r.sound and r.cue and Foundry_Subtitle and Foundry_Subtitle(r.cue, r.secs)
 foundry_Note(r.sound and ('radio: ' .. r.sound .. ' voiced, subtitle only')
              or ('radio: ' .. r.text .. ' text only, no recording' .. (bSub and (', subtitle for ' .. r.secs .. ' s') or ', as a message')))
-if r.sound then
+if r.sound and r.from and Utility_DoesActorExist(r.from) and Actor_IsAlive(r.from) then
+-- 0.616: said by someone in the world, from where they stand (its cue 3D)
+iFoundryRadioPending = iFoundryRadioPending + 1
+local _, n = Audio_PlayVoiceoverCB(r.sound, 'foundry_RadioDone', r.from)
+foundry_Note('radio: ' .. r.sound .. ' said by ' .. r.from .. ' (' .. tostring(n) .. ' s)')
+elseif r.sound then
+if r.from then foundry_Note('radio: ' .. r.sound .. ': ' .. r.from .. ' is gone, so on the radio') end
 iFoundryRadioPending = iFoundryRadioPending + 1
 banter_Add{{ r.sound, prePad = 3.5, callback = foundry_RadioDone }}
 elseif not bSub then
@@ -6292,7 +6309,22 @@ Ai_CommandClearAll(a)
 Ai_CommandQueue(a, 'Operate', foundry_PostV(o), 'passenger', 'hiPri')
 end
 elseif foundry_PostAt(a, o, j) then
-if o.at[j] ~= 'film' and o.hold then
+-- 0.616 (Signal: the reporter ducked from a strike, ran back and was held
+-- mid-stride, his legs running in place, and never filmed): cinematic
+-- control keeps whatever his legs were doing, so he's held once he has
+-- stopped (told to wait; 3 s at most)
+local spd = o.hold and o.at[j] ~= 'film' and Actor_GetVelocity and (Actor_GetVelocity(a) or 0) or 0
+o.settle = o.settle or {{}}
+if o.settle[j] and now - o.settle[j] > 6 then o.settle[j] = nil end    -- an old wait (he left the post since)
+if spd > 0.5 and not (o.settle[j] and now - o.settle[j] > 3) then
+if not o.settle[j] then
+o.settle[j] = now
+Ai_CommandClearAll(a)
+Ai_CommandQueue(a, 'Wait', 'hiPri')
+foundry_Note(o.name .. ': ' .. a .. ' at the post at ' .. foundry_Tenths(spd) .. ' m/s: held once he has stopped')
+end
+elseif o.at[j] ~= 'film' and o.hold then
+if o.settle[j] then foundry_Note(o.name .. ': ' .. a .. ' stopped after ' .. foundry_Tenths(now - o.settle[j]) .. ' s (' .. foundry_Tenths(spd) .. ' m/s)') o.settle[j] = nil end
 -- 0.562: held ("film_free": false): under cinematic control, as retail's
 -- briefing actors, faced once and the pose played once; nothing else
 -- touches him until filming ends (foundry_PostRelease)
@@ -9544,7 +9576,18 @@ w, q.who[k] = nil, nil
 end
 if w then
 local m = foundry_Apart(w.a, v)
-if m and m <= 15 and q.fails < 3 and not Ai_IsPassenger(w.a) then
+q.backs = q.backs or {}
+local backs = q.backs[Utility_GetActorAsInt(w.a)] or 0
+if m and m <= 15 and q.fails < 3 and not Ai_IsPassenger(w.a) and backs >= 2 then
+-- 0.616: out again after being put back twice: he stays on foot and
+-- fights there (put back every few seconds, he was seen climbing out
+-- over and over); another is put in only once he's 15 m off for 6 s
+if backs == 2 then
+q.backs[Utility_GetActorAsInt(w.a)] = 3
+foundry_Note('crew: ' .. v .. ': its ' .. tFoundrySeatWord[k] .. ' out again after being put back twice: left on foot')
+end
+elseif m and m <= 15 and q.fails < 3 and not Ai_IsPassenger(w.a) then
+q.backs[Utility_GetActorAsInt(w.a)] = backs + 1
 Ai_CommandClearAll(w.a)
 foundry_CrewPut(q, k, w.a, 'its own, on foot ' .. foundry_Tenths(m) .. ' m off, put back')
 if not foundry_CrewSeat(v, k) then q.fails = q.fails + 1 end
@@ -9683,12 +9726,11 @@ foundry_Note('gunner: ' .. q.v .. ': on ' .. q.target .. ' ' .. q.t .. ' s into 
 end
 else
 m.on = nil
-if m.given == 0 or q.t < m.last or q.t - m.last >= 3 then
-m.given, m.last = m.given + 1, q.t
-m.cmd = Ai_Command(r, 'Attack', q.target, 'hiPri')
 end
-end
-what = (what and (what .. '; ') or '') .. how .. ', Attack given ' .. m.given .. ' times'
+-- 0.616: no Attack of his own (PIJ 2's IDF gunners climbed out every 3 to 5 s,
+-- each time one was given: a man told to Attack someone goes after them, out
+-- of his seat); the grudge above, renewed each second, is his reason to fire
+what = (what and (what .. '; ') or '') .. how .. ', grudge renewed'
 end
 end
 return any, on, what
@@ -9736,7 +9778,7 @@ if type(t) == 'table' then for i, r in pairs(t) do Ai_SetFaction(r, a.side) end 
 end
 end
 function foundry_Pursue(a)
-a.list, a.air, a.gone, a.far, a.given, a.t, a.nextorder = {}, {}, {}, {}, {}, 0, 0
+a.list, a.air, a.gone, a.far, a.given, a.put, a.t, a.nextorder = {}, {}, {}, {}, {}, {}, 0, 0
 for j, n in ipairs(a.targets) do
 if Utility_DoesActorExist(n) then table.insert(a.list, n)
 else foundry_Note('pursue: ' .. n .. ' is not in the world, left out') end
@@ -9817,12 +9859,47 @@ if not a.far[n] then a.far[n] = true foundry_Note('pursue: ' .. n .. ' ' .. foun
 else
 a.far[n] = nil
 end
-if a.catch > 0 and not a.air[n] and d > a.catch and a.t < a.seconds then
-local q = foundry_CrumbBack(a.target, 120, 250)
+local put = a.put[n]
+if put and a.t >= put.at + 1 and not put.looked then
+-- 0.616: checked 1 s on, as a follow's (a car's Actor_SetPosition moves the
+-- actor, not always its body: it can spring back where it was)
+put.looked = true
+local pd = foundry_FollowDist(x, z, put.x, put.z)
+if pd <= 15 then
+put.fails = 0
+else
+put.fails = put.fails + 1
+foundry_Note('pursue: ' .. n .. ' caught up but did NOT hold (' .. put.fails .. '): ' .. foundry_Tenths(pd)
+             .. ' m from where it was put' .. (put.fails >= 3 and '; no more catch-ups for it' or ''))
+end
+end
+if a.catch > 0 and not a.air[n] and d > a.catch and a.t < a.seconds and not (put and (a.t < put.at + 8 or put.fails >= 3))
+   and (foundry_Apart(n, 'player0') or 0) > 60 and not Actor_IsFacing('player0', n) then
+-- 0.616: brought up well inside "catch" (35 to 60% of it back along the
+-- target's route), each ground one 20 m further back than the one before it,
+-- turned the way the target went, out of the player's sight only, 8 s at
+-- least between two. Before, all were put 120 to 250 m back: on one spot,
+-- side on, and just inside a 150 m "catch", so put again every few seconds
+-- (PIJ 2's IDF Humvees and bikes, "glitching forward", one over another).
+local rank = 0
+for k, m in ipairs(a.list) do
+if m == n then break end
+if not a.air[m] and not a.gone[m] then rank = rank + 1 end
+end
+local lo, hi = a.catch * 0.35 + 20 * rank, a.catch * 0.6 + 20 * rank
+local q = foundry_CrumbBack(a.target, lo, hi)
 if q then
+Ai_CommandClearAll(n)
 Actor_SetPosition(n, q[1], q[2] + 0.5, q[3])
+if Actor_GetYaw and Actor_SetYaw then
+local yaw = Actor_GetYaw(a.target)
+if yaw then Actor_SetYaw(n, yaw) end
+end
+a.put[n] = { x = q[1], z = q[3], at = a.t, fails = put and put.fails or 0 }
+a.nextorder = a.t                         -- (its Attack again at once)
 foundry_Note('pursue: ' .. n .. ' caught up: ' .. foundry_Tenths(d) .. ' m behind ' .. a.target .. ', put on its route at ('
-             .. foundry_Tenths(q[1]) .. ', ' .. foundry_Tenths(q[3]) .. '), ' .. foundry_Tenths(foundry_FollowDist(q[1], q[3], tx, tz)) .. ' m back')
+             .. foundry_Tenths(q[1]) .. ', ' .. foundry_Tenths(q[3]) .. '), ' .. foundry_Tenths(foundry_FollowDist(q[1], q[3], tx, tz))
+             .. ' m back (' .. foundry_Tenths(lo) .. ' to ' .. foundry_Tenths(hi) .. ', checked in 1 s)')
 x, z = q[1], q[3]
 d = foundry_FollowDist(x, z, tx, tz)
 end
@@ -10965,10 +11042,15 @@ CHAIR_STYLES = {
 # sk's and the centred mafia chair's seats are). The allies' chair is a rig:
 # its seat starts 0.94 m to the side and its own clips swing it under the
 # player. Mafia's is attached at its own hp_chair: the seat's centre is put
-# 0.44 m behind the spot.
+# 0.56 m behind the spot (0.616: its mesh measured; it was 0.44).
 CHAIR_TEMPLATES = {"allies": "template_hq-allies-chair", "china": "template_hq-china-chair",
                    "mafia": "template_hq-mafia-chair", "sk": "template_hq-sk-chair"}
-CHAIR_BEHIND = {"mafia": 0.44}
+# 0.616 (the big mod's Settlers HQ: "the player's back glitches out the back of
+# the chair"): measured from mafiahq_chair's mesh, its seat's centre is 0.10 m
+# in front of its origin (seat z -0.22 to 0.42, the back's face at -0.17 to
+# -0.22), so the origin goes 0.56 m behind the spot: the seat's centre 0.46 m
+# behind, as sk's and china's
+CHAIR_BEHIND = {"mafia": 0.56}
 # The allies' rig, left at rest (its own clips swing the seat under the
 # player in retail's scene; on a map they left it 1 m off in the 0.241
 # playtest): the seat's centre at rest, in the rig's frame (x, z), facing the
@@ -10996,7 +11078,7 @@ def chair_placement(chair):
     interior's "chair" with no "object": retail's chair of its style at the
     player's spot reading the player's yaw (retail's, measured). The allies'
     rig is drawn seated (SEATED_ALLIES_CHAIR); mafia's, attached at its own
-    hardpoint in retail, 0.44 m behind (not yet measured)."""
+    hardpoint in retail, 0.56 m behind (its mesh measured, 0.616)."""
     x, y, z = chair["position"]
     # The player's frame, in a prop's yaw. Measured (0.242-0.245 hq dumps): a
     # prop placed at yaw Y reads Actor_GetYaw 180 - Y (90 read 90, 0 read
