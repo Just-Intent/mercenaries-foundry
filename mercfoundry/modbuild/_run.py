@@ -39,7 +39,7 @@ from .limits import (_map_texture_total)
 from .maps import (_apply_maps, _apply_sky, _trim_map_skies)
 
 
-from .textures import (_apply_textures)
+from .textures import (_apply_loading, _apply_textures)
 
 
 from .animations import (_apply_animations, _apply_animtables, _apply_bone_moves)
@@ -58,7 +58,7 @@ from .game import (_apply_configs, _apply_factions)
 
 
 STEPS = (_apply_text, _apply_deck, _apply_scripts, _apply_objects, _apply_encounters, _apply_missions,
-         _apply_textures, _apply_models, _apply_collision_flags, _apply_layout, _apply_game_squads,
+         _apply_textures, _apply_loading, _apply_models, _apply_collision_flags, _apply_layout, _apply_game_squads,
          _apply_animations, _apply_animtables, _apply_bone_moves, _apply_maps, _apply_terrain, _apply_sounds, _apply_effects, _apply_sky,
          _trim_map_skies, _map_texture_total,
          _apply_factions, _apply_configs)

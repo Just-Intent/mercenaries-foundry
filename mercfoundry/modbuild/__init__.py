@@ -23,6 +23,7 @@ Project layout (every part optional):
                           faction's arc, its script listed in the map, a
                           mission.ini section (supply the script and layer)
     textures/<name>.png   replaces the texture <name>, or adds it if it's new
+    loading/<map>/<name>.png  a loading picture of that map's own (512x512)
     models/<name>.obj|.glb|.gltf  an edited export from the `model` command
     models/<name>.collision.json  {"shapes": {"0": 7}}: sets collision
                           shape flags (see docs/formats/dsk.md)
@@ -246,6 +247,7 @@ from .maps import (
 )
 
 from .textures import (
+    _apply_loading,
     _apply_textures,
 )
 

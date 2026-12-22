@@ -287,6 +287,10 @@
   - A `smoke` action pops retail's smoke grenade (template_amm_smokegrenade, spawned with Foundry_SpawnTemplate) at each of its points, spaced; each pop logged. Not yet seen in game: whether a grenade spawned at rest goes off.
   - "stopped: <a> (killed|subdued) at (x, z), N m from <escape zone>, on foot | aboard <v>" for escapes and verify targets; "entered: <a> entered <zone> at (x, z), on foot | aboard <v>" for an entered moment; a drive's end line adds the metres driven.
   - Not run in game.
+- A map's own loading pictures (0.620, port and toolkit; the big mod's request). `loading/<map>/*.png`, 512x512, added to streamed.dsk as `load_<map>_<name>` and listed in `DATAxbox/foundry/loading.txt`.
+  - Retail names each picture in 0x10C410 (kind 6: a random `ls01` to `ls83`; 8: the main menu's; 9: a new game's); the port's `loading_pictures.h` answers for kind 6 while the level Level_Load was asked for has pictures.
+  - A new map's save loads sw first. Its script values are back before Level_Load starts, so that load shows the map's pictures too: `foundry_free_map`, or `foundry_play_map` with a contract accepted.
+  - The choice is tested off-line (`tools/recomp/test_loading_native.py`). Not seen in game yet.
 - Side contracts start again (0.619, port and toolkit). The big mod's playtest of 22 December: two accepted, "accepted; starting" logged, then nothing.
   - Cause: accepting one hides every one (`challenge_HideAll`), and retail's `challenge_Recycler_DetectStarterSpend` asks each starter's type without checking it's there. One starter of the 37 was gone, so `Actor_GetType(nil)` raised "Tried to read non-Actor type as Actor UserData" and the start ended there. Which starter, and what took it, isn't in those logs; the new lines will say.
   - `<map>_challenge` passes over a missing starter, logs it and puts it back (retail's own wait, 160 m), looked at every 30 s and as the markers come back.

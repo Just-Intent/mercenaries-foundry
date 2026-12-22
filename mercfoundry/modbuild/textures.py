@@ -69,6 +69,54 @@ def _apply_textures(data, folder, result):
         _warn_big_texture(result, f"textures/{f.name}", len(built))
 
 
+LOADING_FILE = "DATAxbox/foundry/loading.txt"    # the port reads it (loading_pictures.h)
+
+
+def _apply_loading(data, folder, result):
+    """loading/<map>/*.png (0.620): the pictures shown while that map loads, in
+    place of the game's ls01..ls83, and while a save made on it does. Each is
+    a streamed texture of its own, load_<map>_<file name>, made as the game's
+    are (512 x 512, DXT1, no smaller sizes), and listed for the port."""
+    root = folder / "loading"
+    if not root.is_dir():
+        return
+    loose = sorted(f.name for f in root.glob("*.png"))
+    if loose:
+        raise ValueError(f"loading/{loose[0]}: put it in a folder named after its map (loading/<map>/{loose[0]})")
+    maps = {"sw", "nw"} | set(getattr(data, "new_maps", ()))
+    lines = data.files.get(LOADING_FILE, b"").decode("ascii").splitlines()
+    taken = {r.key for _, r in data.records(texture.TEXTURE)}
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        files = sorted(d.glob("*.png"))
+        if not files:
+            continue
+        m = d.name.lower()
+        if m not in maps:
+            raise ValueError(f"loading/{d.name}: no map of that name ({', '.join(sorted(maps))})")
+        for f in files:
+            where = f"loading/{d.name}/{f.name}"
+            name = f"load_{m}_{f.stem.lower()}"
+            if not re.fullmatch(r"[a-z0-9_]{1,39}", name):
+                raise ValueError(f"{where}: name it with letters, digits and _, {39 - len(f'load_{m}_')} at most")
+            w, h, rgba = png.decode(f.read_bytes())
+            if (w, h) != (512, 512):
+                raise ValueError(f"{where}: it's {w}x{h}; a loading picture is 512x512 (the game stretches it to the screen)")
+            key = name_hash(name)
+            line = f"{m} {name}"
+            if key in taken or line in lines:
+                raise ValueError(f"{where}: there's a texture named {name} already")
+            taken.add(key)
+            info = struct.pack("<6H3I", w, h, 1, 1, 1, 1, texture.DXT1, 0, 0)
+            blank = texture.Texture(name, w, h, 1, texture.DXT1, info, b"", 1, ())
+            data.new("streamed.dsk", key, texture.TEXTURE, texture.encode(texture.replace_image(blank, w, h, rgba)))
+            lines.append(line)
+        result.changes.append(f"loading pictures: {len(files)} of {m}'s own")
+        if len(lines) > 1024:
+            raise ValueError("loading/: more than 1,024 loading pictures")
+    if lines:
+        data.files[LOADING_FILE] = ("\n".join(lines) + "\n").encode("ascii")
+
+
 # names from the build's other parts (imported last: the parts use each other)
 from .limits import (_warn_big_texture)  # noqa: E402
 from .maps import (_radar_image, _radar_names, _radar_tiles, RADAR_GRID)  # noqa: E402
