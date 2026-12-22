@@ -726,6 +726,11 @@ class ContractGame(Game):
             # 0.496: the AI's attention taken (type 8, an actor; handles stand-ins)
             # 0.508: as the plugin: actors only (a placed marker is refused, as in game)
             "Foundry_PlayHeld": lambda a=None, h=None, *_: (True, "played"),
+            # 0.618: a scripted arrest's acts
+            "Foundry_Strike": lambda a=None, v=None, *_: (rec("Foundry_Strike", _s(a), _s(v)), (True, "swung"))[1],
+            "Foundry_Subdue": lambda a=None, stun=False, *_: (truthy(stun) or G.subdued.add(_s(a)), (True, "struck" if truthy(stun) else "subdued"))[1],
+            "Foundry_SeatCaptive": lambda v=None, a=None, *_: ((G.riding.__setitem__(_s(a), _s(v)), (True, "seated"))[1]
+                                                               if _s(a) in G.subdued else (False, "not subdued")),
             # 0.579: a template spawned (a smoke grenade): there, by name, unless it's in not_loaded
             "Foundry_SpawnTemplate": lambda t=None, n=None, x=0.0, y=0.0, z=0.0, *_: (
                 (False,) if _s(t) in G.not_loaded else

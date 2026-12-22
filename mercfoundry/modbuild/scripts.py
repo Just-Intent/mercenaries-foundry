@@ -11,7 +11,7 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import dsk, model, model_import, png, registry, script, texture, ucfb, world
+from .. import arrest, dsk, model, model_import, png, registry, script, texture, ucfb, world
 from ..hashing import name_hash
 
 
@@ -37,6 +37,8 @@ def _apply_scripts(data, folder, result):
     for f in sorted((folder / "scripts").glob("*.lua")):
         name = f.stem
         source = f.read_bytes().decode("latin-1")
+        if arrest.uses(source):            # 0.618: Foundry_Arrest, Foundry_Grieve
+            source = arrest.with_helper(source.replace("\r\n", "\n"))
         key = name_hash(name)
         hit = [(a, r) for a, r in data.records(SCRIPT) if r.key == key]
         if hit:

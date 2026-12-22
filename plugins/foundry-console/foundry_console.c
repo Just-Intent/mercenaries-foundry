@@ -6329,6 +6329,193 @@ static int MERC_PLUGIN_CALL cmd_play_held(void *ud, uint32_t L)
     return 2;
 }
 
+/* A scripted arrest's three acts (0.618), each the game's own routine:
+ *   Foundry_Strike(striker, victim)     turns the striker to the victim
+ *     (0x4EBF0, as a pick-up's end does: +0x2908 of his animations) and
+ *     swings (vtable +0x36C, 0x53870: fb_meleebash of the weapon he holds, or
+ *     the low kick). The clip's own event (0x833921BD) does the hit test.
+ *   Foundry_Subdue(person[, stun])      into SubduedState (vtable +0x344), as
+ *     a captive set down is; with stun = true only what a rifle butt does
+ *     (0x53F40, damage 0xF): fb_meleebashreact and his AI stunned (its
+ *     +0x130) for the game's own time (0x30D408, 5 s).
+ *   Foundry_SeatCaptive(vehicle, person[, seat]) a subdued person into that
+ *     passenger seat ("C" is RiderType_C), or the one marked
+ *     RiderIsPrisonerSeat (the seats' +0x8C0; retail's Humvee marks none), or
+ *     the free one of lowest RiderPriority (soldiers fill the highest first:
+ *     the front seat; the back ones are left), as rider type 3 (0x167060): fb_idle_prisoner, and
+ *     subdued again when taken out (0x1662D0).
+ * Each returns true, or false and why, and is logged. */
+#define HUMAN_SUBDUED 0x6B9u
+#define HUMAN_SEAT 0x768u
+#define SEAT_SIZE 0x12Cu
+static uint32_t arrest_vcall(uint32_t obj, uint32_t slot, unsigned n, const uint32_t *args, int *ok)
+{
+    MercGuestCall c;
+    uint32_t vt = 0, fn = 0;
+    *ok = host->read_guest(host->context, obj, &vt, 4) && vt && host->read_guest(host->context, vt + slot, &fn, 4) && fn &&
+          guest(fn, obj, n, args, &c);
+    return *ok ? c.eax : 0;
+}
+
+/* a living person who isn't the player, from a script's argument */
+static uint32_t arrest_person(uint32_t L, uint32_t n, const char **why)
+{
+    MercGuestCall c;
+    uint32_t args[2] = {L, n}, actor = 0;
+    int ok = 0;
+    if (!guest(MF_FN_Lua_ArgHitPointActor, 0, 2, args, &c) || !(actor = c.eax)) { *why = "no such actor"; return 0; }
+    if (!guest(MF_FN_Actor_IsHuman, actor, 0, NULL, &c) || !(c.eax & 0xFF)) { *why = "not a person"; return 0; }
+    if (actor == find_player()) { *why = "not for the player"; return 0; }
+    if ((arrest_vcall(actor, 0x1CC, 0, NULL, &ok) & 0xFF) || !ok) { *why = "dead"; return 0; }
+    return actor;
+}
+
+static int arrest_done(uint32_t L, const char *what, const char *why, const char *how)
+{
+    char line[200];
+    uint32_t b[2] = {L, why ? 0u : 1u};
+    if (why) snprintf(line, sizeof(line), "%s: refused: %s", what, why);
+    else snprintf(line, sizeof(line), "%s: %s", what, how);
+    host->log(host->context, line);
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    push_text(L, why ? why : how);
+    return 2;
+}
+
+static int arrest_position(uint32_t obj, float *p)
+{
+    uint32_t scratch = 0, size = 0, at;
+    int ok = 0;
+    if (!host->guest_scratch(host->context, &scratch, &size) || size < 64) return 0;
+    at = arrest_vcall(obj, 0x34, 1, &scratch, &ok);
+    return ok && at && host->read_guest(host->context, at, p, 12);
+}
+
+static int MERC_PLUGIN_CALL cmd_strike(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    const char *why = NULL;
+    uint32_t seat = 0, anims = 0, dir[4];
+    float a[3], v[3], d[3];
+    int ok = 0;
+    char how[80];
+    const uint32_t striker = arrest_person(L, 1, &why);
+    const uint32_t victim = striker ? arrest_person(L, 2, &why) : 0;
+    if (victim) {
+        host->read_guest(host->context, striker + HUMAN_SEAT, &seat, 4);
+        host->read_guest(host->context, striker + HUMAN_ANIMS, &anims, 4);
+        if (seat) why = "the striker is in a vehicle";
+        else if (!anims) why = "the striker has no animation table";
+        else if (!arrest_position(striker, a) || !arrest_position(victim, v)) why = "no position";
+    }
+    if (!why) {
+        for (int i = 0; i < 3; i++) d[i] = v[i] - a[i];
+        memcpy(dir, d, 12);
+        dir[3] = 1;
+        guest(0x0004EBF0u, striker, 4, dir, &c);
+        arrest_vcall(striker, 0x36C, 0, NULL, &ok);
+        if (!ok) why = "the swing (vtable +0x36C) failed";
+    }
+    if (!why) snprintf(how, sizeof(how), "swung from %.1f m", sqrt((double)d[0] * d[0] + (double)d[2] * d[2]));
+    return arrest_done(L, "strike", why, how);
+}
+
+static int MERC_PLUGIN_CALL cmd_subdue(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    const char *why = NULL, *how = "subdued";
+    uint32_t args[2] = {L, 2}, seat = 0, anims = 0, zero = 0, secs = 0;
+    uint8_t down = 0;
+    int stun = 0, ok = 0;
+    const uint32_t actor = arrest_person(L, 1, &why);
+    if (actor && (int)lua_call(MF_FN_lua_gettop, 1, args) >= 2)
+        stun = guest(MF_FN_Lua_ArgBool, 0, 2, args, &c) && (c.eax & 0xFF);
+    if (actor) {
+        host->read_guest(host->context, actor + HUMAN_SEAT, &seat, 4);
+        host->read_guest(host->context, actor + HUMAN_SUBDUED, &down, 1);
+        if (seat) why = "in a vehicle";
+        else if (down) how = "already subdued";
+        else if (stun) {
+            uint32_t clip[3] = {hash_name("fb_meleebashreact"), 0, 0};
+            host->read_guest(host->context, actor + HUMAN_ANIMS, &anims, 4);
+            const int played = anims && guest(ANIM_PLAY, anims, 3, clip, &c) && (c.eax & 0xFF);
+            const uint32_t ai = arrest_vcall(actor, 0x1B8, 0, NULL, &ok);
+            host->read_guest(host->context, 0x0030D408u, &secs, 4);
+            if (ok && ai) arrest_vcall(ai, 0x130, 1, &secs, &ok);
+            else ok = 0;
+            how = played ? (ok ? "struck, stunned" : "struck (no AI to stun)")
+                         : (ok ? "stunned (his hit clip already playing, or not in his table)" : "nothing done");
+            if (!played && !ok) why = "no hit clip and no AI";
+        } else {
+            arrest_vcall(actor, 0x344, 1, &zero, &ok);
+            host->read_guest(host->context, actor + HUMAN_SUBDUED, &down, 1);
+            if (!ok || !down) why = "SubduedState (vtable +0x344) didn't take";
+        }
+    }
+    return arrest_done(L, stun ? "stun" : "subdue", why, how);
+}
+
+static int MERC_PLUGIN_CALL cmd_seat_captive(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    const char *why = NULL;
+    char how[80] = "", letter[8] = "";
+    uint32_t args[2] = {L, 1}, vehicle = 0, seats = 0, seat = 0, prisoner = 0, held = 0;
+    uint8_t down = 0;
+    int8_t count = 0;
+    int ok = 0;
+    if (!guest(MF_FN_Lua_ArgHitPointActor, 0, 2, args, &c) || !(vehicle = c.eax)) why = "no such vehicle";
+    else {
+        uint32_t want = 0, mask = 0;
+        const uint32_t type = arrest_vcall(vehicle, 0x4, 0, NULL, &ok);
+        host->read_guest(host->context, 0x0030D358u, &mask, 4);
+        host->read_guest(host->context, 0x0030D354u, &want, 4);
+        if (!ok || (type & mask) != want) why = "not a vehicle";       /* as ActorVehicle_ReceiveRider asks */
+    }
+    const uint32_t actor = why ? 0 : arrest_person(L, 2, &why);
+    if (actor) {
+        host->read_guest(host->context, actor + HUMAN_SUBDUED, &down, 1);
+        host->read_guest(host->context, actor + HUMAN_SEAT, &held, 4);
+        if (!down) why = "not subdued";
+        else if (held) why = "already in a vehicle";
+        else if (!(seats = arrest_vcall(vehicle, 0x208, 0, NULL, &ok)) || !ok) why = "it has no seats";
+    }
+    if (!why) {
+        if ((int)lua_call(MF_FN_lua_gettop, 1, args) >= 3) lua_arg_text(L, 3, letter, sizeof(letter));
+        const int asked = letter[0] ? (letter[0] | 0x20) - 'a' : -1;
+        if (asked < 0) host->read_guest(host->context, seats + 0x8C0u, &prisoner, 4);
+        if (prisoner && guest(0x001624B0u, prisoner, 0, NULL, &c) && !c.eax) seat = prisoner;
+        host->read_guest(host->context, seats + 0x8C9u, &count, 1);
+        if (!seat) {                                                   /* any free passenger seat */
+            int32_t low = 0x7FFFFFFF;
+            for (int i = 0; i < count && i < 16; i++) {
+                const uint32_t s = seats + 8u + (uint32_t)i * SEAT_SIZE;
+                uint32_t role = 0;
+                int32_t prio = 0;
+                host->read_guest(host->context, s + 0x114u, &role, 4);
+                host->read_guest(host->context, s + 0x104u, &prio, 4);
+                if (role != 3) continue;                               /* 1 driver, 2 gunner, 3 passenger */
+                if (asked >= 0 && i != asked) continue;
+                if (!guest(0x001624B0u, s, 0, NULL, &c) || c.eax || prio >= low) continue;
+                low = prio;
+                seat = s;
+            }
+        }
+        if (!seat) why = asked >= 0 ? "that seat is taken, or isn't a passenger's" : "no free passenger seat";
+        else {
+            uint32_t put[3] = {actor, seat, 3}, rider = 0;
+            if (!guest(0x00167060u, seats, 3, put, &c)) why = "seating him (0x167060) failed";
+            else if (!guest(0x001624B0u, seat, 0, NULL, &c) || (rider = c.eax) != actor) why = "the seat didn't take him";
+            else snprintf(how, sizeof(how), "seated in %s (seat %c)", seat == prisoner ? "the prisoner seat" : "a passenger seat",
+                          (int)('A' + (seat - seats - 8u) / SEAT_SIZE));
+        }
+    }
+    return arrest_done(L, "seat captive", why, how);
+}
+
 /* Foundry_HudHide(on[, name]) (0.574): the HUD's draw skipped while on (HQ
  * rooms). Three earlier ways failed in Gaza's HQs: Ui_EnableHud (a stub in the
  * release game), the cinematic-start signal (0.553) and the widgets' own
@@ -8986,6 +9173,9 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_Sees", cmd_sees, NULL) ||
         !h->add_lua_command(h->context, "Foundry_AiLookAt", cmd_ai_look_at, NULL) ||
         !h->add_lua_command(h->context, "Foundry_PlayHeld", cmd_play_held, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Strike", cmd_strike, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Subdue", cmd_subdue, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_SeatCaptive", cmd_seat_captive, NULL) ||
         !h->add_lua_command(h->context, "Foundry_HudHide", cmd_hud_hide, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Subtitle", cmd_subtitle, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||

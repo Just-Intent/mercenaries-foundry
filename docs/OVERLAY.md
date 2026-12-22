@@ -143,6 +143,41 @@ Script commands it adds, for the Lua box or any script:
 - `Foundry_SoundFollow(handle, actor)` (0.617): the sound `Audio_PlaySound`
   gave that handle keeps coming from the actor as it moves (the game takes its
   position once), and stops if it's destroyed or gone. Eight at once.
+- `Foundry_Strike(striker, victim)` (0.618): turns someone to someone else and
+  has him swing his weapon's butt once (the player's melee; a kick if the
+  victim is on the ground). The clip's own hit test does its usual damage to
+  whoever is in front.
+- `Foundry_Subdue(person[, stun])` (0.618): down and captive, as the player
+  leaves someone (`Actor_IsSubdued` is true, and he can be carried). With
+  `stun` true, only what a rifle butt does: the hit clip, and 5 s stunned.
+- `Foundry_SeatCaptive(vehicle, person[, seat])` (0.618): a subdued person into
+  passenger seat `seat` (a letter: 'C' is `RiderType_C`); without one, the seat
+  the template marks `RiderIsPrisonerSeat_*` (retail's Humvee marks none), or
+  the free one of lowest `RiderPriority_*`: a back seat (the Humvee's C, behind
+  the driver, or D; B is the front one). He's in the
+  prisoner's pose; taken out, he's subdued again. No clip leads up to it: it's
+  a cut. These three return true, or false and why, are logged, and refuse the
+  player and the dead.
+- `Foundry_Arrest(soldier1, soldier2, victim, vehicle[, options])` (0.618): the
+  whole of it, from the vehicle driving up (the script sends it) to it driving
+  off. The build adds this function to any `scripts/<name>.lua` that calls it.
+  It stops the vehicle within `near` m (15) of him; both get out, walk to him,
+  strike once each and subdue him; 3 s later he's put in the vehicle once the
+  player isn't looking (6 s at most); they get in (put aboard after 20 s), and
+  it leaves by `path` at `speed` (0.6) and is removed with everyone in it, out
+  of the player's sight or 250 m off (`keep = true`: not removed). The victim
+  can't be hurt until he's seated. `seat`: his seat's letter (else a back
+  one). `wife`, `cue`, `every`: see Foundry_Grieve,
+  begun at the first blow. `name`: for the log. `done`: a function(result,
+  victim, vehicle); the result is 'done', or why it ended early (a death, the
+  vehicle lost, 90 s without it coming near, 15 s without anyone getting out,
+  40 s without anyone reaching him). Each step is logged "arrest <name>:
+  <step>: ...": coming, stopping, out, walk, strike, down, load, board, away,
+  over.
+- `Foundry_Grieve(person[, cue[, every]])` (0.618; added as Foundry_Arrest is):
+  they crouch where they are, for good (retail's cower, `fb_crouch_idle`), and
+  the cue plays at them every `every` s (5) with the player within 60 m.
+  `Foundry_Grieve(person, false)` ends it.
 - `Foundry_FindPlaced('<model>', n)`: the n-th live object within 150 m of the
   player whose GeometryFile is that model, as handle, x, y, z (nothing if
   none): for objects scripts can't name, such as a placed charge.
