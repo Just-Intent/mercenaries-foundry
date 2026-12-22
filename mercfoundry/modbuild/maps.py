@@ -742,8 +742,9 @@ def _apply_maps(data, folder, result):
         # go), with Foundry Console (Foundry_MapAi)
         ai = mdoc.get("ai")
         if ai is not None:
-            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies", "hibernation", "airstrike_reaction"}:
+            if not isinstance(ai, dict) or set(ai) - {"budget_ms", "bodies", "bodies_asleep", "bodies_last", "hibernation", "airstrike_reaction"}:
                 raise ValueError(f"{where}: \"ai\" is {{\"budget_ms\": 1 to 50, \"bodies\": 0 to 1000, "
+                                 f"\"bodies_asleep\": 1 to 3000, \"bodies_last\": \"civilians\", "
                                  f"\"hibernation\": metres, \"airstrike_reaction\": false}}")
             # 0.486: "airstrike_reaction": false, no one ducks for airstrikes there
             # (Foundry_MapAirstrikeReaction(FALSE, TRUE): every human, the player too)
@@ -760,9 +761,19 @@ def _apply_maps(data, folder, result):
                 raise ValueError(f"{where}: \"ai\" \"budget_ms\" is milliseconds a frame, 1 to 50 (the game's 5), not {ms!r}")
             if isinstance(bodies, bool) or not isinstance(bodies, int) or not 0 <= bodies <= 1000:
                 raise ValueError(f"{where}: \"ai\" \"bodies\" is how many dead stay, 0 to 1000 (the game's 10), not {bodies!r}")
+            # 0.617: the kept dead sleep far off and come back, "bodies_asleep"
+            # of them at most (400); "bodies_last": "civilians" go for room last
+            asleep, last = ai.get("bodies_asleep", 0), ai.get("bodies_last")
+            if "bodies_asleep" in ai and (isinstance(asleep, bool) or not isinstance(asleep, int) or not 1 <= asleep <= 3000):
+                raise ValueError(f"{where}: \"ai\" \"bodies_asleep\" is how many dead are kept far from the player, 1 to 3000 "
+                                 f"(400 without it), not {asleep!r}")
+            if last not in (None, "civilians"):
+                raise ValueError(f"{where}: \"ai\" \"bodies_last\" is \"civilians\": theirs go for room last, not {last!r}")
+            if (asleep or last) and not bodies:
+                raise ValueError(f"{where}: \"ai\" \"bodies_asleep\" and \"bodies_last\" need \"bodies\", how many stay near the player")
             if ms or bodies:
                 data.map_ai = getattr(data, "map_ai", {})
-                data.map_ai[name.lower()] = (float(ms), int(bodies))
+                data.map_ai[name.lower()] = (float(ms), int(bodies), int(asleep), last == "civilians")
         # 0.474: "player": {"airstrike_reaction": false}: the player doesn't
         # duck (or slow down) near airstrikes there (Foundry_MapAirstrikeReaction)
         player = mdoc.get("player")

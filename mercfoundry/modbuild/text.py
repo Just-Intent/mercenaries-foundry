@@ -548,7 +548,7 @@ def _write_map_templates(data, result):
         result.changes.append(f"maps/{m}.json: " + (f"fog {fog[0]} {fog[1]} {fog[2]}, clear to {fog[3]:g}, full at "
                                                     f"{fog[4]:g}" if fog else "no fog in sight")
                               + " (the game's 48 56 64, 200 to 400), with Foundry Console")
-    for m, (ms, bodies) in sorted(getattr(data, "map_ai", {}).items()):
+    for m, (ms, bodies, asleep, civs) in sorted(getattr(data, "map_ai", {}).items()):
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:
             raise ValueError(f"maps/{m}.json: no master script for its \"ai\"")
@@ -559,13 +559,15 @@ def _write_map_templates(data, result):
             raise ValueError(f"maps/{m}.json: its master script has no ScriptInit for \"ai\"")
         at = text.index("\n", at) + 1
         nl = "\r\n" if "\r\n" in text else "\n"
-        call = f"if Foundry_MapAi then{nl}Foundry_MapAi({ms:g}, {bodies}){nl}end{nl}"
+        more = f", {asleep}, {'TRUE' if civs else 'FALSE'}" if asleep or civs else ""
+        call = f"if Foundry_MapAi then{nl}Foundry_MapAi({ms:g}, {bodies}{more}){nl}end{nl}"
         data.replace_added(name_hash(m), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
         what = []
         if ms:
             what.append(f"AIs get {ms:g} ms a frame (the game's 5)")
         if bodies:
-            what.append(f"{bodies} dead stay, on screen or off (the game's 10)")
+            what.append(f"{bodies} dead stay, on screen or off (the game's 10), and {asleep or 400} asleep far off"
+                        + (", civilians' the last to go" if civs else ""))
         result.changes.append(f"maps/{m}.json: {', '.join(what)}, with Foundry Console")
     for m, url in sorted(getattr(data, "map_shop_url", {}).items()):
         master = data.find_added(name_hash(m), SCRIPT)

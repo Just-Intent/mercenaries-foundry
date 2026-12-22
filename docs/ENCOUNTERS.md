@@ -521,6 +521,24 @@ the log's point, order, command status). `mod test-contracts --stall-drops` rehe
 
 `"spawn_log"` (0.580, a mission key, Dry Season): `{"squads": ["encounter:squad", ...], "check": 5}`. For each placed member of those squads (its layer's men, with their spots): "spawned: <name> at (x, y, z), placed at (px, py, pz) (enc:squad)" when he first exists, then "check" seconds later (0.5 to 60) "spawn: <name> on its spot (y ok, Y)", or "fell to y Y (N m below its spot)", "rose to y Y (N m above its spot)" and/or "moved N m from its spot" (1 m either way), with ", dead" if he is. "spawn: <name> NOT spawned (...)" if his squad is up "check" seconds and he isn't in the world; "spawn: <squad> none in the world yet, T s in (the player N m from its first spot)" at 30 s and each minute after, five times, while none of a squad is. For a playtest: men placed on roofs, tanks or ledges, and whether they stand on the collision there.
 
+`"result_lines"` (0.617, a mission key): up to 4 rows of the mission's own under the pay on the contract-complete
+screen, in its font, the value at the right edge (a row too wide is narrowed to fit):
+
+```json
+"result_lines": [{"text": "Killed in the area during the contract", "deaths": "all"},
+                 {"text": "Homes destroyed", "value": 3},
+                 {"text": "Bulletins heard"}],
+"deaths_area": {"at": [1200, -340], "within": 300}
+```
+
+`"text"` is up to 60 plain characters, `"value"` a number or up to 30 characters. `"deaths"` counts the bodies that
+fell since the contract began: `"all"`, `"civ"`, or a faction (`allies`, `china`, `mafia`, `sk`, `nk`);
+`"deaths_area"` (x, z and metres) counts only those there. Someone whose body the game never keeps in its list (a
+target set not to be cleaned up) isn't counted, nor
+is anyone only subdued. Any script can set a row's value by its text before the screen
+shows: `if Foundry_ResultLine then Foundry_ResultLine('Bulletins heard', 14) end`; a text no row has adds one. The
+lose screen has no such rows. Needs Foundry Console.
+
 `"max_alive"` (0.471, a mission key): how many of the contract's own people may be alive at once. The build
 warns when its layer's squads and its spawns add up to more (before any `clear`), and the script counts its own
 living people every 5 s and notes each new peak over it in the mission log ("alive: 31, over max_alive 25").
@@ -539,7 +557,14 @@ The retail game has no limit of 25. What it has:
   (their level at AI+0x4B8 drops from 4 to 2 or 1): this, not a count, is what limited retail's crowds. A map sets
   its own: `maps/<name>.json` `"ai": {"budget_ms": 12}` (1 to 50; Foundry Console's `Foundry_MapAi`).
 - **The dead**: 10 bodies in the corpse FIFO (rs.ini `CorpseCleanUpFifoSize`) and settled bodies removed once off
-  screen (0x562E0). `"ai": {"bodies": 60}` keeps that many and stops the off-screen removal while the map is loaded.
+  screen (0x562E0). There's no timer. `"ai": {"bodies": 60}` keeps that many and stops the off-screen removal while
+  the map is loaded. From 0.617 those kept also outlive the player's leaving: retail makes a street's or a script's
+  dead vanish at the hibernation distance (212 m; their record says "die on sleeping"), and now they sleep and come
+  back dead, as a layer's own people do. `"bodies"` is how many are in the world near the player, `"bodies_asleep"`
+  (1 to 3000; 400 without it) how many more are remembered far off. Past either, the farthest and oldest goes (a
+  second dead counts 0.2 m), those off screen before those in sight. `"bodies_last": "civilians"` takes every other
+  faction's first, even one in sight. They last until the level is loaded again: a contract on a map of its own, a
+  retry or a loaded save starts with none. Log: "bodies: N (N civilians'), N of them asleep; ... taken for room ...".
 - **Hibernation**: a placed person farther than 212 m from the player (2D, 1.05 slack) is taken out of the world:
   its spore keeps alive, dead or subdued, its seat, hostage and verifiable state, and on coming back the game
   makes it again from its properties, so orders, alertness and ammunition start over. A layer's (or one squad's)

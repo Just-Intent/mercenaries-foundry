@@ -128,7 +128,21 @@ Script commands it adds, for the Lua box or any script:
   AI scheduler's time a frame (retail 5 ms; 0 keeps it; up to 50), through a
   float at 0x87BF08, and with bodies > 0 that many dead kept (the corpse FIFO
   at 0x87BF0C) and no off-screen clean-up of settled bodies (0x87BF03). Used
-  by a new map's `"ai"`. Returns true.
+  by a new map's `"ai"`. Returns true. 0.617: `(budget_ms, bodies, asleep,
+  civilians_last)`: the kept dead sleep far off and come back, `asleep` of
+  them at most (400), civilians' the last to go for room (ENCOUNTERS.md).
+- `Foundry_CountDeaths(x, z, radius)` (0.617) starts counting the dead from
+  none, within that radius (without arguments, anywhere); `Foundry_Deaths(who)`
+  gives how many since: "civ", "allies", "china", "mafia", "sk", "nk", or
+  everyone's without one. One count for the level; a mission's
+  `"result_lines"` starts it.
+- `Foundry_ResultLine(text, value)` (0.617): a row under the pay on the
+  contract-complete screen, or the new value of the row with that text (4 at
+  most, else false); `Foundry_ResultLine()` clears them. They're also cleared
+  as the screen ends, as a contract starts and on a level load.
+- `Foundry_SoundFollow(handle, actor)` (0.617): the sound `Audio_PlaySound`
+  gave that handle keeps coming from the actor as it moves (the game takes its
+  position once), and stops if it's destroyed or gone. Eight at once.
 - `Foundry_FindPlaced('<model>', n)`: the n-th live object within 150 m of the
   player whose GeometryFile is that model, as handle, x, y, z (nothing if
   none): for objects scripts can't name, such as a placed charge.

@@ -312,6 +312,8 @@ class ContractGame(Game):
         self.going_back = set()     # 0.506: walked escort targets heading back (ESCORT_WALK)
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
+        self.result_rows = {}       # 0.617: Foundry_ResultLine's, text to value
+        self.deaths = {}            # 0.617: Foundry_Deaths' answers by faction ("all" too), a test's to fill
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
         self.held_captures = {}     # 0.608: passes a "subdued:" capture has waited
         self.with_problems = []     # 0.607: hold objectives whose clock ran without their "with" people
@@ -759,6 +761,10 @@ class ContractGame(Game):
             "Foundry_PlayerHit": lambda a=None, since=None, *_: (
                 (len(G.player_hits),) if a is None else
                 (_s(a) in G.player_hits[int(since or 0):],)),
+            # 0.617: the contract-complete screen's own rows, and the count of the dead
+            "Foundry_ResultLine": lambda t=None, v="", *_: (G.result_line(_s(t) if t is not None else None, v),),
+            "Foundry_CountDeaths": lambda *_: (G.deaths.clear(), ())[1],
+            "Foundry_Deaths": lambda f="all", *_: (float(G.deaths.get(_s(f), 0)),),
             # into the calling script's own Lua state (each script has one)
             "Utility_LoadUtilityScript": lambda name=None, *_: (G._run_in(lua, _s(name)), ())[1],
             "TRUE": True, "FALSE": False,
@@ -1018,6 +1024,16 @@ class ContractGame(Game):
         if on[0] != "attack" and self.seats.get(who) == "gunner" and self.grudge_until.get(who, 0.0) > self.time:
             return ("attack", "player0")
         return on
+
+    def result_line(self, text, value):
+        """Foundry_ResultLine: a row added or its value set (4 at most), all cleared without one."""
+        if text is None:
+            self.result_rows.clear()
+            return None
+        if text not in self.result_rows and len(self.result_rows) >= 4:
+            return False
+        self.result_rows[text] = value
+        return True
 
     def guard_alert(self, who):
         cmd, at = self.guard_on(who)

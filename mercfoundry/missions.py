@@ -1927,6 +1927,81 @@ def _spawnlog_lua(doc, squad_members):
             f"  squads = {{ {', '.join(squads)} }},\n  men = {{ {', '.join(men)} }} }}\n" + SPAWNLOG_LUA)
 
 
+RESULTS_LUA = """
+-- 0.617: "result_lines", under the pay on the contract-complete screen (Foundry
+-- Console draws them). Any script can set one's value by its text at any time
+-- before the screen: Foundry_ResultLine('its text', 14)
+function foundry_ResultsStart()
+if not Foundry_ResultLine then
+foundry_Note('result lines: need Foundry Console (Foundry_ResultLine), so none show')
+return
+end
+Foundry_ResultLine()
+if Foundry_CountDeaths then
+if tFoundryResultArea then Foundry_CountDeaths(tFoundryResultArea.x, tFoundryResultArea.z, tFoundryResultArea.r)
+else Foundry_CountDeaths() end
+end
+for i, r in ipairs(tFoundryResults) do Foundry_ResultLine(r.text, r.value or '') end
+end
+function foundry_Results()
+if not Foundry_ResultLine then return end
+for i, r in ipairs(tFoundryResults) do
+if r.deaths and Foundry_Deaths then Foundry_ResultLine(r.text, Foundry_Deaths(r.deaths) or 0) end
+end
+end
+"""
+
+
+def _results_lua(doc):
+    """0.617: "result_lines": [{"text": ..., "value": number or text} or
+    {"text": ..., "deaths": "all" or a faction}], up to 4, and "deaths_area":
+    {"at": [x, z], "within": metres}: only the dead there count."""
+    rows, area = doc.get("result_lines"), doc.get("deaths_area")
+    if area is not None and not any(isinstance(r, dict) and "deaths" in r for r in rows or []):
+        raise ValueError("\"deaths_area\" is for a \"result_lines\" row with \"deaths\"")
+    if rows is None:
+        return ("function foundry_ResultsStart() if Foundry_ResultLine then Foundry_ResultLine() end end   -- no \"result_lines\"\n"
+                "function foundry_Results() end\n")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4 or not all(isinstance(r, dict) for r in rows):
+        raise ValueError("\"result_lines\" is a list of 1 to 4 {\"text\": ..., \"value\" or \"deaths\": ...}")
+    out, seen = [], set()
+    for k, r in enumerate(rows, 1):
+        what = f"result line {k}"
+        if set(r) - {"text", "value", "deaths"}:
+            raise ValueError(f"{what}: only \"text\", \"value\" and \"deaths\", not {sorted(set(r) - {'text', 'value', 'deaths'})}")
+        text, value, deaths = r.get("text"), r.get("value"), r.get("deaths")
+
+        def plain(s, most):
+            return isinstance(s, str) and len(s) <= most and all(32 <= ord(ch) < 127 for ch in s)
+        if not plain(text, 60) or not text.strip():
+            raise ValueError(f"{what}: \"text\" is up to 60 plain characters")
+        if text in seen:
+            raise ValueError(f"{what}: another has the text {text!r} (a line is known by it)")
+        seen.add(text)
+        if value is not None and deaths is not None:
+            raise ValueError(f"{what}: \"value\" or \"deaths\", not both")
+        row = f"text = {_lua_str(text)}"
+        if deaths is not None:
+            if deaths not in ("all", "civ") + ALL_FACTIONS:
+                raise ValueError(f"{what}: \"deaths\" is \"all\", \"civ\" or a faction ({', '.join(ALL_FACTIONS)}), not {deaths!r}")
+            row += f", deaths = {_lua_str(deaths)}"
+        elif value is not None:
+            if isinstance(value, bool) or not (isinstance(value, (int, float)) or plain(value, 30)):
+                raise ValueError(f"{what}: \"value\" is a number or up to 30 plain characters")
+            row += f", value = {_lua_str(value) if isinstance(value, str) else format(value, 'g')}"
+        out.append(f"  {{ {row} }}")
+    where = "nil"
+    if area is not None:
+        at, r = (area.get("at"), area.get("within")) if isinstance(area, dict) else (None, None)
+
+        def num(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool)
+        if not (isinstance(at, list) and len(at) == 2 and all(map(num, at)) and num(r) and r > 0):
+            raise ValueError("\"deaths_area\" is {\"at\": [x, z], \"within\": metres}")
+        where = f"{{ x = {at[0]:g}, z = {at[1]:g}, r = {r:g} }}"
+    return "tFoundryResults = {\n" + ",\n".join(out) + f"\n}}\ntFoundryResultArea = {where}\n" + RESULTS_LUA
+
+
 DAMAGELOG_LUA = """
 function foundry_DamageLog()
 local d = tFoundryDmg
@@ -3454,7 +3529,7 @@ def objectives_script(asset_id, doc, squad_members, layers=(), zone_centre=None)
         orders.append(f"{{ {row} }}")
     order_table = ",\n".join("  " + r for r in orders)
     alive_lua = (_guardpost_lua(doc, squad_members) + _alive_lua(doc, squad_members) + _distlog_lua(doc, squad_members, zone_centre)
-                 + _damagelog_lua(doc, squad_members) + _spawnlog_lua(doc, squad_members)
+                 + _damagelog_lua(doc, squad_members) + _spawnlog_lua(doc, squad_members) + _results_lua(doc)
                  + (WING_LUA if any(isinstance(o, dict) and o.get("do") == "wing" for o in doc.get("orders") or []) else "function foundry_WingStart() end   -- no \"wing\" order\n"))
     action_table = ",\n".join("  " + r for r in _actions(asset_id, doc, objs, when_of, squad_after, zone_centre,
                                                            squad_members, later_cbs, delay_of))
@@ -3807,6 +3882,7 @@ foundry_CountAlive()      -- 0.471: "max_alive"
 foundry_DistLog()         -- 0.514: "distance_log"
 foundry_DamageLog()       -- 0.570: "damage_log"
 foundry_SpawnLog()        -- 0.580: "spawn_log"
+foundry_ResultsStart()    -- 0.617: "result_lines"
 foundry_RosterStart()     -- 0.517: squads read as the mission runs
 foundry_PathCheck('start') -- 0.521: the contract's paths, as the game finds them
 Event_RelativeTimer('foundry_PathCheckLater', 'b', 10.0)
@@ -6982,7 +7058,10 @@ bFoundryCardHold = false
 foundry_CardsFlush('the contract ended')
 foundry_EndScreen('lose')
 end
-function pre_MissionComplete() foundry_EndScreen('win') end
+function pre_MissionComplete()
+foundry_Results()   -- 0.617
+foundry_EndScreen('win')
+end
 -- 0.609: the win or lose screen's own watch. The contract ends in the screen's
 -- callback; one lost before it began (the pause menu opened in that moment
 -- takes its place) never calls it. The game's clock stands still while the page is

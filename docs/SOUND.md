@@ -213,6 +213,24 @@ Some limits:
   lists them; the voice log says each new cue's stream, and a sound another
   stops: "sound: son.adhan stopped by son.pass (both play from stream vo3)".
   Two lines on one stream still cut each other.
+- **The press trucks (0.617, how they work).** Any vehicle whose template's
+  `audioSet` is `JOU_PROP` repeats one report every 3 to 8 s, aboard or not
+  (0x46FF9): the event last given to `Audio_SetJournalistPropogandaEvent`,
+  which retail's gameflow.lua sets as a card is verified
+  (`chat_CCJOU2C`: C captured or K killed, then the card) and clears if it's
+  taken back. Before the first card they're silent. Its cue plays within the
+  event's range (75 m) once its cooldown (45 s) is over, if no other chatter
+  line is playing: the game has one at a time. It follows the truck.
+  New cues in `sounds/jou/new/` stand in for the 104 through the map's
+  `"voices": {"jou": "<prefix>"}`, as for the other crowd banks.
+  A script can give the trucks any `chat_` event's name.
+- **A script's own bulletin (0.617).** `Audio_PlaySound(cue, actor)` stays
+  where the actor was; follow a moving truck with
+  `local h = Audio_PlaySound('jou.my1', truck)` and
+  `if h and Foundry_SoundFollow then Foundry_SoundFollow(h, truck) end`. Give
+  the cue `"stream": "vo3"` to `"vo6"`: a voice line's cue goes on `vo`
+  without it, where the next radio line cuts it. Set the trucks' own event to
+  '' so the two don't talk over each other.
 - **The build checks every new cue (0.530):** that the built sound bank has
   it, that its wave is in a wave bank the game loads and within that bank,
   and that the registry lists it. A cue that fails any of these fails the

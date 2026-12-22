@@ -1061,7 +1061,9 @@ changing the game's anywhere else (these are files, not editor tools yet):
 - **AI time and the dead** (0.472): `maps/<name>.json` `"ai": {"budget_ms":
   12, "bodies": 60}`: the AI scheduler's time a frame (the game's 5 ms: past
   it AIs think less often) and how many dead stay, on screen or off (the
-  game's 10), with Foundry Console (`Foundry_MapAi`). A layer's
+  game's 10), with Foundry Console (`Foundry_MapAi`); `"bodies_asleep"` and
+  `"bodies_last": "civilians"` (0.617) for those far off and who goes for room
+  last. A layer's
   `"hibernation"` (metres) keeps its squads in the world that far from the
   player (the game's 212 m); `"ai": {"hibernation": 600}` sets it for every
   layer on the map (0.473; a layer's or squad's own wins, 0 or "default"

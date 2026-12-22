@@ -3160,6 +3160,40 @@ class RetailMechanicsTests(unittest.TestCase):
         self.assertIn(", aboard car", notes.split("stopped: driver")[1].split(" | ")[0])
         self.assertEqual(notes.count("stopped: hamid"), 1)        # once
 
+    def test_result_lines_on_the_complete_screen(self):
+        """0.617: "result_lines": rows set as the contract starts, one a script
+        sets by its text, the dead counted as it's won, before the screen."""
+        doc = {"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}],
+               "result_lines": [{"text": "Killed in the area", "deaths": "all"}, {"text": "Homes", "value": 3},
+                                {"text": "Bulletins"}],
+               "deaths_area": {"at": [10, -20], "within": 300}}
+        src = missions.objectives_script("sw_sk30", doc, lambda n: [], [], lambda z: [1.0, 2.0, 3.0])
+        self.assertEqual(luacheck.check(src), [])
+        self.assertIn("tFoundryResultArea = { x = 10, z = -20, r = 300 }", src)
+        scripts, world = build({"objectives": doc["objectives"]})
+        self.assertIn('no "result_lines"', scripts[name_hash("sw_sk30")])
+        scripts[name_hash("sw_sk30")] = src
+        g = ct._new_game(scripts, world, retail(scripts))
+        g.result_rows["left over"] = 1
+        g.deaths["all"] = 5                      # before the contract
+        ct.start(g, "sw_sk30", {})
+        g.advance(1.0)
+        self.assertEqual(g.result_rows, {"Killed in the area": "", "Homes": 3, "Bulletins": ""})
+        g.deaths["all"] = 14
+        g.result_line("Bulletins", 2)
+        ct.play(g)
+        self.assertTrue(any("end screen: win asked for" in n for n in g.notes), g.notes)
+        self.assertEqual(g.result_rows, {"Killed in the area": 14, "Homes": 3, "Bulletins": 2})
+        for rows, area in (([], None), ([{"text": "a"}] * 2, None), ([{"text": "a", "value": 1, "deaths": "all"}], None),
+                           ([{"text": "a", "deaths": "nobody"}], None), ([{"text": "x" * 61}], None),
+                           ([{"text": str(i)} for i in range(5)], None), ([{"text": "a", "value": 1}], {"at": [0, 0], "within": 5}),
+                           ([{"text": "a", "deaths": "civ"}], {"at": [0], "within": 5})):
+            bad = dict(doc, result_lines=rows, deaths_area=area)
+            if area is None:
+                bad.pop("deaths_area")
+            with self.subTest(rows=rows, area=area), self.assertRaisesRegex(ValueError, "result|deaths_area"):
+                missions.objectives_script("sw_sk30", bad, lambda n: [], [], lambda z: [1.0, 2.0, 3.0])
+
     def test_spawn_log_where_men_spawn_and_stay(self):
         """0.580 (Dry Season): "spawn_log" logs where each placed man of the
         listed squads first exists against his spot, then "check" s later

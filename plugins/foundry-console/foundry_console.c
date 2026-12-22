@@ -1843,9 +1843,51 @@ static void flagmode_poll(void)
     had = now;
 }
 
+/* Foundry_SoundFollow(handle, actor) (0.617): a sound Audio_PlaySound started
+ * keeps coming from the actor as it moves (Audio_PlaySound takes the actor's
+ * position once), as a chatter line follows who speaks it (0x14E830: 0x1FF820
+ * with the handle, the position and the velocity each frame), and stops when
+ * they're dead or gone. True when it does. Eight at once. */
+static struct { uint32_t sound, id; ULONGLONG since; int heard; } sound_follow[8];
+static void sound_follow_tick(void)
+{
+    MercGuestCall c;
+    for (unsigned i = 0; i < 8; i++) {
+        uint32_t scratch = 0, size = 0, obj = 0, a[3] = {sound_follow[i].sound, 0, 0};
+        float health = 0.0f, v[6] = {0};
+        if (!a[0]) continue;
+        const int playing = guest(0x1FEDB0u, 0, 1, a, &c) && (c.eax & 0xFF);
+        sound_follow[i].heard |= playing;
+        if (!playing && (sound_follow[i].heard || GetTickCount64() - sound_follow[i].since > 3000u)) {
+            sound_follow[i].sound = 0;
+            continue;
+        }
+        if (guest(0x170730u, 0, 1, &sound_follow[i].id, &c)) obj = c.eax;
+        if (obj) host->read_guest(host->context, obj + 0x98u, &health, 4);
+        if (!(health > 0.0f)) {
+            char line[96];
+            uint32_t fade = 0;
+            host->read_guest(host->context, 0x300E80u, &fade, 4);
+            a[1] = fade;
+            guest(0x1FEC30u, 0, 2, a, &c);
+            snprintf(line, sizeof(line), "sound follow: %s: stopped", obj ? "its actor is destroyed" : "its actor is gone");
+            host->log(host->context, line);
+            sound_follow[i].sound = 0;
+            continue;
+        }
+        if (!host->read_guest(host->context, obj + MF_OFF_Actor_transform + 48u, v, 12) ||
+            !host->guest_scratch(host->context, &scratch, &size) || size < 24) continue;
+        host->write_guest(host->context, scratch, v, sizeof(v));
+        a[1] = scratch;
+        a[2] = scratch + 12u;
+        guest(0x1FF820u, 0, 3, a, &c);
+    }
+}
+
 static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
 {
     (void)ud;
+    sound_follow_tick();
     InterlockedExchange(&sample_playing, host->in_gameplay(host->context) != 0);
     if (sample_playing) heap_watch(u->wall_delta_seconds);
     if (sample_playing) pool_watch(u->wall_delta_seconds);
@@ -4967,6 +5009,10 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     { uint8_t z = 0; host->write_guest(host->context, 0x87BF02u, &z, 1); }   /* allied casualty fines back (Foundry_MapAlliedFines) */
     { uint8_t z[12] = {0}; host->write_guest(host->context, 0x87BF03u, z, 2);   /* the AI budget and bodies back (Foundry_MapAi), the player's airstrike duck (Foundry_MapAirstrikeReaction) */
       host->write_guest(host->context, 0x87BF08u, z, 8); }
+    memset(sound_follow, 0, sizeof(sound_follow));
+    { uint8_t z[64] = {0};   /* 0.617: the kept dead and their count (Foundry_MapAi, Foundry_CountDeaths), the result rows */
+      host->write_guest(host->context, 0x87B600u, z, 64);
+      host->write_guest(host->context, 0x87B800u, z, 4); }
     { uint8_t z = 0; uint32_t n = 0;   /* 0.483: civilian kill moods and ownerless strike zones back */
       host->write_guest(host->context, 0x87BF05u, &z, 1);
       host->write_guest(host->context, 0x87BE00u, &n, 4);
@@ -5543,6 +5589,10 @@ static int MERC_PLUGIN_CALL cmd_map_civilian_mood(void *ud, uint32_t L)
  * less often; 0 keeps it), through a float the port reads (0x87BF08); and
  * bodies > 0 keeps that many dead in the world (the corpse FIFO, rs.ini's 10:
  * 0x87BF0C) and stops the clean-up of settled bodies off screen (0x87BF03).
+ * 0.617: (budget_ms, bodies, asleep, civilians_last): with bodies kept, the
+ * dead far off sleep as placed people do and come back, at most "asleep" of
+ * them (0x87B604; 0 or none: 400), and with civilians_last true (0x87B608)
+ * every other faction's body goes for room before a civilian's.
  * Returns true. For a new map's "ai". */
 static int MERC_PLUGIN_CALL cmd_map_ai(void *ud, uint32_t L)
 {
@@ -5560,6 +5610,14 @@ static int MERC_PLUGIN_CALL cmd_map_ai(void *ud, uint32_t L)
     if (ms > 50.0f) ms = 50.0f;
     if (bodies < 0) bodies = 0;
     if (bodies > 1000) bodies = 1000;
+    uint32_t asleep = 0;
+    uint8_t civs = 0;
+    args[1] = 3;
+    if (top >= 3 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 > 0) asleep = c.st0 > 3000 ? 3000u : (uint32_t)c.st0;
+    args[1] = 4;
+    if (top >= 4) civs = lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
+    host->write_guest(host->context, 0x87B604u, &asleep, 4);
+    host->write_guest(host->context, 0x87B608u, &civs, 1);
     {
         const float s = ms / 1000.0f;
         const uint32_t n = (uint32_t)bodies;
@@ -5571,7 +5629,8 @@ static int MERC_PLUGIN_CALL cmd_map_ai(void *ud, uint32_t L)
     snprintf(line, sizeof(line), "map ai: budget %.1f ms a frame%s, bodies %s",
              ms > 0 ? ms : 5.0f, ms > 0 ? "" : " (the game's)",
              bodies > 0 ? "kept" : "the game's (10, cleared off screen)");
-    if (bodies > 0) snprintf(line + strlen(line), sizeof(line) - strlen(line), " (%d)", bodies);
+    if (bodies > 0) snprintf(line + strlen(line), sizeof(line) - strlen(line), " (%d, and %u asleep far off%s)", bodies,
+                             asleep ? asleep : 400u, civs ? ", civilians' the last to go" : "");
     host->log(host->context, line);
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
@@ -5617,6 +5676,84 @@ static uint32_t find_slot_object(uint32_t handle)
     for (unsigned i = 0; i < OBJECT_SLOTS; i++)
         if (objs[i] && handles[i] == handle) return objs[i];
     return 0;
+}
+
+/* 0.617: the dead counted (the port, as each body comes to rest).
+ * Foundry_CountDeaths(x, z, radius) starts the count again from none, within
+ * radius metres of x, z; without them, anywhere. Foundry_Deaths(faction)
+ * gives how many since: "civ", "allies", "china", "mafia", "sk", "nk",
+ * "prokat", or everyone's without one. One count for the whole level. */
+static int MERC_PLUGIN_CALL cmd_count_deaths(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t args[2] = {L, 1}, w[12] = {0};
+    float area[3] = {0};
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    for (int i = 0; top >= 3 && i < 3; i++) {
+        args[1] = (uint32_t)i + 1u;
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c)) area[i] = (float)c.st0;
+    }
+    if (!(area[2] > 0.0f)) area[2] = 0.0f;
+    memcpy(&w[9], area, sizeof(area));
+    host->write_guest(host->context, 0x87B610u, w, sizeof(w));
+    return 0;
+}
+
+static int MERC_PLUGIN_CALL cmd_deaths(void *ud, uint32_t L)
+{
+    (void)ud;
+    static const char *const names[8] = {"none", "prokat", "nk", "sk", "mafia", "china", "allies", "civ"};
+    char who[16] = "";
+    uint32_t f = 8, n = 0;
+    if (lua_arg_text(L, 1, who, sizeof(who)) && who[0])
+        for (f = 0; f < 8 && _stricmp(who, names[f]); f++) { }
+    if (f == 8 && who[0] && _stricmp(who, "all")) return 0;
+    host->read_guest(host->context, 0x87B610u + 4u * f, &n, 4);
+    push_number(L, n);
+    return 1;
+}
+
+/* 0.617: rows of a mod's own under the pay on the contract-complete screen
+ * (the port draws them: 0x87B800 how many, 0x87B810 + 96 i the text, 64
+ * bytes, and the value, 32). Foundry_ResultLine(text, value) adds one, or
+ * sets the value of the one with that text; value is a number or a text, ""
+ * without one. Four at most: returns false for a fifth.
+ * Foundry_ResultLine() clears them; so do the screen's end and a level load. */
+static int MERC_PLUGIN_CALL cmd_result_line(void *ud, uint32_t L)
+{
+    (void)ud;
+    char text[64] = "", value[32] = "", have[64];
+    uint32_t n = 0, i, args[2] = {L, 2};
+    MercGuestCall c;
+    const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
+    if (top < 1 || !lua_arg_text(L, 1, text, sizeof(text)) || !text[0]) {
+        host->write_guest(host->context, 0x87B800u, &n, 4);
+        return 0;
+    }
+    if (top >= 2 && lua_call(MF_FN_lua_isnumber, 2, args)) {
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c))
+            snprintf(value, sizeof(value), c.st0 == (double)(long long)c.st0 ? "%.0f" : "%.1f", c.st0);
+    } else if (top >= 2) {
+        lua_arg_text(L, 2, value, sizeof(value));
+    }
+    host->read_guest(host->context, 0x87B800u, &n, 4);
+    if (n > 4u) n = 0;
+    for (i = 0; i < n; i++)
+        if (host->read_guest(host->context, 0x87B810u + 96u * i, have, 64) && !strncmp(have, text, 64)) break;
+    args[1] = i < 4u;
+    if (i < 4u) {
+        host->write_guest(host->context, 0x87B810u + 96u * i, text, 64);
+        host->write_guest(host->context, 0x87B850u + 96u * i, value, 32);
+        if (i == n) { n++; host->write_guest(host->context, 0x87B800u, &n, 4); }
+    }
+    {
+        char line[160];
+        snprintf(line, sizeof(line), "result line %u: %s %s%s", i + 1u, text, value, i < 4u ? "" : " (four at most: not shown)");
+        host->log(host->context, line);
+    }
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
 }
 
 static int MERC_PLUGIN_CALL cmd_find_placed(void *ud, uint32_t L)
@@ -6121,6 +6258,30 @@ static int MERC_PLUGIN_CALL cmd_ai_look_at(void *ud, uint32_t L)
 #define ANIM_PLAY 0x00061E50u
 #define HUMAN_ANIMS 0x6B0u
 #define HUMAN_ANIM_INGAME 0x80Au
+static int MERC_PLUGIN_CALL cmd_sound_follow(void *ud, uint32_t L)
+{
+    (void)ud;
+    MercGuestCall c;
+    uint32_t args[2] = {L, 1}, b[2] = {L, 0}, sound = 0, obj = 0, record = 0, id = 0;
+    if ((int)lua_call(MF_FN_lua_gettop, 1, args) >= 2) {
+        if (guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 > 0 && c.st0 < 4294967296.0) sound = (uint32_t)c.st0;
+        args[1] = 2;
+        if (guest(MF_FN_Lua_ArgActor, 0, 2, args, &c)) obj = c.eax;
+    }
+    if (sound && obj && host->read_guest(host->context, obj + 8u, &record, 4) && record)
+        host->read_guest(host->context, record + 0x28u, &id, 4);
+    for (unsigned i = 0; id && !b[1] && i < 8; i++)
+        if (!sound_follow[i].sound || sound_follow[i].sound == sound) {
+            sound_follow[i].sound = sound;
+            sound_follow[i].id = id;
+            sound_follow[i].since = GetTickCount64();
+            sound_follow[i].heard = 0;
+            b[1] = 1;
+        }
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    return 1;
+}
+
 static int MERC_PLUGIN_CALL cmd_play_held(void *ud, uint32_t L)
 {
     (void)ud;
@@ -8808,6 +8969,10 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_MapFines", cmd_map_fines, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapAlliedFines", cmd_map_allied_fines, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapAi", cmd_map_ai, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_SoundFollow", cmd_sound_follow, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_CountDeaths", cmd_count_deaths, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Deaths", cmd_deaths, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_ResultLine", cmd_result_line, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapAirstrikeReaction", cmd_map_airstrike_reaction, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapFog", cmd_map_fog, NULL) ||
         !h->add_lua_command(h->context, "Foundry_FindPlaced", cmd_find_placed, NULL) ||

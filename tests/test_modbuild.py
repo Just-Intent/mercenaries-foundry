@@ -702,6 +702,13 @@ class ModBuildTests(unittest.TestCase):
         self.assertLess(master.index("function ScriptInit()"), master.index("Foundry_MapAi(12, 40)"))
         self.assertEqual(luacheck.check(master), [])
         self.assertTrue(any("AIs get 12 ms a frame" in c and "40 dead stay" in c for c in result.changes))
+        # 0.617: the kept dead asleep far off, and civilians' the last to go
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "ai": {
+            "bodies": 40, "bodies_asleep": 600, "bodies_last": "civilians"}}))
+        result = modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertIn("Foundry_MapAi(0, 40, 600, TRUE)", master)
+        self.assertTrue(any("600 asleep far off, civilians' the last to go" in c for c in result.changes))
         # 0.473: "ai" "hibernation": every squad member on the map, unless its layer says otherwise
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "ai": {"hibernation": 700}}))
         (self.project / "encounters").mkdir(exist_ok=True)
@@ -720,7 +727,8 @@ class ModBuildTests(unittest.TestCase):
         self.assertFalse(any("Foundry_MapAi" in c for c in result.changes))
         for f in ("isle_hib", "isle_hib2"):
             (self.project / "encounters" / f"{f}.json").unlink()
-        for bad in ({"budget_ms": 80}, {"bodies": -1}, {"bodies": 2.5}, {"speed": 1}, {"hibernation": 9}, 5):
+        for bad in ({"bodies_asleep": 50}, {"bodies": 9, "bodies_asleep": 0}, {"bodies": 9, "bodies_last": "nk"},
+                    {"budget_ms": 80}, {"bodies": -1}, {"bodies": 2.5}, {"speed": 1}, {"hibernation": 9}, 5):
             self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "ai": bad}))
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "\"ai\""):
                 modbuild.build(self.project, self.data, self.out)
