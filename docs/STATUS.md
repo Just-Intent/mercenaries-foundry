@@ -287,6 +287,12 @@
   - A `smoke` action pops retail's smoke grenade (template_amm_smokegrenade, spawned with Foundry_SpawnTemplate) at each of its points, spaced; each pop logged. Not yet seen in game: whether a grenade spawned at rest goes off.
   - "stopped: <a> (killed|subdued) at (x, z), N m from <escape zone>, on foot | aboard <v>" for escapes and verify targets; "entered: <a> entered <zone> at (x, z), on foot | aboard <v>" for an entered moment; a drive's end line adds the metres driven.
   - Not run in game.
+- Side contracts start again (0.619, port and toolkit). The big mod's playtest of 22 December: two accepted, "accepted; starting" logged, then nothing.
+  - Cause: accepting one hides every one (`challenge_HideAll`), and retail's `challenge_Recycler_DetectStarterSpend` asks each starter's type without checking it's there. One starter of the 37 was gone, so `Actor_GetType(nil)` raised "Tried to read non-Actor type as Actor UserData" and the start ended there. Which starter, and what took it, isn't in those logs; the new lines will say.
+  - `<map>_challenge` passes over a missing starter, logs it and puts it back (retail's own wait, 160 m), looked at every 30 s and as the markers come back.
+  - The port writes every script error to plugins.log (it was in the preview log only).
+  - `mod sim`, `mod check` and `mod test-contracts --map` accept each side contract through retail's own framework, with every starter there and with another's gone; on the old script that gives the same error.
+  - Not played in game yet.
 - A scripted arrest (0.618, toolkit and Foundry Console; the big mod's request). Tested off-line only: not played in game yet, the soldiers' walk, the swings' look and the cut to the seat above all.
   - The script commands had no melee order, no way to subdue and no captive's seat. Foundry Console calls the engine's own: `Foundry_Strike` (vtable +0x36C, 0x53870, after turning him with 0x4EBF0), `Foundry_Subdue` (SubduedState by vtable +0x344, 0x54A10; or a rifle butt's effect as 0x53F40 has it), `Foundry_SeatCaptive` (0x167060 with rider type 3: `fb_idle_prisoner`, 0x162C90; the seat marked RiderIsPrisonerSeat is the seats' +0x8C0; retail's Humvee marks none, so the free passenger seat of lowest priority, a back one).
   - `Foundry_Arrest` and `Foundry_Grieve` (mercfoundry/arrest.py) are Lua the build adds to a mod's script that calls them. Nobody but the player has a clip for carrying a captive, so he goes to his seat in a cut, out of the player's sight if that comes within 6 s.

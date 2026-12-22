@@ -388,7 +388,87 @@ def side_contracts(scripts, new_map):
         bad = [e for e in g.errors]
         report.append(("ok  " if not bad else "BAD ") + f"side contract {name}: started, won, lost")
         problems += [f"{name}: {e}" for e in bad]
-    return problems, report
+    p2, r2 = side_contract_starts(scripts, new_map)
+    return problems + p2, report + r2
+
+
+def side_contract_starts(scripts, new_map):
+    """0.619: each side contract accepted through retail's own framework
+    (challenge, util_misc and the map's <map>_challenge), once with every
+    starter there and once with another contract's gone: Actor_GetType raises
+    for nil as the game's does, so a start that stops half way shows. Then
+    the lost starter comes back and every one is on offer again. Returns
+    (problems, report lines); nothing if the build has no challenge script."""
+    import re
+    src = scripts.get(name_hash(f"{new_map}_challenge"))
+    if src is None or name_hash("challenge") not in scripts or name_hash("util_misc") not in scripts:
+        return [], []
+    g = Game(scripts)
+    g.lua = Interpreter()
+    g._install(g.lua)
+    there, ran, waiting = {"player0"}, [], []
+
+    def get_type(a=None, *_):
+        if a is None:
+            raise LuaError("Tried to read non-Actor type as Actor UserData.")
+        return ("TYPE_VEHICLE_HUMAN_GENERAL",) if str(a) in there else ()
+
+    def spawn(template=None, name=None, *_):
+        there.add(str(name))
+        return (name,)
+
+    shared = {}
+    g.lua.globals.update({
+        "Mission_Spawn": spawn, "Actor_GetType": get_type,
+        "Actor_Remove": lambda a=None, *_: (there.discard(str(a)), ())[1],
+        "Utility_DoesActorExist": lambda a=None, *_: (a is not None and str(a) in there,),
+        "Utility_GetActor": lambda a=None, *_: (a,) if str(a) in there else (),
+        "Utility_RunLuaScript": lambda end=None, name=None, *_: (ran.append(str(name)), (True,))[1],
+        "Event_ActorToLocationProximity": lambda fn=None, *_: (waiting.append(str(fn)), (1.0,))[1],
+        "Global_SetValue": lambda k=None, v=None, *_: (shared.__setitem__(k, v), ())[1],
+        "Global_GetValue": lambda k=None, *_: (shared.get(k),),
+        "Actor_IsAlive": lambda a=None, *_: (str(a) in there,),
+        "Actor_IsDormant": lambda *_: (False,), "Actor_IsSubdued": lambda *_: (False,),
+        "Actor_GetHitPoints": lambda *_: (100.0,), "Actor_GetMaxHitPoints": lambda *_: (100.0,),
+        "Actor_GetAttitudeTowardActor": lambda *_: (2.0,),
+    })
+    try:
+        g.run_script("challenge")
+    except LuaError as e:
+        return [f"{new_map}_challenge: {e}"], []
+    g._call("challenge_Init", new_map, 1.0)
+    g._call("challenge_SetupEvents", new_map, 1.0)
+    insts = g.lua.globals.get("g_tChallengeInstances")
+    n = insts.getn() if isinstance(insts, LuaTable) else 0
+    rows = [insts.get(i) for i in range(1, n + 1)]
+    settle = 0.2 * n + 1
+    problems = []
+    for i, t in enumerate(rows):
+        other = rows[(i + 1) % n]
+        for gone in ([None, other] if n > 1 else [None]):
+            before = len(g.errors)
+            ran.clear()
+            waiting.clear()
+            if gone is not None:
+                there.discard(str(gone.get("sCurrentChallengeStarter")))
+            g._call(t.get("sFuncNameStart"))
+            g.advance(0.05)
+            name = t.get("sChallengeScriptName")
+            how = f" with {gone.get('sChallengeScriptName')}'s starter gone" if gone is not None else ""
+            if ran != [name]:
+                problems.append(f"{name}: accepted{how}, it never starts")
+            g._call(t.get("sFuncNameEnd"))
+            g.advance(settle)
+            for fn in list(dict.fromkeys(waiting)):         # the player goes 160 m away
+                g._call(fn)
+            missing = [r.get("sChallengeScriptName") for r in rows if not r.get("bIsSetup")]
+            if missing:
+                problems.append(f"{name}: over{how}, {', '.join(map(str, missing[:4]))} not on offer again")
+            problems += [f"{name}{how}: {e}" for e in g.errors[before:]]
+            if problems:
+                return problems, [f"BAD  side contracts of {new_map}: accepted in the game's framework"]
+    return [], [f"ok   {n} side contract(s) of {new_map} accepted in the game's framework, each also with "
+                "another's starter gone"] if n else []
 
 
 def round_trip(scripts, new_map, sw_moods=None):

@@ -1,6 +1,8 @@
 import unittest
 
 from mercfoundry import challenges, luacheck
+from mercfoundry.gamesim import side_contract_starts
+from mercfoundry.hashing import name_hash
 
 RACE = {"map": "newmap", "type": "race", "title": "Coast Road Run", "description": "To the harbour.",
         "rules": ["Stay in the vehicle."], "starter": {"template": "template_mymod_technical_empty",
@@ -117,3 +119,62 @@ class ChallengeTests(unittest.TestCase):
                 challenges.parse("challenges/x.json", "x", dict(RACE, **bad), {"newmap"})
         with self.assertRaises(ValueError):
             challenges.parse("challenges/X.json", "Bad-Name", RACE, {"newmap"})
+
+    def test_a_start_with_another_starter_gone(self):
+        # 0.619: the framework's own order, in short: a start hides every one, and
+        # looks at each starter's type without asking whether it's there
+        util_misc = """function util_GetActorClass(a)
+local t = Actor_GetType(a)
+if t == 'TYPE_VEHICLE_HUMAN_GENERAL' then return 'HUMAN' end
+end
+function util_MissionOrChallengeAccepted() return nil end
+"""
+        framework = """function challenge_Init(q)
+Utility_LoadUtilityScript('util_misc')
+Utility_LoadUtilityScript(q .. '_challenge')
+end
+function challenge_Recycler_Init(t)
+for i, s in ipairs({'Start', 'End', 'Reinit'}) do t['sFuncName' .. s] = t.sFuncNamePrefix .. '_' .. s end
+challenge_Recycler_Spawn(t)
+end
+function challenge_Recycler_Reinit(t) challenge_Recycler_Spawn(t) end
+function challenge_Recycler_Spawn(t)
+t.sCurrentChallengeStarter = t.sStarterNameBase .. '0'
+Mission_Spawn(t.sStarterTemplate, t.sCurrentChallengeStarter)
+t.bIsSetup = nil
+challenge_Recycler_Show(t)
+end
+function challenge_Recycler_ClearTable(t) end
+function challenge_Recycler_Unsetup(t) t.bIsSetup = nil end
+function challenge_Recycler_Show(t)
+util_GetActorClass(Utility_GetActor(t.sCurrentChallengeStarter))
+t.bIsSetup = true
+end
+function challenge_Recycler_Hide(t) challenge_Recycler_Unsetup(t) challenge_Recycler_DetectStarterSpend(t) end
+function challenge_Recycler_DetectStarterSpend(t)
+util_GetActorClass(Utility_GetActor(t.sCurrentChallengeStarter))
+end
+function challenge_Recycler_WaitForReinitOpportunity(t)
+Event_ActorToLocationProximity(t.sFuncNameReinit, 'b', 'player0', t.sStarterLocation, 160, false, true)
+end
+function challenge_Recycler_Start(t)
+challenge_HideAll()
+g_Launch = t
+Event_RelativeTimer('challenge_Recycler_Launch', 'b', 0)
+end
+function challenge_Recycler_Launch() Utility_RunLuaScript(g_Launch.sFuncNameEnd, g_Launch.sChallengeScriptName) end
+function challenge_Recycler_End(t) Event_RelativeTimer('challenge_ShowAll', 'b', 0) end
+"""
+        chs = [challenges.parse(f"challenges/{i}.json", i, RACE, {"newmap"}) for i in ("one", "two", "three")]
+        script = challenges.quadrant_script("newmap", chs)
+        self.assertEqual(luacheck.check(script), [])
+        built = {name_hash("challenge"): framework, name_hash("util_misc"): util_misc,
+                 name_hash("newmap_challenge"): script}
+        problems, report = side_contract_starts(built, "newmap")
+        self.assertEqual(problems, [])
+        self.assertIn("3 side contract(s)", report[0])
+        # and the check does catch the old script
+        built[name_hash("newmap_challenge")] = script.replace(challenges.STARTERS, "function foundry_StarterKeep() end\n")
+        problems, report = side_contract_starts(built, "newmap")
+        self.assertIn("newmap_challenge_one: accepted with newmap_challenge_two's starter gone, it never starts", problems)
+        self.assertTrue(report[0].startswith("BAD"))

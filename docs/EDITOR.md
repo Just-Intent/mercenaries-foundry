@@ -1162,6 +1162,10 @@ lower-case letters, digits, `_`):
 - The starter is spawned as retail's: a vehicle is entered, a person talked
   to, a prop examined, then the question box (title, description, goals,
   rules, bonuses, reward, faction rewards). Starters out of sight recycle.
+  One that's gone (destroyed, removed) is put back at its place once the
+  player is 160 m from it (0.619; before, one missing starter stopped every
+  side contract of the map from starting); plugins.log names it, and one
+  that's gone again after 3 tries is left out.
 - `"reward"`: money, or `{"per_level": n, "max_level"?}` (level times n).
   `"levels"`: per level, the time (race, deliver, destroy) or distance
   (homerun) to beat; beating it moves the level on (`<map>_challenge_<id>_Level`).

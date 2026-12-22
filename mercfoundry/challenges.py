@@ -317,6 +317,67 @@ end
 """
 
 
+# 0.619: accepting one side contract hides every one (challenge_HideAll), and
+# retail's code looks at each starter without asking whether it's still there:
+# "Tried to read non-Actor type as Actor UserData", and the accept stopped
+# half way (the big mod's 37: one starter gone, none could be started). The
+# same in ShowAll, which lost the markers of all those after it. A starter
+# that's gone is passed over, logged, and put back as retail puts back a spent
+# one: at its place, once the player is 160 m from it.
+STARTERS = """-- a starter that's gone (destroyed, removed, never made)
+function foundry_StarterGone(t)
+local s = t.sCurrentChallengeStarter
+return s ~= nil and not Utility_DoesActorExist(s)
+end
+function foundry_StarterNote(t, s)
+if Foundry_Log then Foundry_Log('side contracts: ' .. tostring(t.sCurrentChallengeStarter) .. ': ' .. s) end
+end
+if challenge_Recycler_Show and not foundry_fStarterShow then
+foundry_fStarterShow = challenge_Recycler_Show
+foundry_fStarterDetect = challenge_Recycler_DetectStarterSpend
+foundry_fStarterWait = challenge_Recycler_WaitForReinitOpportunity
+function challenge_Recycler_Show(t, a, b)
+if not foundry_StarterGone(t) then
+t.nFoundryLost = nil
+return foundry_fStarterShow(t, a, b)
+end
+if t.bFoundryWaits then return end
+challenge_Recycler_ClearTable(t.tEventHandlesForDetectSpend)
+challenge_Recycler_Unsetup(t)
+t.bStarterIsSpent = nil
+t.nFoundryLost = (t.nFoundryLost or 0) + 1
+if t.nFoundryLost > 3 then
+if t.nFoundryLost == 4 then foundry_StarterNote(t, 'the starter is gone again after 3 tries: left out (is its template loaded?)') end
+return
+end
+foundry_StarterNote(t, 'the starter is gone; put back once the player is 160 m from its place')
+challenge_Recycler_WaitForReinitOpportunity(t)
+end
+function challenge_Recycler_DetectStarterSpend(t)
+if foundry_StarterGone(t) then
+if not t.bFoundryWaits then foundry_StarterNote(t, 'the starter is gone: passed over') end
+return
+end
+return foundry_fStarterDetect(t)
+end
+-- (one wait at a time, or two starters would come back)
+function challenge_Recycler_WaitForReinitOpportunity(t)
+if t.bFoundryWaits then return end
+foundry_fStarterWait(t)
+if not t.bIsSetup then t.bFoundryWaits = true end
+end
+end
+function foundry_StarterKeep()
+if not util_MissionOrChallengeAccepted() then
+for i, t in ipairs(g_tChallengeInstances) do
+if foundry_StarterGone(t) and not t.bFoundryWaits then challenge_Recycler_Show(t) end
+end
+end
+Event_RelativeTimer('foundry_StarterKeep', 'b', 30)
+end
+"""
+
+
 def quadrant_script(map_name, chs):
     """The map's <map>_challenge script, as retail's sw_challenge: its
     instances, challenge_SetupEvents/ShowAll/HideAll and each instance's
@@ -366,7 +427,7 @@ bQuestionBoxPauseGame = true,
 bHonorFactionAttitude = {'true' if c['honor'] else 'false'},
 {spawns}{dep}sFuncNamePrefix = {_lua(P)}
 }}
-function {P}_Reinit() challenge_Recycler_Reinit(t{P}) end
+function {P}_Reinit() t{P}.bFoundryWaits = nil challenge_Recycler_Reinit(t{P}) end
 function {P}_QuestionBox(a, b, c) {P}Note('offered (level ' .. tostring({P}Level()) .. ')') challenge_Recycler_QuestionBox(t{P}, a, b, c) end
 function {P}_Start() {P}Note('accepted; starting ' .. {_lua(c['name'])}) challenge_Recycler_Start(t{P}) {P}Note('started') end
 function {P}_End()
@@ -386,7 +447,7 @@ function {P}_OnStarterBroken() challenge_Recycler_OnStarterBroken(t{P}) end
 -- run by retail's challenge framework, as sw_challenge.
 if {M}_CHALLENGE_LUA_LOADED then return end
 {M}_CHALLENGE_LUA_LOADED = 1
--- (their layers load with the map)
+{STARTERS}-- (their layers load with the map)
 function challenge_LoadLayers(sQuadrant, iChapter)
 challenge_LoadLayers = nil
 end
@@ -400,6 +461,7 @@ end
 if Utility_ReadNumberFromScribbleMemory('mission_accepted') then
 challenge_HideAll()
 end
+Event_RelativeTimer('foundry_StarterKeep', 'b', 30)
 challenge_SetupEvents = nil
 end
 function challenge_ShowAll()

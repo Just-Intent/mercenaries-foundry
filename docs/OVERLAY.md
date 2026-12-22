@@ -201,6 +201,11 @@ Script commands it adds, for the Lua box or any script:
 - `Foundry_PhysicsProbe('<vehicle>')`: logs where the vehicle's physics keeps its rotation and position (searched from its actor, two pointer steps deep); for finding a vehicle's physics body. Call it while the vehicle moves and is turned a little.
 - `Foundry_FlyLoop('<name>', speed, x1, y1, z1, x2, y2, z2, ...)`: moves a named piece of plain scenery (a placed copy of a static object: no actor, AI or physics) along a closed loop of points every frame at `speed` m/s, facing where it goes; it starts at the point nearest the object. Again with the same name replaces the loop, speed 0 stops it; up to 16 at once, 64 points each; forgotten as a level loads, so call it from the map's start each time. Logs once whether the move took, and says so if the object is an actor (not moved).
 - `Foundry_ShopRestore('<template>')`: puts a support item back in the PDA shop's unlocked list without the game's "new support item" popup (the save's own restore path), for items a save had unlocked before; true if it's in the list after.
+- A script's error (0.619, the port): `lua error: script <name's hash>:
+  <message>; what was running stopped there`, in plugins.log beside the
+  scripts' own lines. An error ends the function it's in and every one that
+  called it, and retail says nothing. The same message is logged again at its
+  10th, 100th, 1000th time.
 - `Foundry_Log('<text>')`: writes a script's line to plugins.log. A new
   map's HQ interiors log their measurements with it (`hq dump ...` lines:
   `foundry_<map>_HqDump`, `foundry_HqDump()` in the Lua box). Retail's HQ
