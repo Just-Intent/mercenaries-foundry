@@ -709,6 +709,10 @@ class ModBuildTests(unittest.TestCase):
         self.write("sky/island.json", json.dumps(sky))
         with self.assertRaisesRegex(ValueError, "no preset 'darkest'"):
             modbuild.build(self.project, self.data, self.out)
+        sky["cycle"]["hours"]["20"], sky["glow"] = "dark", ["not_a_texture"]
+        self.write("sky/island.json", json.dumps(sky))
+        with self.assertRaisesRegex(ValueError, "no texture 'not_a_texture'"):
+            modbuild.build(self.project, self.data, self.out)
         (self.project / "sky/island.json").unlink()
         # 0.472: "ai": the AI scheduler's time a frame and the dead kept there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,

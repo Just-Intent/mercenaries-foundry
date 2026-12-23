@@ -1042,6 +1042,18 @@ changing the game's anywhere else (these are files, not editor tools yet):
   `Foundry_SetDecline(1)` does to any hour: the light times `"light_day"` or
   `"light_night"`, colours `"grey"` of the way to grey, crowds scaled, and its
   fog (its colour by day, its range at any hour).
+  **How dark it gets** (0.622, with a 0.622 port): people, vehicles and most
+  models go by the preset's `SunlightRGB` and `AmbientRGB`; the ground's own
+  light is baked in, so on a map with a cycle it's drawn times the light there
+  is over the light of the map's first preset, colour by colour (8% at the
+  least). So those two colours set how dark a night is, for everything:
+  retail's night map has `90 100 110` and `65 73 81`. Not dimmed: smoke and
+  other particles, and models drawn without light (effects, mostly).
+  `"glow": ["lamp_on", "window_lit"]`, beside `"cycle"`, names textures (64 at
+  most) that keep their daylight brightness however dark it is, for lamp
+  heads and lit windows; `{"lamp_on": 0.5}` gives half of it back, 2 the most.
+  They light nothing round them. The log's line each hour has the ground's
+  light.
   The clock runs through contracts. It stops in the pause menu, the PDA, a
   cutscene (`Cinematic_SignalStart` to `SignalEnd`) and while another preset
   is on (an HQ's room, a weather zone), which is drawn as ever. The hour, the

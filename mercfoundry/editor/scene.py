@@ -1835,7 +1835,7 @@ class Scene:
         seasons = {n: keys for n, keys in seasons.items() if keys}
         if seasons:
             clean["seasons"] = seasons
-        clean.update({k: doc[k] for k in ("cycle", "decline") if doc.get(k)})    # written by hand; kept as they are
+        clean.update({k: doc[k] for k in ("cycle", "decline", "glow") if doc.get(k)})    # written by hand; kept as they are
         clean = {k: v for k, v in clean.items() if v}
         sk.cycle(clean, f"sky/{map_name.lower()}.json")
         sk.apply(texts, clean, f"sky/{map_name.lower()}.json")        # raises on anything the build would refuse

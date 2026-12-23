@@ -320,8 +320,9 @@ def cycle(doc, where="sky"):
     An hour's change starts then and takes "fade" hours (1), and has to be
     over before the next one's."""
     if doc.get("cycle") is None:
-        if doc.get("decline") is not None:
-            raise ValueError(f"{where}: \"decline\" goes with a \"cycle\"")
+        for k in ("decline", "glow"):
+            if doc.get(k) is not None:
+                raise ValueError(f"{where}: \"{k}\" goes with a \"cycle\"")
         return None
     c = doc["cycle"]
     if not isinstance(c, dict) or set(c) - {"day_minutes", "start", "hours"} or not isinstance(c.get("hours"), dict):
@@ -369,7 +370,13 @@ def cycle(doc, where="sky"):
     decline = {k: _number(d.get(k, 0 if k == "grey" else 1), 0, top, w, f'"{k}"')
                for k, top in (("light_day", 2), ("light_night", 2), ("grey", 1), ("people", 2), ("vehicles", 2))}
     decline["fog"] = _cycle_fog(d["fog"], w) if "fog" in d else None
-    return {"minutes": _number(c.get("day_minutes", 48), 1, 1440, where, "\"day_minutes\""),
+    glow = doc.get("glow") or {}
+    if isinstance(glow, list) and all(isinstance(g, str) for g in glow):
+        glow = {g: 1 for g in glow}
+    if not isinstance(glow, dict) or len(glow) > 64 or not all(NAME.match(g) and len(g) <= 60 for g in glow):
+        raise ValueError(f"{where}: \"glow\" is a list of texture names (64 at most), or {{name: strength}}")
+    glow = {g: _number(v, 0, 2, f"{where}: glow {g}", "the strength") for g, v in glow.items()}
+    return {"glow": glow, "minutes": _number(c.get("day_minutes", 48), 1, 1440, where, "\"day_minutes\""),
             "start": _number(c.get("start", 9), 0, 23.999, where, "\"start\""), "hours": hours, "decline": decline}
 
 
@@ -384,7 +391,11 @@ def cycle_text(c):
                    f"{fog(h['fog'])} {sun}")
     d = c["decline"]
     out.append(f"d {d['light_day']:g} {d['light_night']:g} {d['grey']:g} {d['people']:g} {d['vehicles']:g} {fog(d['fog'])}")
-    return ";".join(out)
+    out += [f"g {name} {v:g}" for name, v in c["glow"].items()]
+    text = ";".join(out)
+    if len(text) > 8000:
+        raise ValueError("a cycle's hours and glowing textures are too long together (8,000 characters of names and numbers)")
+    return text
 
 
 def apply(texts, doc, where="sky"):

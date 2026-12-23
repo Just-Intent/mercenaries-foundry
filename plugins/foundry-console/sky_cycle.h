@@ -125,6 +125,34 @@ static void sky_sun(const double *a, const double *b, double t, double *bearing,
     *height = sky_mix(a[1], b[1], t);
 }
 
+/* A colour's light on flat ground, as the game's shaders have it: ambient plus
+ * the sun's times ((up . sun + 1) / 2) to the fourth. channel 0 is red. */
+static double sky_ground(uint32_t sun, uint32_t ambient, double height_sine, int channel)
+{
+    double f = 0.5 * height_sine + 0.5;
+    const int shift = 16 - 8 * channel;
+    f *= f;
+    f *= f;
+    return (ambient >> shift & 0xFFu) + (sun >> shift & 0xFFu) * f;
+}
+
+#define SKY_GLOWS_MAX 64
+typedef struct SkyGlow { uint32_t name; float strength; } SkyGlow;
+
+/* The text's "g <texture> <strength>" parts: textures that keep their light by night. */
+static int sky_parse_glows(const char *text, uint32_t (*hash)(const char *), SkyGlow *g)
+{
+    int n = 0;
+    while (text && *text) {
+        char name[64];
+        if (*text == 'g' && n < SKY_GLOWS_MAX && sscanf(text, "g %63s %f", name, &g[n].strength) == 2)
+            g[n++].name = hash(name);
+        text = strchr(text, ';');
+        if (text) text++;
+    }
+    return n;
+}
+
 /* "m 48;s 9;h 5 1 dawn 0.4 1 1 1 176 198 222 600 1400 1 90 10;d ...": the
  * build's text for a cycle (mercfoundry/sky.py cycle_text). The hours found, 0
  * for a text that isn't one. */
@@ -173,6 +201,15 @@ static int sky_parse(const char *text, uint32_t (*hash)(const char *), double *m
 #define SKY_SCRIPT_VALUES 0x414150u
 #define CROWD_SCALE 0x87B700u       /* 'CRWD', people, vehicles (the port's recomp_crowd_spacing) */
 
+#define SKY_LIGHT_SUN 0x30F2D0u      /* the sun's and the ambient colour now, halved */
+#define SKY_LIGHT_AMBIENT 0x30F2CCu
+#define GROUND_LIGHT 0x87B710u      /* 'GRND', r g b; glow r g b, count (the port's ground_light.h) */
+#define GROUND_GLOW 0x87B720u
+#define GROUND_GLOWS 0x87BA80u      /* count times (texture's name hash, strength) */
+
+static SkyGlow sky_glows[SKY_GLOWS_MAX];
+static int sky_glow_count;
+static double sky_daylight[3];      /* the ground's light under the map's first preset: what was baked for */
 static SkyHour sky_hours[SKY_HOURS_MAX];
 static SkyDecline sky_low;
 static int sky_count, sky_held, sky_cinematic, sky_slot = -1, sky_was_current = -1, sky_ours, sky_day;
@@ -228,6 +265,27 @@ static void crowd_write(double people, double vehicles)
     host->write_guest(host->context, CROWD_SCALE, &tag, 4);
 }
 
+/* The ground's baked light, and a glowing texture's, by the light there is. */
+static void ground_write(int on)
+{
+    uint32_t sun = 0, ambient = 0, tag = 0, count = 0;
+    if (on) {
+        const double up = -sky_f(SKY_SUN + 4);
+        host->read_guest(host->context, SKY_LIGHT_SUN, &sun, 4);
+        host->read_guest(host->context, SKY_LIGHT_AMBIENT, &ambient, 4);
+        for (int i = 0; i < 3; i++) {
+            double now = 2.0 * sky_ground(sun, ambient, up, i) / sky_daylight[i];
+            now = now < 0.08 ? 0.08 : now > 1.5 ? 1.5 : now;
+            sky_wf(GROUND_LIGHT + 4 + 4 * (uint32_t)i, now);
+            sky_wf(GROUND_GLOW + 4 * (uint32_t)i, now < 1.0 ? 1.0 / now : 1.0);
+        }
+        tag = 0x47524E44u;
+        count = (uint32_t)sky_glow_count;
+    }
+    host->write_guest(host->context, GROUND_GLOW + 12, &count, 4);
+    host->write_guest(host->context, GROUND_LIGHT, &tag, 4);
+}
+
 static void sky_slot_back(void)
 {
     if (sky_slot >= 0 && (unsigned)sky_slot < sky_preset_count)
@@ -248,6 +306,8 @@ static void sky_forget(void)
     sky_decline_now = sky_decline_to = sky_decline_rate = sky_night = 0.0;
     crowd_people = crowd_vehicles = 1.0;
     crowd_write(1.0, 1.0);
+    sky_glow_count = 0;
+    ground_write(0);
 }
 
 static int sky_find(uint32_t name)
@@ -307,10 +367,12 @@ static void MERC_PLUGIN_CALL sky_before(void *ud, MercHookContext *c)
     if ((int)sky_hour != (int)sky_said) {
         char line[200];
         sky_said = sky_hour;
-        snprintf(line, sizeof(line), "day and night: day %d, %02d:00, decline %.2f, crowds x%.2f people x%.2f vehicles",
-                 sky_day + 1, (int)sky_hour, sky_decline_now, sky_f(CROWD_SCALE + 4), sky_f(CROWD_SCALE + 8));
+        snprintf(line, sizeof(line), "day and night: day %d, %02d:00, decline %.2f, crowds x%.2f people x%.2f vehicles, ground %.2f %.2f %.2f",
+                 sky_day + 1, (int)sky_hour, sky_decline_now, sky_f(CROWD_SCALE + 4), sky_f(CROWD_SCALE + 8),
+                 sky_f(GROUND_LIGHT + 4), sky_f(GROUND_LIGHT + 8), sky_f(GROUND_LIGHT + 12));
         host->log(host->context, line);
     }
+    ground_write(1);                               /* by last frame's light */
     if (!mine) {                                   /* a room's or a zone's own */
         sky_slot_back();
         sky_ours = 0;
@@ -408,7 +470,7 @@ static int sky_return(uint32_t L, int ok)
 static int MERC_PLUGIN_CALL cmd_sky_cycle(void *ud, uint32_t L)
 {
     (void)ud;
-    static char text[4096];
+    static char text[8192];
     char line[240];
     MercGuestCall c;
     uint32_t a[2] = {L, 1}, count = 0;
@@ -434,7 +496,18 @@ static int MERC_PLUGIN_CALL cmd_sky_cycle(void *ud, uint32_t L)
             host->log(host->context, line);
             sky_count = 0;
         }
-    if (!sky_count) return sky_return(L, 0);
+    if (!sky_count) { ground_write(0); return sky_return(L, 0); }
+    {
+        uint32_t sun, ambient;
+        memcpy(&sun, sky_presets[0] + 0x1C, 4);
+        memcpy(&ambient, sky_presets[0] + 0x20, 4);
+        for (int i = 0; i < 3; i++) {
+            sky_daylight[i] = sky_ground(sun, ambient, -sky_f(SKY_SUN + 4), i);
+            if (sky_daylight[i] < 8.0) sky_daylight[i] = 8.0;
+        }
+    }
+    sky_glow_count = sky_parse_glows(text, hash_name, sky_glows);
+    host->write_guest(host->context, GROUND_GLOWS, sky_glows, sizeof(sky_glows));
     fog_keep();
     sky_ours = sky_cinematic = 0;
     sky_was_current = -1;

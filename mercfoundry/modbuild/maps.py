@@ -1267,6 +1267,8 @@ def _apply_cycle(data, f, doc, texts, result):
     call = f"if Foundry_SkyCycle then{nl}Foundry_SkyCycle('{sky.cycle_text(c)}'){nl}end{nl}"
     data.replace_added(name_hash(f.stem), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
     data.cycle_skies = getattr(data, "cycle_skies", {})
+    data.cycle_glows = getattr(data, "cycle_glows", {})
+    data.cycle_glows[f.stem.lower()] = list(c["glow"])
     data.cycle_skies[f.stem.lower()] = sorted({v.lower() for h in c["hours"] for k, v in have[h["preset"].lower()]["keys"]
                                                if k.lower() == "skytexture"})
     result.changes.append(f"sky {f.stem}: day and night, a day in {c['minutes']:g} minutes from {c['start']:g} o'clock: "
@@ -1290,6 +1292,9 @@ def _cycle_textures(data, result):
         text = body.decode("latin-1")
         have = {t.lower() for k, v in encounters.parse_list(text).items() if k.lower() == "texture" for t in v}
         new = text
+        for t in getattr(data, "cycle_glows", {}).get(name, []):
+            if name_hash(t) not in there:
+                raise ValueError(f"sky/{name}.json: \"glow\": no texture {t!r} in the game or the mod")
         for t in skies:
             if name_hash(t) not in there:
                 raise ValueError(f"sky/{name}.json: the cycle's presets show the sky {t!r}, which isn't a texture")

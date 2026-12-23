@@ -21,7 +21,8 @@ DOC = {"cycle": {"day_minutes": 24, "start": 9,
                                   "fog": {"colour": [200, 100, 50], "start": 300, "end": 900}},
                            "19.5": {"preset": "night", "fade": 1, "night": 1, "people": 0.2, "vehicles": 0,
                                     "sun": {"bearing": 180, "height": 40}}}},
-       "decline": {"light_day": 0.5, "light_night": 0.5, "grey": 1, "people": 0.5}}
+       "decline": {"light_day": 0.5, "light_night": 0.5, "grey": 1, "people": 0.5},
+       "glow": {"lamp_on": 1, "tv": 0.5}}
 
 PRELUDE = r'''
 #define _CRT_SECURE_NO_WARNINGS
@@ -103,6 +104,10 @@ static void frame(float dt)
     float r = total > 0 ? left / total : 0;
     if (r > 0) sky_mix_preset(drawn, cur, memory + SKY_BEFORE, r);
     else memcpy(drawn, cur, SKY_PRESET_BYTES);
+    uint32_t sun, ambient;
+    memcpy(&sun, drawn + 0x1C, 4); memcpy(&ambient, drawn + 0x20, 4);
+    sun = sun >> 1 & 0x7F7F7F; ambient = (ambient >> 1 & 0x7F7F7F) | 0x80000000u;
+    memcpy(memory + SKY_LIGHT_SUN, &sun, 4); memcpy(memory + SKY_LIGHT_AMBIENT, &ambient, 4);
 }
 /* the game's 0x16FB00: a preset wanted or not */
 static void want(uint32_t i, int on)
@@ -139,18 +144,22 @@ int main(void)
     preset(0, "day", 200, 1); preset(1, "dawn", 100, 2); preset(2, "dusk", 80, 3); preset(3, "night", 20, 4); preset(4, "room", 50, 5);
     memcpy(loaded, memory + SKY_PRESETS, sizeof(loaded));
     memory[SKY_WANTED] = 1;
+    { float down = -0.766f; memcpy(memory + SKY_SUN + 4, &down, 4); }   /* the map's sun, 50 degrees up */
     frame(0.1f); CHECK(lit() == 200);                         /* no cycle: the game's */
     call(cmd_hour, 0, 0, 0); CHECK(npushed == 0);
     text_arg = TEXT;
     call(cmd_sky_cycle, 1, 0, 0); CHECK(pushed[0] == 1 && sky_count == 4);
     frame(0.0f); CHECK(lit() == 200 && shown() == 1);
     CHECK(U(FOG_COLOUR) == 0x646464 && NEAR(FL(FOG_START), 600));
+    frame(0.0f); CHECK(U(GROUND_LIGHT) == 0x47524E44u && NEAR(FL(GROUND_LIGHT + 4), 1.0));     /* as baked by day */
+    CHECK(U(GROUND_GLOW + 12) == 2 && U(GROUND_GLOWS + 8) == hash_name("tv") && FL(GROUND_GLOWS + 12) == 0.5f);
     run(8); CHECK(NEAR(sky_hour, 17.0));
     run(1); CHECK(lit() >= 139 && lit() <= 141);              /* half way to dusk */
     CHECK(NEAR(FL(CROWD_SCALE + 4), 0.75) && U(CROWD_SCALE) == 0x43525744u);
     CHECK(NEAR(FL(FOG_START), 450));
     run(1.4); CHECK(lit() == 80 && shown() == 3 && NEAR(FL(FOG_END), 900));
-    run(1.6); CHECK(lit() == 20 && shown() == 4 && NEAR(sky_night, 1) && FL(CROWD_SCALE + 8) == 0);
+    run(1.6); CHECK(FL(GROUND_LIGHT + 4) >= 0.08f && FL(GROUND_LIGHT + 4) < 0.12f && FL(GROUND_GLOW) > 8.0f);
+    CHECK(lit() == 20 && shown() == 4 && NEAR(sky_night, 1) && FL(CROWD_SCALE + 8) == 0);
     /* into an HQ: its own light, and the clock stands */
     double was = sky_hour;
     want(4, 1); run(0.05); CHECK(lit() == 50 && NEAR(sky_hour, was));
@@ -170,7 +179,7 @@ int main(void)
     call(cmd_crowd_scale, 2, 0.5, 1); frame(0.1f); CHECK(NEAR(FL(CROWD_SCALE + 4), 0.25));
     /* saved, and there again as the map loads */
     sky_save(); was = sky_hour;
-    sky_forget(); CHECK(U(CROWD_SCALE) == 0 && !sky_count);
+    sky_forget(); CHECK(U(CROWD_SCALE) == 0 && U(GROUND_LIGHT) == 0 && !sky_count);
     memcpy(memory + SKY_PRESETS, loaded, sizeof(loaded));
     call(cmd_sky_cycle, 1, 0, 0);
     CHECK(NEAR(sky_hour, was) && sky_day == 1 && sky_decline_now == 1 && crowd_people == 0.5);
@@ -189,6 +198,8 @@ class SkyCycleTest(unittest.TestCase):
         c = sky.cycle(DOC)
         self.assertEqual([h["at"] for h in c["hours"]], [5, 8, 17, 19.5])
         self.assertIn("h 17 2 dusk 0.4 0.5 1 1 200 100 50 300 900 1 260 10", sky.cycle_text(c))
+        self.assertTrue(sky.cycle_text(c).endswith(";g lamp_on 1;g tv 0.5"))
+        self.assertEqual(sky.cycle(dict(DOC, glow=["a", "b"]))["glow"], {"a": 1, "b": 1})
         self.assertIsNone(sky.cycle({"base": {}}))
         good = {"5": "a", "19": "b"}
         for doc, what in (({"decline": {}}, "goes with"), ({"cycle": {"hours": {"5": "a"}}}, "2 to 16"),
@@ -197,7 +208,8 @@ class SkyCycleTest(unittest.TestCase):
                           ({"cycle": {"hours": {"5": {"preset": "a", "nihgt": 1}, "19": "b"}}}, "preset's name"),
                           ({"cycle": {"hours": {"5": {"preset": "a", "sun": {"bearing": 1, "height": 5}}, "19": "b"}}},
                            "every hour"),
-                          ({"cycle": {"hours": good, "day_minutes": 0}}, "day_minutes"),
+                          ({"cycle": {"hours": good, "day_minutes": 0}}, "day_minutes"), ({"glow": ["a"]}, "goes with"),
+                          ({"cycle": {"hours": good}, "glow": ["a b"]}, "glow"), ({"cycle": {"hours": good}, "glow": {"a": 3}}, "strength"),
                           ({"cycle": {"hours": good}, "decline": {"light": 1}}, "decline"),
                           ({"cycle": {"hours": good}, "decline": {"grey": 2}}, "grey")):
             with self.subTest(what=what), self.assertRaisesRegex(ValueError, what):
