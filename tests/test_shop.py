@@ -70,6 +70,36 @@ class ShopTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             shop.template_entries(bad, shop.catalogue_blocks(GAME_INI), props_of, lambda t: True)
 
+    def test_prices_by_contract(self):
+        # 0.623: "price_after" on the store and on an item, the last one done of each
+        from mercfoundry import luacheck, luarun
+        its = shop.items("maps/newmap.json", "newmap", {"shop": {
+            "price_after": {"sw_a1": 0.8, "sw_a2": 0.5}, "items": [
+                {"id": "one", "from": "template_x", "name": "One", "price": 100},
+                {"id": "two", "from": "template_x", "name": "Two", "price": 100, "price_after": {"SW_a1": 1.5}}]}})
+        lua = shop.lua("p_", "newmap", its)
+        self.assertEqual(luacheck.check(lua), [])
+        for done, want in ((set(), {"one": 1, "two": 1}), ({"sw_a1"}, {"one": 0.8, "two": 1.2}),
+                           ({"sw_a1", "sw_a2"}, {"one": 0.5, "two": 0.75})):
+            it, got = luarun.Interpreter(), {}
+            it.globals.update({
+                "Utility_ReadNumberFromScribbleMemory": lambda k, *_: (1.0 if k[13:] in done else None,),
+                "Event_RelativeTimer": lambda *_: (), "Shop_UnlockItem": lambda *_: (),
+                "Utility_WriteNumberToScribbleMemory": lambda *_: (),
+                "Foundry_ShopPrice": lambda w, a, f: (got.__setitem__(w[-3:], round(f, 6)), self.assertIn("_sam_", a), ())[2]})
+            it.run(lua, "shop")
+            it.call("p_Shop")
+            self.assertEqual(got, want)
+            got.clear()
+            it.call("p_ShopUnlocks")                     # and every 5 s
+            self.assertEqual(got, want)
+        plain = self.items({"id": "one", "from": "template_x", "name": "One", "price": 100})
+        self.assertNotIn("ShopPrice", shop.lua("p_", "newmap", plain))
+        for bad in ([], {"sw_a1": -1}, {"a b": 1}, {"sw_a1": "0.5"}):
+            if bad != []:
+                with self.assertRaises(ValueError):
+                    self.items({"id": "one", "from": "template_x", "name": "One", "price": 1, "price_after": bad})
+
     def test_catalogue_strings_lua(self):
         its = self.items({"id": "hermes", "from": "template_support_p_surgicalstrike", "name": "Hermes",
                           "short": "A drone.", "price": 90000, "unlock": "after sw_allies21"})

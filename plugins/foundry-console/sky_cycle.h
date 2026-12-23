@@ -199,13 +199,13 @@ static int sky_parse(const char *text, uint32_t (*hash)(const char *), double *m
 #define SKY_BEFORE 0x402BB8u
 #define SKY_SUN 0x841FCCu
 #define SKY_SCRIPT_VALUES 0x414150u
-#define CROWD_SCALE 0x87B700u       /* 'CRWD', people, vehicles (the port's recomp_crowd_spacing) */
+#define CROWD_SCALE 0x87C700u       /* 'CRWD', people, vehicles (the port's recomp_crowd_spacing) */
 
 #define SKY_LIGHT_SUN 0x30F2D0u      /* the sun's and the ambient colour now, halved */
 #define SKY_LIGHT_AMBIENT 0x30F2CCu
-#define GROUND_LIGHT 0x87B710u      /* 'GRND', r g b; glow r g b, count (the port's ground_light.h) */
-#define GROUND_GLOW 0x87B720u
-#define GROUND_GLOWS 0x87BA80u      /* count times (texture's name hash, strength) */
+#define GROUND_LIGHT 0x87C710u      /* 'GRND', r g b; glow r g b, count (the port's ground_light.h) */
+#define GROUND_GLOW 0x87C720u
+#define GROUND_GLOWS 0x87CA80u      /* count times (texture's name hash, strength) */
 
 static SkyGlow sky_glows[SKY_GLOWS_MAX];
 static int sky_glow_count;

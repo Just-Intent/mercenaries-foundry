@@ -1958,6 +1958,36 @@ class MapScriptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             missions.interiors("maps/newmap.json", "newmap", doc)
 
+    def test_interior_stages(self):
+        # 0.623: lines by contract: the last stage done, what it leaves out kept
+        from mercfoundry import luacheck, missions
+        from mercfoundry.luarun import Interpreter
+        doc = {"interiors": {"allies": {
+            "guard": {"position": [1, 2, 3]}, "room": {"position": [4, 5, 6]}, "leaders": ["boss"],
+            "exit": {"object": "door"}, "greetings": {"friendly": ["hello"], "neutral": ["hm"]}, "idle": ["later"],
+            "stages": [{"after": "SW_a1", "greetings": {"friendly": ["tired"]}, "nags": ["go"]},
+                       {"after": "sw_a2", "idle": ["it is over"]}]}}}
+        one = missions.interiors("maps/m.json", "m", doc)["allies"]
+        lua = missions.interiors_lua("p_", {"allies": one})
+        self.assertEqual(luacheck.check(lua), [])
+        for done, want in ((set(), ("hello", "hm", "later", 0)), ({"sw_a1"}, ("tired", "hm", "later", 1)),
+                           ({"sw_a1", "sw_a2"}, ("tired", "hm", "it is over", 1))):
+            it = Interpreter()
+            it.globals["Utility_LoadUtilityScript"] = lambda *_: ()
+            it.globals["Utility_ReadNumberFromScribbleMemory"] = lambda k, *_: (1.0 if k[13:] in done else None,)
+            it.run(lua, "hq")
+            it.globals["p_HqTrace"] = lambda *_: ()
+            h = it.globals["p_Hq"].get("allies")
+            it.call("p_HqStage", h)
+            line = lambda t: t.get(1).get("text")
+            self.assertEqual((line(h.get("gmood").get("friendly")), line(h.get("gmood").get("neutral")),
+                              line(h.get("idle")), h.get("nags").getn()), want)
+        for bad in ({"after": "sw_a1"}, {"idle": ["x"]}, {"after": "sw_a1", "greeting": ["x"]},
+                    {"after": "sw_a1", "greetings": {"angry": ["x"]}}):
+            doc["interiors"]["allies"]["stages"] = [bad]
+            with self.assertRaises(ValueError):
+                missions.interiors("maps/m.json", "m", doc)
+
     def test_interior_deck_greetings(self):
         from mercfoundry import luacheck, missions
         doc = {"interiors": {"allies": {"guard": {"position": [1, 2, 3]}, "room": {"position": [4, 5, 6]},

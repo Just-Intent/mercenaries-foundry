@@ -604,6 +604,11 @@ maps/<name>.json `"shop"` (mercfoundry/shop.py has the full format):
   game's `http://www.menace.ru/%s` (`0x2E7CF8`, 24 bytes) is overwritten by Foundry Console's
   `Foundry_ShopUrl` while the map is loaded and put back as the next level loads. At most 23
   characters, one `%s` (the page: topmenu.php, weapons.php, vehicles.php).
+- `"price_after": {"sw_allies21": 0.8, "sw_allies23": 0.5}` (toolkit 0.623), on `"shop"` or on an item: what the
+  price is times once that contract is done (0 to 10, in story order: the last one done counts). The store's
+  and the item's are multiplied. Looked at as the map loads and every 5 s (Foundry Console's
+  `Foundry_ShopPrice(weapon, ammunition, factor)`); the port applies it to the price shown (`0xCAE90`), the
+  support menu's (`0x32620`) and the one charged (`0x166E0`), before the mood. The save keeps nothing of it.
 - Not done: a per-map shop name beyond the texts (`text/*.json` with `"map"` renames them),
   keeping a map's items from a hostile shop faction's refusal.
 - Not tried in game yet (0.277): the hiding, the save hook, and the copied items' deliveries.

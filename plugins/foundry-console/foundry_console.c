@@ -4983,9 +4983,9 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     maptemplate_restore();
     mapcue_forget();
     {   /* 0.377: no hidden joints across a level load (the port's list at
-         * 0x87B400 names actors that are about to go) */
+         * 0x87C400 names actors that are about to go) */
         uint32_t zero = 0;
-        host->write_guest(host->context, 0x87B400u, &zero, 4);
+        host->write_guest(host->context, 0x87C400u, &zero, 4);
     }
     shop_level_reset();
     shop_url_restore();
@@ -5013,14 +5013,15 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
       host->write_guest(host->context, 0x87BF08u, z, 8); }
     memset(sound_follow, 0, sizeof(sound_follow));
     { uint8_t z[64] = {0};   /* 0.617: the kept dead and their count (Foundry_MapAi, Foundry_CountDeaths), the result rows */
-      host->write_guest(host->context, 0x87B600u, z, 64);
-      host->write_guest(host->context, 0x87B800u, z, 4); }
+      host->write_guest(host->context, 0x87C600u, z, 64);
+      host->write_guest(host->context, 0x87C800u, z, 4); }
     { uint8_t z = 0; uint32_t n = 0;   /* 0.483: civilian kill moods and ownerless strike zones back */
       host->write_guest(host->context, 0x87BF05u, &z, 1);
       host->write_guest(host->context, 0x87BE00u, &n, 4);
       host->write_guest(host->context, 0x87BE80u, &n, 4);   /* 0.493: the player's hits (Foundry_PlayerHit) */
       g_ownerless_n = 0; }
-    { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
+    { uint32_t z = 0; host->write_guest(host->context, 0x87C000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
+    shop_prices_forget();   /* 0.623: Foundry_ShopPrice */
     sky_forget();        /* 0.621: day and night, the decline, the crowds */
     fog_restore();       /* 0.500: the fog the game had (Foundry_MapFog) */
     maptemplate_count = maptemplate_used = 0;
@@ -5144,6 +5145,7 @@ static void MERC_PLUGIN_CALL spawn_before(void *ud, MercHookContext *c)
  * the hash it's asked for, so the table itself is never written. Returns the
  * number of pairs taken, or nil past the room (MAPCUE_MAX). */
 static void push_number(uint32_t L, double v);
+static void shop_prices_forget(void);
 #define MAPCUE_MAX 4000
 #define MAPCUE_SLOTS 8192                       /* a power of two, over 2 x MAPCUE_MAX */
 static uint32_t mapcue_from[MAPCUE_SLOTS], mapcue_to[MAPCUE_SLOTS];
@@ -5606,7 +5608,7 @@ static int MERC_PLUGIN_CALL cmd_map_civilian_mood(void *ud, uint32_t L)
  * 0x87BF0C) and stops the clean-up of settled bodies off screen (0x87BF03).
  * 0.617: (budget_ms, bodies, asleep, civilians_last): with bodies kept, the
  * dead far off sleep as placed people do and come back, at most "asleep" of
- * them (0x87B604; 0 or none: 400), and with civilians_last true (0x87B608)
+ * them (0x87C604; 0 or none: 400), and with civilians_last true (0x87C608)
  * every other faction's body goes for room before a civilian's.
  * Returns true. For a new map's "ai". */
 static int MERC_PLUGIN_CALL cmd_map_ai(void *ud, uint32_t L)
@@ -5631,8 +5633,8 @@ static int MERC_PLUGIN_CALL cmd_map_ai(void *ud, uint32_t L)
     if (top >= 3 && guest(MF_FN_Lua_ArgNumber, 0, 2, args, &c) && c.st0 > 0) asleep = c.st0 > 3000 ? 3000u : (uint32_t)c.st0;
     args[1] = 4;
     if (top >= 4) civs = lua_call(MF_FN_Lua_ArgBool, 2, args) != 0;
-    host->write_guest(host->context, 0x87B604u, &asleep, 4);
-    host->write_guest(host->context, 0x87B608u, &civs, 1);
+    host->write_guest(host->context, 0x87C604u, &asleep, 4);
+    host->write_guest(host->context, 0x87C608u, &civs, 1);
     {
         const float s = ms / 1000.0f;
         const uint32_t n = (uint32_t)bodies;
@@ -5711,7 +5713,7 @@ static int MERC_PLUGIN_CALL cmd_count_deaths(void *ud, uint32_t L)
     }
     if (!(area[2] > 0.0f)) area[2] = 0.0f;
     memcpy(&w[9], area, sizeof(area));
-    host->write_guest(host->context, 0x87B610u, w, sizeof(w));
+    host->write_guest(host->context, 0x87C610u, w, sizeof(w));
     return 0;
 }
 
@@ -5724,13 +5726,13 @@ static int MERC_PLUGIN_CALL cmd_deaths(void *ud, uint32_t L)
     if (lua_arg_text(L, 1, who, sizeof(who)) && who[0])
         for (f = 0; f < 8 && _stricmp(who, names[f]); f++) { }
     if (f == 8 && who[0] && _stricmp(who, "all")) return 0;
-    host->read_guest(host->context, 0x87B610u + 4u * f, &n, 4);
+    host->read_guest(host->context, 0x87C610u + 4u * f, &n, 4);
     push_number(L, n);
     return 1;
 }
 
 /* 0.617: rows of a mod's own under the pay on the contract-complete screen
- * (the port draws them: 0x87B800 how many, 0x87B810 + 96 i the text, 64
+ * (the port draws them: 0x87C800 how many, 0x87C810 + 96 i the text, 64
  * bytes, and the value, 32). Foundry_ResultLine(text, value) adds one, or
  * sets the value of the one with that text; value is a number or a text, ""
  * without one. Four at most: returns false for a fifth.
@@ -5743,7 +5745,7 @@ static int MERC_PLUGIN_CALL cmd_result_line(void *ud, uint32_t L)
     MercGuestCall c;
     const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
     if (top < 1 || !lua_arg_text(L, 1, text, sizeof(text)) || !text[0]) {
-        host->write_guest(host->context, 0x87B800u, &n, 4);
+        host->write_guest(host->context, 0x87C800u, &n, 4);
         return 0;
     }
     if (top >= 2 && lua_call(MF_FN_lua_isnumber, 2, args)) {
@@ -5752,15 +5754,15 @@ static int MERC_PLUGIN_CALL cmd_result_line(void *ud, uint32_t L)
     } else if (top >= 2) {
         lua_arg_text(L, 2, value, sizeof(value));
     }
-    host->read_guest(host->context, 0x87B800u, &n, 4);
+    host->read_guest(host->context, 0x87C800u, &n, 4);
     if (n > 4u) n = 0;
     for (i = 0; i < n; i++)
-        if (host->read_guest(host->context, 0x87B810u + 96u * i, have, 64) && !strncmp(have, text, 64)) break;
+        if (host->read_guest(host->context, 0x87C810u + 96u * i, have, 64) && !strncmp(have, text, 64)) break;
     args[1] = i < 4u;
     if (i < 4u) {
-        host->write_guest(host->context, 0x87B810u + 96u * i, text, 64);
-        host->write_guest(host->context, 0x87B850u + 96u * i, value, 32);
-        if (i == n) { n++; host->write_guest(host->context, 0x87B800u, &n, 4); }
+        host->write_guest(host->context, 0x87C810u + 96u * i, text, 64);
+        host->write_guest(host->context, 0x87C850u + 96u * i, value, 32);
+        if (i == n) { n++; host->write_guest(host->context, 0x87C800u, &n, 4); }
     }
     {
         char line[160];
@@ -5957,7 +5959,7 @@ static int MERC_PLUGIN_CALL cmd_projectile_pos(void *ud, uint32_t L)
 /* Foundry_IgnoreAttacks(template, ...): AIs spawned from these templates (a
  * vehicle's pilot, a person) take no grudge against whoever shoots at them
  * until the next level loads: the port skips Ai_AddEnemy for them (0x65250;
- * the list, count + 15 name hashes, at 0x87B000). For a mod's traffic drones,
+ * the list, count + 15 name hashes, at 0x87C000). For a mod's traffic drones,
  * which a shot pulled off their loops (0.339): name the pilot's template,
  * whose AI flies the drone. Returns how many are listed. */
 static int MERC_PLUGIN_CALL cmd_ignore_attacks(void *ud, uint32_t L)
@@ -5970,7 +5972,7 @@ static int MERC_PLUGIN_CALL cmd_ignore_attacks(void *ud, uint32_t L)
         char t[72];
         if (lua_arg_text(L, i, t, sizeof(t)) && t[0]) list[1 + list[0]++] = hash_name(t);
     }
-    host->write_guest(host->context, 0x87B000u, list, sizeof(list));
+    host->write_guest(host->context, 0x87C000u, list, sizeof(list));
     char line[96];
     snprintf(line, sizeof(line), "ignore attacks: %u template(s) take no grudge until the next level loads", list[0]);
     host->log(host->context, line);
@@ -7513,7 +7515,7 @@ static void hide_joints_publish(void)
         list[1 + 2 * i] = hidden_joints[i].actor;
         list[2 + 2 * i] = hidden_joints[i].index;
     }
-    host->write_guest(host->context, 0x87B400u, list, 4u * (1u + 2u * hidden_count));
+    host->write_guest(host->context, 0x87C400u, list, 4u * (1u + 2u * hidden_count));
 }
 
 static void hide_joints_update(void)
@@ -8942,6 +8944,50 @@ static int MERC_PLUGIN_CALL cmd_map_shop(void *ud, uint32_t L)
     return 1;
 }
 
+/* Foundry_ShopPrice(weapon, ammunition, factor) (0.623): until the next level
+ * loads, what this shop item costs, times factor (0 to 10; 1 the build's
+ * price): shown in the PDA, asked in the support menu and charged. The port
+ * reads the list (0x87CD00, mod_extensions.c). True when it's listed. */
+#define SHOP_PRICES 0x87CD00u
+static struct { uint32_t weapon, ammo; float factor; } shop_prices[SHOP_MAP_MAX];
+static uint32_t shop_price_count;
+
+static void shop_prices_forget(void)
+{
+    uint32_t none[2] = {0, 0};
+    shop_price_count = 0;
+    host->write_guest(host->context, SHOP_PRICES, none, sizeof(none));
+}
+
+static int MERC_PLUGIN_CALL cmd_shop_price(void *ud, uint32_t L)
+{
+    (void)ud;
+    char weapon[96], ammo[96], line[200];
+    MercGuestCall c;
+    uint32_t a[2] = {L, 3}, i = 0;
+    if (!lua_arg_text(L, 1, weapon, sizeof(weapon)) || !lua_arg_text(L, 2, ammo, sizeof(ammo)) ||
+        (int)lua_call(MF_FN_lua_gettop, 1, a) < 3 || !guest(MF_FN_Lua_ArgNumber, 0, 2, a, &c) ||
+        !(c.st0 >= 0.0 && c.st0 <= 10.0)) return 0;
+    const uint32_t w = hash_name(weapon);
+    const float factor = (float)c.st0;
+    while (i < shop_price_count && shop_prices[i].weapon != w) i++;
+    if (i >= SHOP_MAP_MAX) return 0;
+    if (i == shop_price_count || shop_prices[i].factor != factor) {
+        uint32_t head[2] = {0x50524943u, i == shop_price_count ? i + 1u : shop_price_count};
+        snprintf(line, sizeof(line), "map shop: %s costs %.2f times its price", weapon, factor);
+        if (i < shop_price_count || factor != 1.0f) host->log(host->context, line);
+        shop_prices[i].weapon = w;
+        shop_prices[i].ammo = hash_name(ammo);
+        shop_prices[i].factor = factor;
+        shop_price_count = head[1];
+        host->write_guest(host->context, SHOP_PRICES + 16u + 12u * i, &shop_prices[i], 12);
+        host->write_guest(host->context, SHOP_PRICES, head, sizeof(head));
+    }
+    uint32_t args[2] = {L, 1};
+    lua_call(MF_FN_Lua_PushBool, 2, args);
+    return 1;
+}
+
 static int MERC_PLUGIN_CALL cmd_map_shop_open(void *ud, uint32_t L)
 {
     (void)ud;
@@ -9203,6 +9249,7 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_MapShop", cmd_map_shop, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapShopOpen", cmd_map_shop_open, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapShopLock", cmd_map_shop_lock, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_ShopPrice", cmd_shop_price, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopUnlocked", cmd_shop_unlocked, NULL) ||
         !h->add_lua_command(h->context, "Foundry_ShopRestore", cmd_shop_restore, NULL) ||
         !h->add_lua_command(h->context, "Foundry_FlyLoop", cmd_fly_loop, NULL) ||

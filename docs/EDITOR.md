@@ -980,6 +980,12 @@ changing the game's anywhere else (these are files, not editor tools yet):
   own name, which the game's support code goes by (spawned under the copy's
   name, the extraction Black Hawk hovered instead of landing). The next
   level load puts the game's back. Without Foundry Console the game's spawn.
+- **Other voices after a contract** (0.623): `"voices_after": [{"after": "sw_allies21",
+  "voices": {"civ": "gz2"}}]`, `"voices"` as below: from the first load after that
+  contract these play over the map's own; later ones in the list win. A cue the
+  stage has no recording for keeps the one before. The new recordings go in the
+  same bank (`sounds/civ/new/gz2<cue>.wav`). A line's subtitle doesn't change
+  with it (the build warns where the texts differ).
 - **Voices of its own** (0.456): `maps/<name>.json` `"voices": {"aso": "gz", "civ": "gz"}`
   plays the mod's own recordings in place of the game's speech while the
   map is loaded: for each cue of the bank (`aso.541403aso`) that the mod has
@@ -1213,6 +1219,10 @@ lower-case letters, digits, `_`):
   (homerun) to beat; beating it moves the level on (`<map>_challenge_<id>_Level`).
   Without levels (or past them) the record is the goal (a race's best time,
   starting at `"time"`), and a new one pays.
+- `"after"` / `"until"` (0.623): a contract's id. On offer only from the free
+  roam after that contract, or only until it. One that's closed has no
+  starter and no marker; it's looked at as free roam loads. Two taxis with
+  the same contract in one's `"until"` and the other's `"after"` change places.
 - `"faction"`: mood gained on winning (retail's `tFactionImprove`, about 20).
   `"honor_attitude"`: not offered while the starter's faction is hostile.
   `"dependent"`: actors that must be alive. `"spawns"`: `[{"template",

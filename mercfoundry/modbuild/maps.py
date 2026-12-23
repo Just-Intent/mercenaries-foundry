@@ -797,6 +797,17 @@ def _apply_maps(data, folder, result):
                                  f"or {{<bank>.<cue>: <bank>.<cue> to play instead}}")
             data.map_voices = getattr(data, "map_voices", {})
             data.map_voices[name.lower()] = (where, dict(voices))
+        # 0.623: "voices_after": [{"after": <contract id>, "voices": {...}}]: more
+        # of them from the first load after that contract, over the others
+        after = mdoc.get("voices_after")
+        if after is not None:
+            if not isinstance(after, list) or not all(
+                    isinstance(s, dict) and set(s) <= {"after", "voices", "note"} and isinstance(s.get("after"), str)
+                    and re.fullmatch(r"[A-Za-z0-9_]+", s["after"]) and isinstance(s.get("voices"), dict) and s["voices"]
+                    and all(isinstance(v, str) and k and v for k, v in s["voices"].items()) for s in after):
+                raise ValueError(f"{where}: \"voices_after\" is [{{\"after\": <contract id>, \"voices\": {{as \"voices\"}}}}, ...]")
+            data.map_voices_after = getattr(data, "map_voices_after", {})
+            data.map_voices_after[name.lower()] = (where, [(s["after"].lower(), dict(s["voices"])) for s in after])
         # "shop_url": the PDA shop's address bar there ("http://www.menace.ru/%s";
         # the page, topmenu.php and so on, goes in for %s): Foundry_ShopUrl
         url = mdoc.get("shop_url")

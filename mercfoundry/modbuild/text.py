@@ -371,6 +371,25 @@ def _map_cue_pairs(data):
     return out
 
 
+def _map_cue_stages(data):
+    """0.623: {map: [(contract id, [(game cue, cue played instead)])]}: each new
+    map's "voices_after", a "like" map's before its own."""
+    maps = getattr(data, "map_voices_after", {})
+    if not maps:
+        return {}
+    lib = getattr(data, "sound_library", None)
+    if lib is None:
+        from .. import sounds
+        lib = sounds._library(data)
+    new_cues = {b: {k: v[0] for k, v in cues.items()} for b, cues in getattr(data, "sound_new", {}).items()}
+    out = {m: [(c, map_voice_pairs(f"{where} (after {c})", v, lib, new_cues)) for c, v in stages]
+           for m, (where, stages) in maps.items()}
+    for child, parent in _text_parents(data).items():
+        if parent in maps:
+            out[child] = out[parent] + (out[child] if child in maps else [])
+    return out
+
+
 def _map_cue_subtitles(data, result):
     """0.477: a cue a map's "voices" plays instead shows its own subtitle
     there: the game shows vo.<the cue asked for> (Gaza's Fiona saying her own
@@ -402,7 +421,11 @@ def _write_map_cues(data, result):
     while it's loaded (Foundry_MapCues; forgotten on the next level load;
     without Foundry Console the game's own)."""
     from .. import missions
-    for m, (where, pairs) in sorted(_map_cue_pairs(data).items()):
+    base, stages = _map_cue_pairs(data), _map_cue_stages(data)
+    texts = {k.lower(): v for k, v in game_strings(data).items()} if stages else {}
+    for m in sorted(set(base) | set(stages)):
+        where, pairs = base.get(m) or (f"maps/{m}.json", [])
+        later = stages.get(m, [])
         master = data.find_added(name_hash(m), SCRIPT)
         if master is None:
             raise ValueError(f"{where}: no master script for its \"voices\"")
@@ -414,13 +437,28 @@ def _write_map_cues(data, result):
         at = text.index("\n", at) + 1
         nl = "\r\n" if "\r\n" in text else "\n"
         calls = []
-        for i in range(0, len(pairs), CUES_PER_CALL):
-            chunk = " ".join(f"{name_hash(a):08x}:{name_hash(b):08x}" for a, b in pairs[i:i + CUES_PER_CALL])
-            calls.append(f"Foundry_MapCues({missions._lua(chunk)}){nl}")
+
+        def swap(some):
+            for i in range(0, len(some), CUES_PER_CALL):
+                chunk = " ".join(f"{name_hash(a):08x}:{name_hash(b):08x}" for a, b in some[i:i + CUES_PER_CALL])
+                calls.append(f"Foundry_MapCues({missions._lua(chunk)}){nl}")
+
+        swap(pairs)
+        shown = {a.lower(): b for a, b in pairs}
+        for c, some in later:                    # 0.623: over the ones before, as the map loads
+            calls.append(f"if Utility_ReadNumberFromScribbleMemory('foundry_done_{c}') then{nl}")
+            swap(some)
+            calls.append(f"end{nl}")
+            result.changes.append(f"{where}: {len(some)} more of its own cues after {c}")
+            wrong = [a for a, b in some if texts.get(f"vo.{b}".lower())
+                     and texts[f"vo.{b}".lower()] != texts.get(f"vo.{shown.get(a.lower(), a)}".lower())]
+            if wrong:
+                result.warnings.append(f"{where}: \"voices_after\" {c}: {len(wrong)} cue(s) with a subtitle of their own "
+                                       f"({', '.join(wrong[:3])}): the one of the voice before it still shows")
         # 0.546: the cues' names, for the plugin's log ("aso.541336aso played as
         # aso.gz541336aso"); a plugin without Foundry_MapCueNames logs hashes
         names = {}
-        for a, b in pairs:
+        for a, b in pairs + [p for _, some in later for p in some]:
             names.setdefault(name_hash(a), a)
             names.setdefault(name_hash(b), b)
         rows = [f"{h:08x}={n}" for h, n in sorted(names.items())]

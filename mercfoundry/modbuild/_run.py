@@ -57,11 +57,41 @@ from .effects import (_apply_effects, _apply_game_squads, _apply_sounds)
 from .game import (_apply_configs, _apply_factions)
 
 
+def _check_stages(data, folder, result):
+    """0.623: the contracts that side contracts, HQ lines, voices, prices and
+    loading pictures wait for ("after", "until", "price_after") are the mod's:
+    a mistyped one would never come."""
+    named = []
+    for f in sorted((folder / "challenges").glob("*.json")):
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        named += [(f"challenges/{f.name}", doc[k]) for k in ("after", "until") if doc.get(k)]
+    for f in sorted((folder / "maps").glob("*.json")):
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            continue
+        where = f"maps/{f.name}"
+        for i in (doc.get("interiors") or {}).values():
+            named += [(f"{where}: \"stages\"", s["after"]) for s in i.get("stages") or []]
+        named += [(f"{where}: \"voices_after\"", s["after"]) for s in doc.get("voices_after") or []]
+        shop = doc.get("shop") or {}
+        for p in [shop.get("price_after")] + [i.get("price_after") for i in shop.get("items") or []]:
+            named += [(f"{where}: \"price_after\"", c) for c in p or {}]
+    for d in sorted((folder / "loading").glob("*/*after_*")):
+        if d.is_dir():
+            named.append((f"loading/{d.parent.name}/{d.name}", d.name.lower().split("after_", 1)[1]))
+    if not named:
+        return
+    have = {f.stem.lower() for f in (folder / "missions").glob("*.json")}
+    for where, c in dict.fromkeys((w, str(c)) for w, c in named):
+        if c.lower() not in have:
+            result.warnings.append(f"{where}: the mod has no contract {c!r} (missions/{c}.json): it's never done")
+
+
 STEPS = (_apply_text, _apply_deck, _apply_scripts, _apply_objects, _apply_encounters, _apply_missions,
          _apply_textures, _apply_loading, _apply_models, _apply_collision_flags, _apply_layout, _apply_game_squads,
          _apply_animations, _apply_animtables, _apply_bone_moves, _apply_maps, _apply_terrain, _apply_sounds, _apply_effects, _apply_sky,
          _trim_map_skies, _map_texture_total,
-         _apply_factions, _apply_configs)
+         _apply_factions, _apply_configs, _check_stages)
 
 def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
     """Build one mod folder, or several in load order (later ones win where

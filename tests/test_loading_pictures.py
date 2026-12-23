@@ -45,6 +45,25 @@ class LoadingPictureTests(unittest.TestCase):
         modbuild.build(self.mod, self.data, self.out)
         self.assertFalse((self.out / "DATAxbox/foundry/loading.txt").exists())
 
+    def test_stages(self):
+        # 0.623: <n>_after_<contract>/: in place of the others once it's done
+        self.picture("sw/one.png")
+        self.picture("sw/1_after_sw_allies21/one.png")
+        self.picture("sw/2_after_sw_allies23/one.png")
+        result = modbuild.build(self.mod, self.data, self.out)
+        self.assertIn("loading pictures: 1 of sw's own, 1 in 1_after_sw_allies21, 1 in 2_after_sw_allies23", result.changes)
+        self.assertEqual((self.out / "DATAxbox/foundry/loading.txt").read_text(),
+                         "sw load_sw_one\nsw load_sw_1_one 1 sw_allies21\nsw load_sw_2_one 2 sw_allies23\n")
+        self.assertTrue(any("no contract 'sw_allies21'" in w for w in result.warnings))
+        self.picture("sw/after_sw_allies24/one.png")            # a second stage 1
+        with self.assertRaisesRegex(ValueError, "both stage 1"):
+            modbuild.build(self.mod, self.data, self.out)
+
+    def test_a_wrong_folder(self):
+        self.picture("sw/later/one.png")
+        with self.assertRaisesRegex(ValueError, "stage's folder"):
+            modbuild.build(self.mod, self.data, self.out)
+
     def test_mistakes(self):
         for path, size, says in (("one.png", 512, "folder named after its map"), ("nowhere/one.png", 512, "no map of that name"),
                                  ("sw/one.png", 256, "512x512"), ("sw/a-b.png", 512, "letters, digits"),

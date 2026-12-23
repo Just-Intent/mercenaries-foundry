@@ -40,6 +40,7 @@ class ChallengeTests(unittest.TestCase):
         for cb in ("Reinit", "QuestionBox", "Start", "End", "WaitForReinitOpportunity", "SetupAiInNamedVehicle",
                    "Show", "Hide", "OnStarterSpent", "OnStarterBroken"):
             self.assertIn(f"function foundry_ch_newmap_coast_road_run_{cb}(", q)
+        self.assertNotIn("foundry_ChallengesOpen", q)    # no "after" or "until": as retail's
         self.assertNotIn("iLevel =", q)                  # no levels: no level in the title
         s = challenges.challenge_script(c)
         self.assertEqual(luacheck.check(s), [])
@@ -119,6 +120,29 @@ class ChallengeTests(unittest.TestCase):
                 challenges.parse("challenges/x.json", "x", dict(RACE, **bad), {"newmap"})
         with self.assertRaises(ValueError):
             challenges.parse("challenges/X.json", "Bad-Name", RACE, {"newmap"})
+
+    def test_after_and_until(self):
+        # 0.623: on offer from the free roam after a contract, or until one
+        from mercfoundry.luarun import Interpreter, LuaTable
+        made = [challenges.parse("w", i, dict(RACE, **k), {"newmap"}) for i, k in
+                (("always", {}), ("later", {"after": "SW_allies21"}), ("early", {"until": "sw_allies21"}),
+                 ("between", {"after": "sw_allies21", "until": "sw_allies22"}))]
+        q = challenges.quadrant_script("newmap", made)
+        self.assertEqual(luacheck.check(q), [])
+        for done, want in ((set(), ["always", "early"]), ({"sw_allies21"}, ["always", "later", "between"]),
+                           ({"sw_allies21", "sw_allies22"}, ["always", "later"])):
+            it, got = Interpreter(), []
+            it.globals.update({
+                "Utility_ReadNumberFromScribbleMemory": lambda k, *_: (1.0 if k[13:] in done else None,),
+                "Event_RelativeTimer": lambda *_: (),
+                "challenge_Recycler_Init": lambda t, *_: (got.append(t.get("sChallengeScriptName")[17:]), ())[1]})
+            it.run(q, "q")
+            it.call("challenge_SetupEvents", "newmap", 1.0)
+            self.assertEqual(got, want)
+            self.assertEqual(it.globals["g_tChallengeInstances"].getn(), len(want))
+        for bad in ({"after": 3}, {"until": "a b"}, {"after": "sw_x1", "until": "sw_x1"}):
+            with self.assertRaises(ValueError):
+                challenges.parse("w", "x", dict(RACE, **bad), {"newmap"})
 
     def test_a_start_with_another_starter_gone(self):
         # 0.619: the framework's own order, in short: a start hides every one, and

@@ -98,6 +98,19 @@ def is_open(where, doc):
     return (rule, mood)
 
 
+def price_after(where, spec):
+    """"price_after" (0.623), on the shop or an item: {<contract id>: factor},
+    in story order: what prices are times once that contract is done. The last
+    one done counts; the shop's and the item's are multiplied."""
+    if spec is None:
+        return []
+    if not isinstance(spec, dict) or not all(
+            re.fullmatch(r"[A-Za-z0-9_]+", str(k)) and isinstance(v, (int, float)) and not isinstance(v, bool)
+            and 0 <= v <= 10 for k, v in spec.items()):
+        raise ValueError(f"{where}: \"price_after\" is {{<contract id>: what the price is times then, 0 to 10}}")
+    return [(str(k).lower(), float(v)) for k, v in spec.items()]
+
+
 def items(where, map_name, doc):
     """maps json "shop" as a list of items (dicts with their generated names),
     checked as far as the json alone can be; [] when there's no shop."""
@@ -107,6 +120,7 @@ def items(where, map_name, doc):
     if not isinstance(shop, dict) or not isinstance(shop.get("items"), list):
         raise ValueError(f"{where}: \"shop\" is {{\"items\": [...]}}")
     m = map_name.lower()
+    whole = price_after(f"{where}: \"shop\"", shop.get("price_after"))
     out, seen = [], set()
     for n, it in enumerate(shop["items"], 1):
         w = f"{where}: \"shop\" item {n}"
@@ -153,6 +167,7 @@ def items(where, map_name, doc):
             "weapon": f"template_support_{key}", "ammo": f"template_sam_{key}",
             "text": f"support.{m}.{iid.lower()}", "shop_text": f"shop.{m}.{iid.lower()}",
             "where": w,
+            "price_after": [r for r in (whole, price_after(w, it.get("price_after"))) if r],
         })
     return out
 
@@ -282,6 +297,19 @@ def lua(prefix, map_name, shop_items, open_here=False):
                       f"elseif Foundry_MapShopLock then Foundry_MapShopLock() end\n")
             opener = f"function {prefix}ShopOpenRule()\n{opener}end\n"
     names = ", ".join(_lua_str(w) for w, _ in rows)
+    # 0.623: "price_after": what each item costs as the contracts stand
+    priced = [it for it in shop_items if it.get("price_after")]
+    prices, look = "", ""
+    if priced:
+        look = f"{prefix}ShopPrices()\n"
+        prices = (f"function {prefix}ShopDone(id) return Utility_ReadNumberFromScribbleMemory('foundry_done_' .. id) end\n"
+                  f"function {prefix}ShopPrices()\nif not Foundry_ShopPrice then return end\nlocal f, g\n")
+        for it in priced:
+            for v, rule in zip("fg", it["price_after"]):
+                prices += f"{v} = 1\n" + "".join(f"if {prefix}ShopDone({_lua_str(c)}) then {v} = {x:g} end\n" for c, x in rule)
+            prices += (f"Foundry_ShopPrice({_lua_str(it['weapon'])}, {_lua_str(it['ammo'])}, "
+                       f"{'f * g' if len(it['price_after']) > 1 else 'f'})\n")
+        prices += "end\n"
     checks = "".join(f"if {c} then {prefix}ShopUnlock({_lua_str(w)}) end\n" for w, c in rows)
     # 0.331: what this save unlocked before, back in the list at once (the
     # first look is 2 s in, and a trip's store looked empty until then)
@@ -317,9 +345,9 @@ def lua(prefix, map_name, shop_items, open_here=False):
             f"Utility_WriteNumberToScribbleMemory('foundry_shop_' .. t, 1)\n"
             f"if Foundry_Log then Foundry_Log('shop: unlocked ' .. t) end\n"
             f"end\n"
-            + (opener if opener.startswith("function") else "") +
+            + (opener if opener.startswith("function") else "") + prices +
             f"function {prefix}Shop()\n"
-            f"if Foundry_MapShop then Foundry_MapShop({names}) end\n"
+            f"if Foundry_MapShop then Foundry_MapShop({names}) end\n" + look
             + (f"{prefix}ShopOpenRule()\n" if opener.startswith("function") else opener) +
             f"if Foundry_ShopRestore then\n{restores}end\n" +
             # first look 2 s in: run now, before the save's list is read back,
@@ -332,7 +360,8 @@ def lua(prefix, map_name, shop_items, open_here=False):
             # a new map's never unlocked anything in a minute's visit)
             f"function {prefix}ShopUnlocks()\n"
             f"Event_RelativeTimer('{prefix}ShopUnlocks', 'b', 5.0)\n"
-            + (f"{prefix}ShopOpenRule()\n" if opener.startswith("function") else "") +
+            + (f"{prefix}ShopOpenRule()\n" if opener.startswith("function") else "")
+            + look +
             # a contract's return to an HQ under way (foundry_contracts'
             # bFoundryReturning): its unlocks and their notices after the
             # arrival, at most 30 s later (0.336)

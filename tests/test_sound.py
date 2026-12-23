@@ -757,6 +757,33 @@ class MapVoicesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "as <bank>.<cue>"):
             modbuild.map_voice_pairs("m", {"aso.541403aso": "gz"}, _Lib(), self.NEW)
 
+    def test_more_after_a_contract(self):
+        # 0.623: "voices_after": over the map's own from the load after the contract
+        from types import SimpleNamespace
+        from unittest import mock
+        from mercfoundry import script
+        from mercfoundry.hashing import name_hash
+        from mercfoundry.modbuild import text as T
+        made = {}
+        data = SimpleNamespace(
+            map_voices={"m": ("maps/m.json", {"aso.541403aso": "aso.gz541403aso"})},
+            map_voices_after={"m": ("maps/m.json", [("sw_a1", {"aso.541403aso": "aso.other"})])},
+            sound_library=_Lib(), sound_new={"aso": {k: (v,) for k, v in self.NEW["aso"].items()}},
+            new_maps={"m"}, map_likes={},
+            find_added=lambda *_: script.encode(script.new("m", "function ScriptInit()\nend\n")),
+            replace_added=lambda k, t, body: made.__setitem__(k, script.decode(body).source))
+        result = SimpleNamespace(changes=[], warnings=[])
+        with mock.patch.object(T, "game_strings", lambda d: {"vo.aso.other": "Later"}):
+            T._write_map_cues(data, result)
+        src = made[name_hash("m")]
+        first = f"Foundry_MapCues('{name_hash('aso.541403aso'):08x}:{name_hash('aso.gz541403aso'):08x}')"
+        then = f"Foundry_MapCues('{name_hash('aso.541403aso'):08x}:{name_hash('aso.other'):08x}')"
+        gate = "if Utility_ReadNumberFromScribbleMemory('foundry_done_sw_a1') then"
+        self.assertLess(src.index(first), src.index(gate))
+        self.assertLess(src.index(gate), src.index(then))
+        self.assertIn("=aso.other", src)
+        self.assertTrue(any("subtitle of their own" in w for w in result.warnings))
+
     def test_subtitles_follow_and_like_maps_inherit(self):
         # 0.477: vo.<game cue> shows the map's cue's text there; a "like" map
         # (and a contract's play map) plays its other's voices too

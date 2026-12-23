@@ -393,6 +393,19 @@ def side_contracts(scripts, new_map):
 
 
 def side_contract_starts(scripts, new_map):
+    """side_contract_starts_at with no contract done, then (0.623) with each
+    contract done that a side contract waits for ("after")."""
+    import re
+    src = scripts.get(name_hash(f"{new_map}_challenge")) or ""
+    problems, report = [], []
+    for done in [None] + sorted(set(re.findall(r"sFoundryAfter = '([^']+)'", src))):
+        p, r = side_contract_starts_at(scripts, new_map, done)
+        problems += p
+        report += [x + (f" after {done}" if done else "") for x in r]
+    return problems, report
+
+
+def side_contract_starts_at(scripts, new_map, done=None):
     """0.619: each side contract accepted through retail's own framework
     (challenge, util_misc and the map's <map>_challenge), once with every
     starter there and once with another contract's gone: Actor_GetType raises
@@ -404,6 +417,8 @@ def side_contract_starts(scripts, new_map):
     if src is None or name_hash("challenge") not in scripts or name_hash("util_misc") not in scripts:
         return [], []
     g = Game(scripts)
+    if done:
+        g.scribble[f"foundry_done_{done}"] = "%f" % 1
     g.lua = Interpreter()
     g._install(g.lua)
     there, ran, waiting = {"player0"}, [], []

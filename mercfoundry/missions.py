@@ -10958,6 +10958,33 @@ def _deck_greetings(w, spec):
     return out
 
 
+def _hq_stages(w, spec):
+    """An interior's "stages" (0.623): [{"after": <contract id>, "greetings"?,
+    "idle"?, "nags"?}]: lines in place of the interior's own once that
+    contract is done. Later ones win; what a stage leaves out stays."""
+    if spec is None:
+        return []
+    if not isinstance(spec, list):
+        raise ValueError(f"{w}: \"stages\" is [{{\"after\": <contract id>, \"greetings\"?, \"idle\"?, \"nags\"?}}, ...]")
+    out = []
+    for n, s in enumerate(spec, 1):
+        at = f"{w}: stage {n}"
+        if not isinstance(s, dict) or not isinstance(s.get("after"), str) or not re.fullmatch(r"[A-Za-z0-9_]+", s["after"]):
+            raise ValueError(f"{at}: \"after\" is a contract's id (sw_allies21)")
+        extra = set(s) - {"after", "greetings", "idle", "nags", "note"}
+        if extra or not set(s) & {"greetings", "idle", "nags"}:
+            raise ValueError(f"{at}: give \"greetings\", \"idle\" or \"nags\""
+                             + (f", not {', '.join(sorted(extra))}" if extra else ""))
+        moods = s.get("greetings") or {}
+        if not isinstance(moods, dict) or set(moods) - {"friendly", "neutral", "unfriendly"}:
+            raise ValueError(f"{at}: \"greetings\" is {{\"friendly\": [line], \"neutral\": [...], \"unfriendly\": [...]}}")
+        out.append({"after": s["after"].lower(),
+                    "greetings": {m: _lines(f"{at} greetings {m}", v) for m, v in sorted(moods.items())},
+                    "idle": _lines(f"{at} idle", s["idle"]) if s.get("idle") else None,
+                    "nags": _lines(f"{at} nags", s["nags"]) if s.get("nags") is not None else None})
+    return out
+
+
 def interiors(where, map_name, doc):
     """maps/<name>.json "interiors" checked: {faction: {guard: {template?,
     position, heading?, name?, prompt?, side?, marker?}, room: {position,
@@ -11088,7 +11115,7 @@ def interiors(where, map_name, doc):
                   "greetings": {m: _lines(f"{w} greetings {m}", moods[m]) for m in ("friendly", "neutral", "unfriendly")
                                 if moods.get(m)},
                   "deck_greetings": deck_greetings,
-                  "nags":_lines(f"{w} nags", i.get("nags")),
+                  "nags":_lines(f"{w} nags", i.get("nags")), "stages": _hq_stages(w, i.get("stages")),
                   "ambience": str(ambience) if ambience else None, "hide_hud": i.get("hide_hud", True) is not False,
                   "atmosphere": str(atmosphere) if atmosphere else None,
                   "poses": {str(a): c for a, c in poses.items()},
@@ -11379,7 +11406,7 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
             " starter = %s, acceptprompt = %s, bribe = %s, bribecost = %s,%s cx = %.2f, cy = %.2f, cz = %.2f,\n"
             " amb = %s, atmos = %s, hidehud = %s, banter = { %s }, moods = %s, respawn = %s, gsafe = %s, gfights = %s, park = %s,\n"
             " chair = %s,\n follow = %s,\n poses = { %s },\n"
-            " greeting = %s,\n gmood = { %s },\n gdeck = { %s },\n nags = %s,\n idle = %s },"
+            " greeting = %s,\n gmood = { %s },\n gdeck = { %s },\n nags = %s,\n idle = %s,\n stages = { %s } },"
             % (f, _lua(i["guard"]), _lua_str(i["prompt"]), _lua_str(i["name"]), _lua(i["side"]),
                ("'ring'" if f in flagged else "'hq'") if i["marker"] == "hq" else "false",
                _lua(f"TARGET_TYPE_HQ_{f.upper()}"), _lua(f"hq{f}"), *i["room"], player_yaw(i["rheading"]),
@@ -11407,7 +11434,10 @@ def interiors_lua(prefix, inside, flagged=(), park_models=None):
                ", ".join(f"{m} = {lines}" for m, lines in (i.get("greetings") or {}).items()),
                ", ".join(f"{{ card = {_lua(k)}, lines = {lines} }}" for k, lines in i.get("deck_greetings") or []),
                i.get("nags") or "{ }",
-               i["idle"]))
+               i["idle"],
+               ",\n ".join("{ after = %s, gmood = { %s }, idle = %s, nags = %s }" % (
+                   _lua(s["after"]), ", ".join(f"{m} = {lines}" for m, lines in s["greetings"].items()),
+                   s["idle"] or "nil", s["nags"] or "nil") for s in i.get("stages") or [])))
     return HQ_FINISHED_LUA + f"""-- HQ interiors (Mercenaries Foundry: maps json "interiors"), played as
 -- retail's HQs: bouncer, briefing and briefing_utilities
 -- util_objectives' helpers call util_misc's util_SetDefault; on SW global
@@ -12162,8 +12192,20 @@ if Foundry_Log then Foundry_Log('hq mode: HUD hidden by Cinematic_SignalStart ' 
 end
 end
 end
+-- 0.623: "stages": the lines of the last one whose contract is done
+function {P}HqStage(h)
+for i, s in ipairs(h.stages or {{}}) do
+if Utility_ReadNumberFromScribbleMemory('foundry_done_' .. s.after) then
+for m, lines in pairs(s.gmood) do h.gmood[m] = lines end
+if s.idle then h.idle = s.idle end
+if s.nags then h.nags = s.nags end
+{P}HqTrace('stage ' .. i .. ' (after ' .. s.after .. ')')
+end
+end
+end
 function {P}HqLit()
 local h = {P}Hq[{P}HqIn]
+{P}HqStage(h)
 Cinematic_FadeIn(0.5)
 {P}HqDump('entered')
 {P}HqDumpN = 0

@@ -76,7 +76,10 @@ def _apply_loading(data, folder, result):
     """loading/<map>/*.png (0.620): the pictures shown while that map loads, in
     place of the game's ls01..ls83, and while a save made on it does. Each is
     a streamed texture of its own, load_<map>_<file name>, made as the game's
-    are (512 x 512, DXT1, no smaller sizes), and listed for the port."""
+    are (512 x 512, DXT1, no smaller sizes), and listed for the port.
+    0.623: loading/<map>/<n>_after_<contract id>/*.png (or after_<id>/ when
+    there's one): these in place of the map's others once that contract is done
+    in the save being loaded, the highest n first."""
     root = folder / "loading"
     if not root.is_dir():
         return
@@ -87,22 +90,38 @@ def _apply_loading(data, folder, result):
     lines = data.files.get(LOADING_FILE, b"").decode("ascii").splitlines()
     taken = {r.key for _, r in data.records(texture.TEXTURE)}
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        files = sorted(d.glob("*.png"))
+        files = [(f, 0, "") for f in sorted(d.glob("*.png"))]
+        stages = {}
+        for sub in sorted(p for p in d.iterdir() if p.is_dir()):
+            if not any(sub.glob("*.png")):
+                continue
+            hit = re.fullmatch(r"(?:([1-9][0-9]?)_)?after_([a-z0-9_]{1,39})", sub.name.lower())
+            if not hit:
+                raise ValueError(f"loading/{d.name}/{sub.name}: a stage's folder is <n>_after_<contract id> (1_after_sw_allies21)")
+            n = int(hit[1] or 1)
+            if n in stages:
+                raise ValueError(f"loading/{d.name}: {stages[n]} and {sub.name} are both stage {n}: number them in story "
+                                 f"order (1_after_..., 2_after_...)")
+            stages[n] = sub.name
+            files += [(f, n, hit[2]) for f in sorted(sub.glob("*.png"))]
         if not files:
             continue
         m = d.name.lower()
         if m not in maps:
             raise ValueError(f"loading/{d.name}: no map of that name ({', '.join(sorted(maps))})")
-        for f in files:
-            where = f"loading/{d.name}/{f.name}"
-            name = f"load_{m}_{f.stem.lower()}"
+        for f, stage, after in files:
+            where = f"loading/{f.relative_to(root).as_posix()}"
+            lead = f"load_{m}_{stage}_" if stage else f"load_{m}_"
+            name = lead + f.stem.lower()
             if not re.fullmatch(r"[a-z0-9_]{1,39}", name):
-                raise ValueError(f"{where}: name it with letters, digits and _, {39 - len(f'load_{m}_')} at most")
+                raise ValueError(f"{where}: name it with letters, digits and _, {39 - len(lead)} at most")
             w, h, rgba = png.decode(f.read_bytes())
             if (w, h) != (512, 512):
                 raise ValueError(f"{where}: it's {w}x{h}; a loading picture is 512x512 (the game stretches it to the screen)")
             key = name_hash(name)
             line = f"{m} {name}"
+            if stage:
+                line += f" {stage} {after}"
             if key in taken or line in lines:
                 raise ValueError(f"{where}: there's a texture named {name} already")
             taken.add(key)
@@ -110,7 +129,8 @@ def _apply_loading(data, folder, result):
             blank = texture.Texture(name, w, h, 1, texture.DXT1, info, b"", 1, ())
             data.new("streamed.dsk", key, texture.TEXTURE, texture.encode(texture.replace_image(blank, w, h, rgba)))
             lines.append(line)
-        result.changes.append(f"loading pictures: {len(files)} of {m}'s own")
+        result.changes.append(f"loading pictures: {sum(not s for _, s, _ in files)} of {m}'s own"
+                              + "".join(f", {sum(s == n for _, s, _ in files)} in {stages[n]}" for n in sorted(stages)))
         if len(lines) > 1024:
             raise ValueError("loading/: more than 1,024 loading pictures")
     if lines:

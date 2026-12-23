@@ -192,6 +192,23 @@ can say who speaks and how:
   the actor (RS_AFLG_NOHEAD, as retail's briefing). The build adds the clips
   to the map's load list.
 
+### Lines by contract (0.623)
+
+`"stages"`: other lines once a contract is done:
+
+```json
+"stages": [
+ {"after": "sw_allies21", "greetings": {"friendly": ["..."]}, "idle": ["..."], "nags": ["..."]},
+ {"after": "sw_allies23", "idle": ["..."]}
+]
+```
+
+In story order. Each stage whose contract is done replaces what it names (a
+mood's greeting, the idle lines, the nags); the rest stays as it was. The
+first visit's `"greeting"` and `"deck_greetings"` are the interior's own. The
+lines take the same keys as other lines. The editor keeps `"stages"` but only
+edits it as JSON.
+
 ### A greeting that remarks on the Deck (0.469)
 
 `"deck_greetings"`: lines for a verified Deck card, played once instead of
