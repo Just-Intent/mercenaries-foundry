@@ -1019,6 +1019,36 @@ changing the game's anywhere else (these are files, not editor tools yet):
   maps keep the game's. The log says "map fog set ..." on load and "map fog
   back to what the game had" on leaving, and every 5 s the port logs "fog: the
   game's values ...; drawn: N draws with fog on, M off (last on: colour ...)".
+- **Day and night** (0.621, Foundry Console and a 0.621 port): a map's
+  `sky/<map>.json` with a `"cycle"`, on a map of the mod's own:
+
+      "cycle": {"day_minutes": 48, "start": 9,
+                "hours": {"5": "dawn", "6.5": "day",
+                          "17.5": {"preset": "dusk", "fade": 1.5, "night": 0.4, "people": 0.6},
+                          "19.5": {"preset": "night", "night": 1, "people": 0.2, "vehicles": 0.1,
+                                   "fog": {"colour": [12, 14, 20], "start": 100, "end": 700}}}},
+      "decline": {"light_day": 0.8, "light_night": 0.7, "grey": 0.6, "people": 0.4, "vehicles": 0.3,
+                  "fog": {"colour": [120, 115, 105], "start": 150, "end": 900}}
+
+  An hour names one of the map's atmosphere presets (its own, in
+  `"presets"`, or the game's): from then the sky goes over to it, in `"fade"`
+  hours (1), and stays until the next. Everything a preset has is mixed, sky
+  textures cross-faded. `"night"` (0) is how much of a night it is,
+  `"people"` and `"vehicles"` (1) scale the traffic zones, `"fog"` is the world
+  fog's (without it the map's `"fog"`, darker by `"night"`), `"sun"`
+  `{"bearing": degrees, "height": degrees}` where it stands (every hour has
+  one, or none: the map's stays; a low sun disagrees with the shade baked in
+  the ground, which doesn't move). `"decline"` is what
+  `Foundry_SetDecline(1)` does to any hour: the light times `"light_day"` or
+  `"light_night"`, colours `"grey"` of the way to grey, crowds scaled, and its
+  fog (its colour by day, its range at any hour).
+  The clock runs through contracts. It stops in the pause menu, the PDA, a
+  cutscene (`Cinematic_SignalStart` to `SignalEnd`) and while another preset
+  is on (an HQ's room, a weather zone), which is drawn as ever. The hour, the
+  day and the decline are in the save; another map has its own sky, and the
+  clock waits. Scripts: `Foundry_Hour`, `Foundry_SetHour`, `Foundry_HoldHour`,
+  `Foundry_SetDecline`, `Foundry_CrowdScale` (OVERLAY.md). The log has a line
+  each hour. The editor's Sky panel edits the presets and keeps both blocks.
 - **Civilian deaths and moods** (0.483): `maps/<name>.json`
   `"civilian_deaths": {"allies": 0, "mafia": 0}`: a civilian the player kills
   changes those factions' moods by the game's amount times this (0: none, 1:

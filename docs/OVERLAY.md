@@ -136,6 +136,26 @@ Script commands it adds, for the Lua box or any script:
   gives how many since: "civ", "allies", "china", "mafia", "sk", "nk", or
   everyone's without one. One count for the level; a mission's
   `"result_lines"` starts it.
+- `Foundry_Hour()` (0.621): the hour (0 to under 24, with its fraction) and
+  the day, from 1; nothing on a map without a `"cycle"` (EDITOR.md, Day and
+  night). `Foundry_SetHour(hour)` goes forward to that hour (tomorrow's if
+  it has passed); the sky, fog, sun and crowds are that hour's at once, so
+  do it behind a fade. `Foundry_HoldHour(true)` stops the clock until
+  `Foundry_HoldHour(false)`; both are in the save, so a contract that holds
+  the hour lets it go however it ends. All return true, or false without a
+  cycle.
+- `Foundry_SetDecline(value, seconds)` (0.621): how far the map has got
+  worse, 0 to 1, there over that many seconds (at once without). What 1 looks
+  like is the sky file's `"decline"`. `Foundry_Decline()`: the value now and
+  the one it's going to. In the save.
+- `Foundry_CrowdScale(people, vehicles)` (0.621): how many people and
+  vehicles the traffic zones keep about, on any map: 1 as the zones have it,
+  0.5 half, 0 none, 2 at most. Times the hour's and the decline's own.
+  Those about now stay until they're out of sight. In the save: a map with
+  a cycle has it again on loading, another calls `Foundry_CrowdScale()`
+  without arguments, which reads it back; returns the two. A zone's own
+  density stays as it was set. (`Traffic_SetZoneDensity` is the metres of route each one gets: a
+  *higher* number is *emptier*.)
 - `Foundry_ResultLine(text, value)` (0.617): a row under the pay on the
   contract-complete screen, or the new value of the row with that text (4 at
   most, else false); `Foundry_ResultLine()` clears them. They're also cleared

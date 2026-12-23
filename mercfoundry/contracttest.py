@@ -312,6 +312,7 @@ class ContractGame(Game):
         self.going_back = set()     # 0.506: walked escort targets heading back (ESCORT_WALK)
         self.detected = set()       # 0.438: factions that have detected the player
         self.pulses = []            # one-moment events: (kind, args) used, alarm...
+        self.sky = {"hour": 9.0, "day": 1.0, "held": False, "decline": 0.0, "crowds": (1.0, 1.0)}     # 0.621
         self.result_rows = {}       # 0.617: Foundry_ResultLine's, text to value
         self.deaths = {}            # 0.617: Foundry_Deaths' answers by faction ("all" too), a test's to fill
         self.player_hits = []       # 0.493: actors the player hit, in order (Foundry_PlayerHit)
@@ -743,6 +744,16 @@ class ContractGame(Game):
             "Ai_EnableHornResponse": lambda a=None, on=True, *_: (rec("Ai_EnableHornResponse", _s(a), truthy(on)) or ())[:0],
             # 0.611: someone on foot kept to a node of his path
             "Foundry_PathNode": lambda a=None, p=None, n=1, *_: (rec("Foundry_PathNode", _s(a), _s(p), float(n or 1)), (p is not None,))[1],
+            # 0.621: the map's clock (it stands still here), its decline and its crowds
+            "Foundry_SkyCycle": lambda text=None, *_: (True,),
+            "Foundry_Hour": lambda *_: (G.sky["hour"], G.sky["day"]),
+            "Foundry_SetHour": lambda h=0.0, *_: (G.sky.update(day=G.sky["day"] + (float(h or 0) % 24 < G.sky["hour"]),
+                                                               hour=float(h or 0) % 24), (True,))[1],
+            "Foundry_HoldHour": lambda on=None, *_: (G.sky.update(held=truthy(on)), (True,))[1],
+            "Foundry_SetDecline": lambda v=0.0, *_: (G.sky.update(decline=min(1.0, max(0.0, float(v or 0)))), (True,))[1],
+            "Foundry_Decline": lambda *_: (G.sky["decline"], G.sky["decline"]),
+            "Foundry_CrowdScale": lambda *a: (a and G.sky.update(crowds=(float(a[0] or 0), float((a + (1.0,))[1] or 0))),
+                                              G.sky["crowds"])[1],
             "Foundry_Subtitle": lambda cue=None, secs=None, *_: (cue is not None and float(secs or 0) > 0,),
             "Foundry_HudHide": lambda on=1, *_: (True, "hidden" if on else "back"),
             "Foundry_AiLookAt": lambda a=None, tgt=None, *_: (((False, None, None, None, "the target is not an actor (a person or vehicle; a placed marker isn't one)") if (_s(tgt) or "").startswith(("foundry_watch_", "foundry_post_")) else (True, 8, 1, 1, _s(tgt)))),

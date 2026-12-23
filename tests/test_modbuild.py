@@ -694,6 +694,22 @@ class ModBuildTests(unittest.TestCase):
             self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None, "fog": bad}))
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "fog"):
                 modbuild.build(self.project, self.data, self.out)
+        # 0.621: "cycle": the map's day and night (Foundry_SkyCycle), its presets checked
+        self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None}))
+        sky = {"presets": {"noon": {"AmbientRGB": "90 90 90"}, "dark": {"AmbientRGB": "10 10 20"}},
+               "cycle": {"hours": {"6": "noon", "20": {"preset": "dark", "night": 1}}}, "decline": {"grey": 0.5}}
+        self.write("sky/island.json", json.dumps(sky))
+        result = modbuild.build(self.project, self.data, self.out)
+        master = script.decode(self.records("assets.dsk")[(name_hash("island"), SCRIPT)]).source
+        self.assertLess(master.index("function ScriptInit()"),
+                        master.index("Foundry_SkyCycle('m 48;s 9;h 6 1 noon 0 1 1 0 0 0 0 0 0 0 0 0;h 20 1 dark 1 "))
+        self.assertEqual(luacheck.check(master), [])
+        self.assertTrue(any("day and night, a day in 48 minutes" in c for c in result.changes))
+        sky["cycle"]["hours"]["20"] = "darkest"
+        self.write("sky/island.json", json.dumps(sky))
+        with self.assertRaisesRegex(ValueError, "no preset 'darkest'"):
+            modbuild.build(self.project, self.data, self.out)
+        (self.project / "sky/island.json").unlink()
         # 0.472: "ai": the AI scheduler's time a frame and the dead kept there
         self.write("maps/island.json", json.dumps({"from": "blank", "loads_like": None,
                                                    "ai": {"budget_ms": 12, "bodies": 40}}))

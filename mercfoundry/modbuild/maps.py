@@ -1125,6 +1125,7 @@ def _apply_maps(data, folder, result):
                     or name.lower() in getattr(data, "map_ai", {}) \
                     or name.lower() in getattr(data, "map_civilian_mood", {}) \
                     or name.lower() in getattr(data, "map_fog", {}) \
+                    or _has_cycle(folder, name) \
                     or mdoc.get("music") \
                     or name.lower() in getattr(data, "map_no_strike_duck", set()) \
                     or name.lower() in getattr(data, "map_no_ai_strike_duck", set()):
@@ -1235,6 +1236,69 @@ def _apply_sky(data, folder, result):
                 data.files[path] = text.encode("latin-1")
         if changes:
             result.changes.append(f"sky {f.stem}: " + "; ".join(changes))
+        _apply_cycle(data, f, doc, new, result)
+
+def _has_cycle(folder, name):
+    p = folder / "sky" / f"{name.lower()}.json"
+    return p.exists() and bool(json.loads(p.read_text(encoding="utf-8")).get("cycle"))
+
+def _apply_cycle(data, f, doc, texts, result):
+    """0.621: a map's day and night ("cycle") and its "decline": a call to
+    Foundry Console (Foundry_SkyCycle) as the map's own script starts."""
+    from .. import script, sky
+    c = sky.cycle(doc, f"sky/{f.name}")
+    if c is None:
+        return
+    have = sky.presets_of(texts)
+    for h in c["hours"]:
+        if h["preset"].lower() not in have:
+            raise ValueError(f"sky/{f.name}: cycle hour {h['at']:g}: the map has no preset {h['preset']!r} "
+                             f"(it has {', '.join(sorted(p['name'] for p in have.values()))})")
+    master = data.find_added(name_hash(f.stem), SCRIPT)
+    if master is None:
+        raise ValueError(f"sky/{f.name}: a \"cycle\" goes on a map of the mod's own (maps/{f.stem}.json)")
+    old = script.decode(master)
+    text = old.source
+    at = text.find("function ScriptInit()")
+    if at < 0:
+        raise ValueError(f"sky/{f.name}: the map's own script has no ScriptInit for \"cycle\"")
+    at = text.index("\n", at) + 1
+    nl = "\r\n" if "\r\n" in text else "\n"
+    call = f"if Foundry_SkyCycle then{nl}Foundry_SkyCycle('{sky.cycle_text(c)}'){nl}end{nl}"
+    data.replace_added(name_hash(f.stem), SCRIPT, script.encode(script.with_source(old, text[:at] + call + text[at:])))
+    data.cycle_skies = getattr(data, "cycle_skies", {})
+    data.cycle_skies[f.stem.lower()] = sorted({v.lower() for h in c["hours"] for k, v in have[h["preset"].lower()]["keys"]
+                                               if k.lower() == "skytexture"})
+    result.changes.append(f"sky {f.stem}: day and night, a day in {c['minutes']:g} minutes from {c['start']:g} o'clock: "
+                          + ", ".join(f"{h['at']:g} {h['preset']}" for h in c["hours"]) + ", with Foundry Console")
+    if not any(h["night"] for h in c["hours"]):
+        result.warnings.append(f"sky/{f.name}: no hour of the cycle has \"night\", so none is dark for the ground and "
+                               f"buildings (\"night\": 1 on the night's preset)")
+
+def _cycle_textures(data, result):
+    """The skies a cycle's presets show, in the map's load list: an hour's
+    comes in hours after the map loaded, so nothing else would have it there."""
+    from .. import encounters, texture
+    from ..missions import add_to_list
+    for name, skies in sorted(getattr(data, "cycle_skies", {}).items()):
+        key, LIST = name_hash(name), name_hash("list")
+        body = data.find_added(key, LIST)
+        if body is None:
+            continue
+        there = {r.key for _, r in data.records(texture.TEXTURE)} | {
+            k for recs in data.add.values() for k, kind, _ in recs if kind == texture.TEXTURE}
+        text = body.decode("latin-1")
+        have = {t.lower() for k, v in encounters.parse_list(text).items() if k.lower() == "texture" for t in v}
+        new = text
+        for t in skies:
+            if name_hash(t) not in there:
+                raise ValueError(f"sky/{name}.json: the cycle's presets show the sky {t!r}, which isn't a texture")
+            if t not in have:
+                new = add_to_list(new, "texture", t)
+        if new != text:
+            data.replace_added(key, LIST, new.encode("latin-1"))
+            result.changes.append(f"map {name}: loads the skies {', '.join(t for t in skies if t not in have)} for its "
+                                  f"day and night")
 
 def _sky_textures(texts):
     """The sky textures config files name (SkyTexture and FlatSkyTexture, in base skies and presets)."""
@@ -1252,6 +1316,7 @@ def _trim_map_skies(data, folder, result):
     lists do (blank's: skytexture_peru2 and skytexture_nwwinter, other
     levels' skies, 512 KB each); keep only the sky textures its own config
     names, base sky and presets, as the sky steps left it."""
+    _cycle_textures(data, result)
     from .. import encounters
     from ..missions import add_to_list
     for name in sorted(getattr(data, "like_skies", set())):

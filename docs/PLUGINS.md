@@ -81,7 +81,7 @@ Hooks run only on the game's main thread (calls from other threads run the origi
 
 ## Script commands
 
-`add_lua_command(ctx, "Foundry_Add", fn, userdata)` adds a global command to every script loaded afterwards; call it from `MercenariesPlugin_Init`. Up to 64 commands in all; names are letters, digits and `_`. It needs the hook wrappers (`port-hooks`), because commands are registered by a hook on `LuaScript_RegisterCommands`.
+`add_lua_command(ctx, "Foundry_Add", fn, userdata)` adds a global command to every script loaded afterwards; call it from `MercenariesPlugin_Init`. Up to 128 commands in all; names are letters, digits and `_`. It needs the hook wrappers (`port-hooks`), because commands are registered by a hook on `LuaScript_RegisterCommands`.
 
 The command is `int fn(void *userdata, uint32_t L)`, where `L` is the script's guest `lua_State`. Read arguments and push results with `call_guest` on the game's own Lua functions, and return the number of results:
 

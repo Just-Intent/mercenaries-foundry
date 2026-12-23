@@ -3194,6 +3194,20 @@ class RetailMechanicsTests(unittest.TestCase):
             with self.subTest(rows=rows, area=area), self.assertRaisesRegex(ValueError, "result|deaths_area"):
                 missions.objectives_script("sw_sk30", bad, lambda n: [], [], lambda z: [1.0, 2.0, 3.0])
 
+    def test_the_maps_clock(self):
+        """0.621: a contract's script sets and holds the hour, the decline and the crowds."""
+        scripts, world = build({"objectives": [{"type": "goto", "text": "Go", "zone": "lz"}]})
+        scripts[name_hash("sw_sk30")] += """
+        Foundry_SetHour(20); Foundry_SetHour(6); Foundry_HoldHour(true); Foundry_SetDecline(0.5, 60)
+        local h, d = Foundry_Hour()
+        local p, v = Foundry_CrowdScale(0.5, 0.25)
+        Foundry_Log("clock " .. h .. " " .. d .. " " .. Foundry_Decline() .. " " .. p .. " " .. v)
+        """
+        g = ct._new_game(scripts, world, retail(scripts))
+        ct.start(g, "sw_sk30", {})
+        self.assertTrue(any("clock 6" in n and "0.25" in n for n in g.notes), g.notes)
+        self.assertEqual((g.sky["day"], g.sky["held"], g.sky["decline"], g.sky["crowds"]), (2, True, 0.5, (0.5, 0.25)))
+
     def test_spawn_log_where_men_spawn_and_stay(self):
         """0.580 (Dry Season): "spawn_log" logs where each placed man of the
         listed squads first exists against his spot, then "check" s later

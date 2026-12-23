@@ -869,6 +869,10 @@ zones. A mod layer can add its own zone:
   ahead of the camera: 20 m ahead with a 25 m radius on foot, 30 m and 38 m
   in a vehicle (0x16A800). So routes need to pass in front of the player.
   Short routes right beside the player stay empty.
+- **Density is metres of route for each one** (0.621, the game's code: the
+  route's length over the density + 5), so a *higher* number is *emptier*;
+  `CivDensity` is the same for civilians on foot, without the 5. To thin a
+  whole map out, use `Foundry_CrowdScale` (OVERLAY.md).
 - **Density isn't a count.** With density 10, a 400 m loop on the test range
   filled up gradually: 7 soldiers, then 17 as the player looked around.
   Without any spawner, a zone spawns the game's civilians.

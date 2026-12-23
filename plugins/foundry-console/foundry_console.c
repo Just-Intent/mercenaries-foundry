@@ -4969,6 +4969,8 @@ static void shop_url_restore(void);
 static void mapcue_forget(void);
 static double any_captive_wait;
 static void fog_restore(void);      /* Foundry_MapFog's, below */
+static void sky_forget(void);       /* sky_cycle.h */
+static void sky_save(void);
 static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
 {
     (void)ud; (void)c;
@@ -5019,6 +5021,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
       host->write_guest(host->context, 0x87BE80u, &n, 4);   /* 0.493: the player's hits (Foundry_PlayerHit) */
       g_ownerless_n = 0; }
     { uint32_t z = 0; host->write_guest(host->context, 0x87B000u, &z, 4); }   /* every AI takes grudges again (Foundry_IgnoreAttacks) */
+    sky_forget();        /* 0.621: day and night, the decline, the crowds */
     fog_restore();       /* 0.500: the fog the game had (Foundry_MapFog) */
     maptemplate_count = maptemplate_used = 0;
     datapod_restore();
@@ -5408,6 +5411,18 @@ static int MERC_PLUGIN_CALL cmd_map_airstrike_reaction(void *ud, uint32_t L)
 static int fog_set;
 static float fog_was_start, fog_was_end;
 static uint32_t fog_was_colour;
+static double fog_map[5];       /* the map's: r g b, clear to, full at (sky_cycle.h goes by it) */
+static void fog_keep(void)      /* what the game had, before the first change */
+{
+    if (fog_set) return;
+    host->read_guest(host->context, FOG_START, &fog_was_start, 4);
+    host->read_guest(host->context, FOG_END, &fog_was_end, 4);
+    host->read_guest(host->context, FOG_COLOUR, &fog_was_colour, 4);
+    fog_set = 1;
+    for (int i = 0; i < 3; i++) fog_map[i] = (fog_was_colour >> (16 - 8 * i)) & 0xFFu;
+    fog_map[3] = fog_was_start;
+    fog_map[4] = fog_was_end;
+}
 static void fog_log(const char *what)
 {
     float s = 0, e = 0;
@@ -5435,12 +5450,7 @@ static int MERC_PLUGIN_CALL cmd_map_fog(void *ud, uint32_t L)
     uint32_t args[2] = {L, 1};
     MercGuestCall c;
     const int top = (int)lua_call(MF_FN_lua_gettop, 1, args);
-    if (!fog_set) {
-        host->read_guest(host->context, FOG_START, &fog_was_start, 4);
-        host->read_guest(host->context, FOG_END, &fog_was_end, 4);
-        host->read_guest(host->context, FOG_COLOUR, &fog_was_colour, 4);
-        fog_set = 1;
-    }
+    fog_keep();
     float s = 100000.f, e = 110000.f;
     uint32_t colour = fog_was_colour;
     if (top >= 5) {
@@ -5459,11 +5469,16 @@ static int MERC_PLUGIN_CALL cmd_map_fog(void *ud, uint32_t L)
     host->write_guest(host->context, FOG_START, &s, 4);
     host->write_guest(host->context, FOG_END, &e, 4);
     host->write_guest(host->context, FOG_COLOUR, &colour, 4);
+    for (int i = 0; i < 3; i++) fog_map[i] = (colour >> (16 - 8 * i)) & 0xFFu;
+    fog_map[3] = s;
+    fog_map[4] = e;
     fog_log(top >= 5 ? "set until the next level loads" : "pushed out of sight until the next level loads");
     args[1] = 1;
     lua_call(MF_FN_Lua_PushBool, 2, args);
     return 1;
 }
+
+#include "sky_cycle.h"   /* 0.621: day and night, the decline, the crowds */
 
 /* Foundry_OwnerlessZone(x, z, radius?, seconds?) (0.483): for that many
  * seconds (default 45) damage without an attacker (explosions) within radius
@@ -8866,6 +8881,7 @@ static void shop_poll(double dt)
 static void MERC_PLUGIN_CALL save_before(void *ud, MercHookContext *c)
 {
     (void)ud; (void)c;
+    sky_save();
     shop_saving = 1;
     shop_unhide(0);
     shop_open_put_back();
@@ -9200,6 +9216,13 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_ScriptValues", cmd_script_values, NULL) ||
         !h->add_lua_command(h->context, "Foundry_CentreWheels", cmd_centre_wheels, NULL) ||
         !h->add_lua_command(h->context, "Foundry_KeepUpright", cmd_keep_upright, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_SkyCycle", cmd_sky_cycle, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Hour", cmd_hour, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_SetHour", cmd_set_hour, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_HoldHour", cmd_hold_hour, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_SetDecline", cmd_set_decline, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Decline", cmd_decline, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_CrowdScale", cmd_crowd_scale, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Log", cmd_log, NULL))
         h->log(h->context, "script commands unavailable; Foundry_TrafficZone, Foundry_Range, Foundry_Sample, "
                            "Foundry_Label, Foundry_SetHandling and Foundry_MapText may not exist");
@@ -9221,6 +9244,11 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
     if (!h->hook_guest(h->context, MF_FN_Level_Load, level_load_before, NULL, NULL))
         h->log(h->context, "level load hook unavailable (run port-hooks); a map's own text (Foundry_MapText) "
                            "stays after leaving it");
+    if (!h->hook_guest(h->context, MF_FN_Atmosphere_Update, sky_before, NULL, NULL))
+        h->log(h->context, "sky hook unavailable (run port-hooks); a map's day and night (Foundry_SkyCycle) stands still");
+    if (!h->hook_guest(h->context, MF_FN_Lua_Cinematic_SignalStart, cinematic_start, NULL, NULL) ||
+        !h->hook_guest(h->context, MF_FN_Lua_Cinematic_SignalEnd, cinematic_end, NULL, NULL))
+        h->log(h->context, "cinematic hooks unavailable (run port-hooks); the clock runs through cutscenes");
     sampler_init();
     plugin->on_update = on_update;
     plugin->on_shutdown = on_shutdown;

@@ -287,6 +287,106 @@ def apply_seasons(text, changes, where="seasons"):
     return nl.join(lines) + nl
 
 
+def _number(value, low, high, where, what):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+        raise ValueError(f"{where}: {what} is a number from {low:g} to {high:g}, not {value!r}")
+    return float(value)
+
+
+def _cycle_fog(fog, where):
+    if not isinstance(fog, dict) or set(fog) != {"colour", "start", "end"} or not (
+            isinstance(fog["colour"], list) and len(fog["colour"]) == 3):
+        raise ValueError(f"{where}: \"fog\" is {{\"colour\": [r, g, b], \"start\": metres, \"end\": metres}}")
+    out = [_number(v, 0, 255, where, "a fog colour") for v in fog["colour"]]
+    out += [_number(fog[k], 0, 100000, where, f"fog \"{k}\"") for k in ("start", "end")]
+    if out[4] <= out[3]:
+        raise ValueError(f"{where}: fog \"end\" (full fog) is beyond \"start\" (clear up to it)")
+    return out
+
+
+HOUR_KEYS = ("preset", "fade", "night", "people", "vehicles", "fog", "sun")
+DECLINE_KEYS = ("light_day", "light_night", "grey", "people", "vehicles", "fog")
+
+
+def cycle(doc, where="sky"):
+    """A sky/<map>.json's "cycle" and "decline" (0.621), checked:
+    {"minutes", "start", "hours": [{"at", "preset", ...}] by time, "decline"},
+    or None without a "cycle".
+
+        "cycle": {"day_minutes": 48, "start": 9,
+                  "hours": {"5": "dawn", "19.5": {"preset": "night", "night": 1, "people": 0.2}}},
+        "decline": {"light_day": 0.75, "grey": 0.5}
+
+    An hour's change starts then and takes "fade" hours (1), and has to be
+    over before the next one's."""
+    if doc.get("cycle") is None:
+        if doc.get("decline") is not None:
+            raise ValueError(f"{where}: \"decline\" goes with a \"cycle\"")
+        return None
+    c = doc["cycle"]
+    if not isinstance(c, dict) or set(c) - {"day_minutes", "start", "hours"} or not isinstance(c.get("hours"), dict):
+        raise ValueError(f"{where}: \"cycle\" is {{\"day_minutes\": 48, \"start\": 9, \"hours\": {{\"5\": \"a preset\"}}}}")
+    hours = []
+    for at, entry in c["hours"].items():
+        w = f"{where}: cycle hour {at!r}"
+        try:
+            hour = float(at)
+        except ValueError:
+            hour = -1.0
+        if not 0 <= hour < 24:
+            raise ValueError(f"{w}: an hour is from 0 to under 24 (\"19.5\" is half past seven in the evening)")
+        entry = {"preset": entry} if isinstance(entry, str) else entry
+        if not isinstance(entry, dict) or set(entry) - set(HOUR_KEYS) or not isinstance(entry.get("preset"), str) \
+                or not NAME.match(entry["preset"]) or len(entry["preset"]) > 60:
+            raise ValueError(f"{w}: a preset's name, or {{\"preset\": its name}} with any of {', '.join(HOUR_KEYS[1:])}")
+        h = {"at": hour, "preset": entry["preset"], "fade": _number(entry.get("fade", 1), 0, 24, w, "\"fade\""),
+             "night": _number(entry.get("night", 0), 0, 1, w, "\"night\""),
+             "people": _number(entry.get("people", 1), 0, 2, w, "\"people\""),
+             "vehicles": _number(entry.get("vehicles", 1), 0, 2, w, "\"vehicles\""),
+             "fog": _cycle_fog(entry["fog"], w) if "fog" in entry else None, "sun": None}
+        if "sun" in entry:
+            sun = entry["sun"]
+            if not isinstance(sun, dict) or set(sun) != {"bearing", "height"}:
+                raise ValueError(f"{w}: \"sun\" is {{\"bearing\": degrees, \"height\": degrees above the horizon}}")
+            h["sun"] = [_number(sun["bearing"], 0, 360, w, "the sun's \"bearing\""),
+                        _number(sun["height"], 1, 90, w, "the sun's \"height\"")]
+        hours.append(h)
+    hours.sort(key=lambda h: h["at"])
+    if not 2 <= len(hours) <= 16 or len({h["at"] for h in hours}) != len(hours):
+        raise ValueError(f"{where}: a cycle has 2 to 16 hours, each once")
+    for h, after in zip(hours, hours[1:] + hours[:1]):
+        gap = (after["at"] - h["at"]) % 24
+        if h["fade"] > gap:
+            raise ValueError(f"{where}: cycle hour {h['at']:g}: its change takes {h['fade']:g} hours, but the next hour's "
+                             f"starts {gap:g} after it")
+    if len({h["sun"] is None for h in hours}) != 1:
+        raise ValueError(f"{where}: every hour of a cycle has a \"sun\", or none does (the map's stays)")
+    d = doc.get("decline")
+    if d is not None and (not isinstance(d, dict) or set(d) - set(DECLINE_KEYS)):
+        raise ValueError(f"{where}: \"decline\" has any of {', '.join(DECLINE_KEYS)}")
+    d = d or {}
+    w = f"{where}: decline"
+    decline = {k: _number(d.get(k, 0 if k == "grey" else 1), 0, top, w, f'"{k}"')
+               for k, top in (("light_day", 2), ("light_night", 2), ("grey", 1), ("people", 2), ("vehicles", 2))}
+    decline["fog"] = _cycle_fog(d["fog"], w) if "fog" in d else None
+    return {"minutes": _number(c.get("day_minutes", 48), 1, 1440, where, "\"day_minutes\""),
+            "start": _number(c.get("start", 9), 0, 23.999, where, "\"start\""), "hours": hours, "decline": decline}
+
+
+def cycle_text(c):
+    """A checked cycle as Foundry_SkyCycle's text (plugins/foundry-console/sky_cycle.h sky_parse)."""
+    def fog(f):
+        return "1 " + " ".join(f"{v:g}" for v in f) if f else "0 0 0 0 0 0"
+    out = [f"m {c['minutes']:g}", f"s {c['start']:g}"]
+    for h in c["hours"]:
+        sun = f"1 {h['sun'][0]:g} {h['sun'][1]:g}" if h["sun"] else "0 0 0"
+        out.append(f"h {h['at']:g} {h['fade']:g} {h['preset']} {h['night']:g} {h['people']:g} {h['vehicles']:g} "
+                   f"{fog(h['fog'])} {sun}")
+    d = c["decline"]
+    out.append(f"d {d['light_day']:g} {d['light_night']:g} {d['grey']:g} {d['people']:g} {d['vehicles']:g} {fog(d['fog'])}")
+    return ";".join(out)
+
+
 def apply(texts, doc, where="sky"):
     """{file: text} with a sky/<map>.json applied: the base keys go in the
     first file (the config), preset changes where each preset is, and new

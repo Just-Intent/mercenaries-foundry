@@ -5,11 +5,11 @@
  },
  "counts": {
   "functions_in_analysis": 13982,
-  "named": 718,
+  "named": 719,
   "with_file": 1500,
   "file_direct": 224,
   "lua_commands": 360,
-  "manual": 185,
+  "manual": 186,
   "globals": 35,
   "structures": 10,
   "derived": 135
@@ -11516,6 +11516,17 @@
     997,
     998
    ]
+  },
+  {
+   "address": "0x0016E5B0",
+   "names": [
+    "Atmosphere_Update"
+   ],
+   "evidence": [
+    "retail code: every frame (0x16FC50) and once as a level loads (0x184890): mixes the current preset (0x3FF738 + 0xA8 * 0x3FF6D4) with the one before (0x402BB8) while a fade runs (0x3FF6D0 of 0x3FF6CC), then sets the sky, sun and ambient colours (0x30F2D0, 0x30F2CC), glow, rain and snow"
+   ],
+   "notes": "Foundry Console writes a map's day and night into the two presets just before it runs.",
+   "signature": "void __thiscall Atmosphere_Update(void *atmosphere, float seconds)"
   },
   {
    "address": "0x0016F960",
