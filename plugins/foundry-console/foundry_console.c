@@ -3474,6 +3474,7 @@ static int sampler_status(char *out, size_t size)
                     (long)InterlockedCompareExchange(&sample_achieved, 0, 0));
 }
 
+static void shop_prices_forget(void);
 static int lua_arg_text(uint32_t L, int n, char *out, size_t size)
 {
     uint32_t args[2] = {L, (uint32_t)n};
@@ -5145,7 +5146,6 @@ static void MERC_PLUGIN_CALL spawn_before(void *ud, MercHookContext *c)
  * the hash it's asked for, so the table itself is never written. Returns the
  * number of pairs taken, or nil past the room (MAPCUE_MAX). */
 static void push_number(uint32_t L, double v);
-static void shop_prices_forget(void);
 #define MAPCUE_MAX 4000
 #define MAPCUE_SLOTS 8192                       /* a power of two, over 2 x MAPCUE_MAX */
 static uint32_t mapcue_from[MAPCUE_SLOTS], mapcue_to[MAPCUE_SLOTS];
