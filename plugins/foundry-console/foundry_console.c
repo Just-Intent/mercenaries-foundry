@@ -1534,6 +1534,9 @@ static void pool_check(const char *when)
 
 static void walkers_update(void);      /* Foundry_PathNode's, below */
 static void fly_update(double dt);     /* Foundry_FlyLoop's, below */
+static double card_left;               /* Foundry_Card's, below: seconds it has left */
+static void card_end(void);
+static void card_update(double dt);
 static void unseen_poll(double dt);    /* Foundry_RemoveUnseen's, below */
 static unsigned unseen_count;
 static unsigned flyer_count;
@@ -1888,6 +1891,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
 {
     (void)ud;
     sound_follow_tick();
+    card_update(u->wall_delta_seconds);
     InterlockedExchange(&sample_playing, host->in_gameplay(host->context) != 0);
     if (sample_playing) heap_watch(u->wall_delta_seconds);
     if (sample_playing) pool_watch(u->wall_delta_seconds);
@@ -1951,7 +1955,7 @@ static int MERC_PLUGIN_CALL on_update(void *ud, const MercPluginUpdate *u)
     if (since_inspect >= 0.25) {
         since_inspect = 0;
         inspect();
-        if (hud_on) {
+        if (hud_on && card_left <= 0) {
             char text[2048];
             hud_text(text, sizeof(text));
             hud_draw(text);
@@ -3481,6 +3485,100 @@ static int lua_arg_text(uint32_t L, int n, char *out, size_t size)
     out[0] = 0;
     if ((int)lua_call(MF_FN_lua_gettop, 1, args) < n || !lua_call(MF_FN_lua_isstring, 2, args)) return 0;
     read_text(lua_call(MF_FN_lua_tostring, 2, args), out, size);
+    return 1;
+}
+
+/* Foundry_Card(text, seconds) (0.624): a closing card: the text, its lines
+ * centred, white on a black screen, over everything the game draws, faded in
+ * and out within those seconds. One image per plugin, so the F8 panel waits.
+ * Foundry_Card() takes it away; so does a level load.
+ * Foundry_Seconds(): the time gone by, as frames were made, in seconds: for a
+ * script that moves something each frame. */
+#define CARD_W 960
+#define CARD_H 540
+#define CARD_FADE 1.2
+static HDC card_dc;
+static HBITMAP card_bitmap;
+static uint32_t *card_pixels, *card_out;
+static double card_all, frame_seconds;
+static int card_full;
+
+static void card_end(void)
+{
+    if (card_left <= 0) return;
+    card_left = 0;
+    if (MERC_PLUGIN_HOST_HAS(host, set_overlay)) host->set_overlay(host->context, NULL, 0, 0, 0, 0);
+}
+
+static void card_update(double dt)
+{
+    frame_seconds += dt;
+    if (card_left <= 0) return;
+    if (card_left - dt <= 0) { card_end(); return; }
+    card_left -= dt;
+    double f = (card_all - card_left) / CARD_FADE, end = card_left / CARD_FADE;
+    if (end < f) f = end;
+    if (f >= 1 && card_full) return;         /* the host keeps showing the last one */
+    card_full = f >= 1;
+    unsigned k = f >= 1 ? 256 : f <= 0 ? 0 : (unsigned)(f * 256);
+    for (int i = 0; i < CARD_W * CARD_H; i++)
+        card_out[i] = 0xFF000000u | ((card_pixels[i] & 255) * k >> 8) * 0x010101u;
+    host->set_overlay(host->context, card_out, CARD_W, CARD_H, 0, 0);
+}
+
+static int MERC_PLUGIN_CALL cmd_card(void *ud, uint32_t L)
+{
+    (void)ud;
+    char text[1024];
+    MercGuestCall c;
+    uint32_t a[2] = {L, 2}, b[2] = {L, 0};
+    double seconds = 10;
+    card_end();
+    if (!lua_arg_text(L, 1, text, sizeof(text)) || !text[0] || !MERC_PLUGIN_HOST_HAS(host, set_overlay)) {
+        lua_call(MF_FN_Lua_PushBool, 2, b);
+        return 1;
+    }
+    if ((int)lua_call(MF_FN_lua_gettop, 1, a) >= 2 && guest(MF_FN_Lua_ArgNumber, 0, 2, a, &c) && c.st0 >= 1 && c.st0 <= 600)
+        seconds = c.st0;
+    if (!card_dc) {
+        BITMAPINFO bi = {0};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = CARD_W;
+        bi.bmiHeader.biHeight = -CARD_H;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        card_dc = CreateCompatibleDC(NULL);
+        card_bitmap = CreateDIBSection(card_dc, &bi, DIB_RGB_COLORS, (void **)&card_pixels, NULL, 0);
+        card_out = malloc(CARD_W * CARD_H * 4);
+        if (card_bitmap) SelectObject(card_dc, card_bitmap);
+        SelectObject(card_dc, CreateFontA(-25, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI"));
+        SetBkMode(card_dc, TRANSPARENT);
+        SetTextColor(card_dc, RGB(232, 232, 232));
+    }
+    if (card_pixels && card_out) {
+        RECT r = {0, 0, CARD_W - 220, 0};
+        memset(card_pixels, 0, CARD_W * CARD_H * 4);
+        DrawTextA(card_dc, text, -1, &r, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+        int h = r.bottom < CARD_H - 40 ? r.bottom : CARD_H - 40;
+        SetRect(&r, 110, (CARD_H - h) / 2, CARD_W - 110, (CARD_H + h) / 2);
+        DrawTextA(card_dc, text, -1, &r, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        GdiFlush();
+        card_all = card_left = seconds;
+        card_full = 0;
+        card_update(0);
+        b[1] = 1;
+        snprintf(text, sizeof(text), "card: shown for %.1f s (%d of %d high)", seconds, h, CARD_H);
+        host->log(host->context, text);
+    }
+    lua_call(MF_FN_Lua_PushBool, 2, b);
+    return 1;
+}
+
+static int MERC_PLUGIN_CALL cmd_seconds(void *ud, uint32_t L)
+{
+    (void)ud;
+    push_number(L, frame_seconds);
     return 1;
 }
 
@@ -5031,6 +5129,7 @@ static void MERC_PLUGIN_CALL level_load_before(void *ud, MercHookContext *c)
     mapsprite_restore();
     maptexalias_restore();
     hud_release("a level loads");
+    card_end();
     byname_wait_count = 0;
     maptexalias_again = 0;
     extraction_later = 0;
@@ -9240,6 +9339,8 @@ MERC_PLUGIN_EXPORT int MERC_PLUGIN_CALL MercenariesPlugin_Init(
         !h->add_lua_command(h->context, "Foundry_SeatCaptive", cmd_seat_captive, NULL) ||
         !h->add_lua_command(h->context, "Foundry_HudHide", cmd_hud_hide, NULL) ||
         !h->add_lua_command(h->context, "Foundry_Subtitle", cmd_subtitle, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Card", cmd_card, NULL) ||
+        !h->add_lua_command(h->context, "Foundry_Seconds", cmd_seconds, NULL) ||
         !h->add_lua_command(h->context, "Foundry_MapCivilianMood", cmd_map_civilian_mood, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveObject", cmd_remove_object, NULL) ||
         !h->add_lua_command(h->context, "Foundry_RemoveUnseen", cmd_remove_unseen, NULL) ||

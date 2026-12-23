@@ -377,6 +377,14 @@ def _apply_encounters(data, folder, result):
                 "objects": [{"from": c.get("template") or f"template_{faction}_bouncer",
                              "name": _ms.contact_actor(mf.stem.lower()),
                              "position": [float(v) for v in c["position"]], "yaw": float(c.get("heading", 0))}]}))
+        if mdoc.get("ending"):                       # 0.624: its helicopter and path, read by the ending itself
+            from .. import ending as _end, missions as _ms
+            try:
+                e = _end.parse(mdoc["ending"])
+            except ValueError as err:
+                raise ValueError(f"missions/{mf.name}: {err}") from None
+            givers.append(_end.layer(mf.stem.lower(), e, _ms.play_map(mf.stem.lower(), mdoc)
+                                     or _ms.parse_id(mf.stem.lower())[0]))
     # 0.397: side contracts (challenges/<id>.json): their locations' layers
     from .. import challenges as _chal
     new_maps_ = {f.stem.lower() for f in (folder / "maps").glob("*.json")} if (folder / "maps").is_dir() else set()
@@ -603,9 +611,14 @@ def _apply_encounters(data, folder, result):
         try:
             records = encounters.build(layer, doc, find_source, source_loads)
         except ValueError as e:
-            raise ValueError(f"missions/{layer[:-len('_giver')]}.json: the mission giver: {e}") from None
+            raise ValueError(f"missions/{layer.rsplit('_', 1)[0]}.json: the "
+                             f"{'ending' if layer.endswith('_ending') else 'mission giver'}: {e}") from None
         for kind, body in records.items():
             data.new("assets.dsk", name_hash(layer), kind, body)
+        if layer.endswith("_ending"):
+            result.changes.append(f"layer {layer}: the ending's helicopter, a copy of {doc['objects'][0]['from']}, and its "
+                                  f"path of {len(doc['paths']['foundry_ending_path']['points'])} points (read as the ending starts)")
+            continue
         if doc["map"].lower() in ("sw", "nw"):
             data.map_layers = getattr(data, "map_layers", []) + [
                 {"map": doc["map"].lower(), "layer": layer, "check": doc["objects"][0]["name"]}]

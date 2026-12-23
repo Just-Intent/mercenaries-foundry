@@ -13471,6 +13471,11 @@ def return_to(spec):
     raise ValueError("\"return_to\" is an HQ's faction or {\"position\": [x, y, z], \"heading\": h}")
 
 
+def _ending(spec):
+    from . import ending
+    return ending.parse(spec)
+
+
 def _closes_after(spec):
     if not spec:
         return []
@@ -13582,6 +13587,8 @@ def contract(asset_id, doc, title_key, description_key):
             # Where the player goes once it's done ("return_to"): outside an
             # HQ, or a spot; after the success screen, with a fade.
             "return_to": return_to(doc.get("return_to")),
+            # 0.624: the game's end instead (ending.py): a flight, a card, the credits
+            "ending": _ending(doc.get("ending")),
             # Deck cards that must be verified first ("requires_cards": {suit,
             # cards}): the contract's map's deck (a mod's own), else the game's.
             "requires_cards": _required_cards(doc.get("requires_cards")),
@@ -13610,6 +13617,11 @@ def contract(asset_id, doc, title_key, description_key):
 
 def _lua(s):
     return "'" + str(s).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _ending_table(c):
+    from . import ending
+    return ending.table(c["id"], c["ending"])
 
 
 def contracts_script(contracts, insertions=()):
@@ -13645,6 +13657,7 @@ def contracts_script(contracts, insertions=()):
         + ((", back = %s" % _lua("loc_hq-%s-respawn" % c["return_to"][1]) if c["return_to"][0] == "hq" else
             ", back = { %.2f, %.2f, %.2f, %.1f }" % (*c["return_to"][1:4], player_yaw(c["return_to"][4])))
            if c.get("return_to") else "")
+        + (", ending = %s" % _ending_table(c) if c.get("ending") else "")
         + (", cards = { %s }" % ", ".join(_lua(k) for k in c["requires_cards"]) if c.get("requires_cards") else "")
         + (", intel = { suit = %s, mark = %d }" % (_lua(c["requires_intel"][0]), c["requires_intel"][1])
            if c.get("requires_intel") else "")
@@ -13808,7 +13821,8 @@ def contracts_script(contracts, insertions=()):
         "-- \"return_to\": where the player goes once it's done (after the success screen)",
         "if done then",
         "for i, c in tFoundryContracts do",
-        "if c.id == id and c.back then tFoundryBack = c.back bFoundryReturning = 1 Event_RelativeTimer('foundry_BackOut', 'b', 5.0) end",
+        "if c.id == id and c.ending then tFoundryEnding = c.ending bFoundryReturning = 1 Event_RelativeTimer('foundry_EndingStart', 'b', 5.0)",
+        "elseif c.id == id and c.back then tFoundryBack = c.back bFoundryReturning = 1 Event_RelativeTimer('foundry_BackOut', 'b', 5.0) end",
         "end",
         "end",
         "-- 0.393: done on a map with a mod's deck: its next card's intel mail, as",
@@ -13997,6 +14011,9 @@ def contracts_script(contracts, insertions=()):
     if insertions:
         from . import hqsequence
         out.append(hqsequence.lua_block(insertions).rstrip("\n"))
+    if any(c.get("ending") for c in contracts):
+        from . import ending
+        out.append(ending.SCRIPT.strip("\n"))
     out.append(_LOG_READER.rstrip("\n"))
     return "\n".join(out) + "\n"
 

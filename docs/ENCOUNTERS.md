@@ -259,6 +259,21 @@ The generated script also handles:
 - Radio lines with no recording (0.610): a "text" with no "sound" shows as the game's subtitle with the "speaker" in front, held 2.5 to 12 s by its length, and the build warns of each. Needs the 0.610 Foundry Console, else it's a message at the top.
 - A giver of an HQ's own ("contact" with "position", "interior" and the gold marker): while the HQ's room has nothing to offer and the giver does, the HQ's flag is at the giver on both maps; there's one flag a faction.
 - `"requires_cards": {"suit": "clubs", "cards": ["J", "Q", "K"]}` (beside `"requires"`) offers a contract only once those cards are verified: the contract's map's own deck for a mod's new map, the game's deck on SW and NW.
+- `"ending"` (0.624, beside `"requires"`; port and Foundry Console 0.624): the contract that ends the game. 5 s after its last pay screen the screen fades out and, in place of `"return_to"`, a flight plays, then a closing card, the game's own credits (holding A speeds them up; A at their end opens the main menu) and the main menu. A save made on the map loads into free roam as ever.
+  ```json
+  "ending": {
+    "helicopter": "template_mymod_blackhawk", "pilot": "template_mymod_pilot",
+    "path": [[x, y, z], [x, y, z]], "speed": 0.4, "hour": 17,
+    "shots": [
+      {"seconds": 14, "offset": [[-25, 6, 10], [-90, 45, 30]]},
+      {"seconds": 12, "offset": [[-90, 45, 30], [-160, 110, 40]], "look": [[x, y, z], [x, y, z]], "fade": true}],
+    "card": {"text": ["First line", "", "Second line"], "seconds": 10}}
+  ```
+  - The helicopter is a copy of `"helicopter"` (crewed, in the air at the path's first point; `"takeoff": true` if that's on the ground), flown with PathMove at `"speed"` (retail's: 0.2 to 0.5) along `"path"`, the player its passenger. `"pilot"` is put at the controls if it has nobody there. Make the path longer than the shots need: at its end it hovers. It and the path are in a layer of their own (`<id>_ending`), read as the ending starts.
+  - A shot's camera goes from the first point to the second in `"seconds"`: `"offset"`, metres from the helicopter along the map's x, y, z, or `"at"`, a place on the map (one point: it stays). `"look"` is the helicopter, a place, or from one place to another. Slow at both ends unless `"ease": false` (use that where one shot carries on from another). `"fade": true` goes to the next through black, not a cut. The camera is kept 2 m over the ground, not out of buildings.
+  - What's drawn is what's loaded round the player, so keep `"at"` shots near the path, and the camera low rather than far.
+  - `"hour"` sets the clock (a map with a sky `"cycle"`), or a contract finished at night ends in the dark. `"load"` (4) is the seconds of black before the first shot. The card's text is up to 900 Western European characters, long lines wrapped.
+  - plugins.log lines start "ending:": who's aboard, each shot. If a step stops, a guard goes on to the credits 45 s after the ending should be over.
 - `{"type": "use", "targets": [names], "prompt": "Plant charge"}`: walk up and use each one (`mission_ObjectiveAction`, the prompt is its `actionCaption`, a string `<map>.<faction><n>.act.foundry<k>`). The targets can't be destroyed while it lasts (Actor_SetInvincible); with `"breakable": true` they can, and destroying one fails it, as retail's action verb.
 - `{"type": "verify", "squad": ... or "targets": ..., "blip": "spades", "alive": 20000}`: retail's verify (`mission_ObjectiveVerify`, one per target): kill and photograph the body, or capture alive. `"blip"` is the marker (`human` (default), `scope`, `blip`, `clubs`, `diamond`, `hearts`, `spades`); `"alive"` is paid on completion for each target taken alive, and counts toward `BonusFee`, the most the contract pays.
 - `{"type": "fast", "seconds": 300, "bonus": 20000}`: a bonus for completing the contract before a HUD clock (`HUD_AddTrayDisplay`) runs out, counting from when it's shown; when it runs out first, the bonus is lost (`BON_OBJ_FAIL`). One per mission.
