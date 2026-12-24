@@ -58,10 +58,18 @@ from .game import (_apply_configs, _apply_factions)
 
 
 def _check_stages(data, folder, result):
-    """0.623: the contracts that side contracts, HQ lines, voices, prices and
-    loading pictures wait for ("after", "until", "price_after") are the mod's:
-    a mistyped one would never come."""
+    """0.623: the contracts (or milestones, 0.625) that side contracts, HQ
+    lines, voices, prices, loading pictures, layers and contracts wait for
+    ("after", "until", "price_after", "requires") are in the build: a mistyped
+    one would never come."""
     named = []
+    for f in sorted((folder / "encounters").glob("*.json")):
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("load") == "map":
+            named += [(f"encounters/{f.name}: \"{k}\"", doc[k]) for k in ("after", "until") if doc.get(k)]
+    for f in sorted((folder / "missions").glob("*.json")):
+        named += [(f"missions/{f.name}: \"requires\"", c)
+                  for c in json.loads(f.read_text(encoding="utf-8")).get("requires") or []]
     for f in sorted((folder / "challenges").glob("*.json")):
         doc = json.loads(f.read_text(encoding="utf-8"))
         named += [(f"challenges/{f.name}", doc[k]) for k in ("after", "until") if doc.get(k)]
@@ -81,10 +89,11 @@ def _check_stages(data, folder, result):
             named.append((f"loading/{d.parent.name}/{d.name}", d.name.lower().split("after_", 1)[1]))
     if not named:
         return
-    have = {f.stem.lower() for f in (folder / "missions").glob("*.json")}
+    have = data.contract_ids | set(data.milestones)
     for where, c in dict.fromkeys((w, str(c)) for w, c in named):
         if c.lower() not in have:
-            result.warnings.append(f"{where}: the mod has no contract {c!r} (missions/{c}.json): it's never done")
+            result.warnings.append(f"{where}: the mod has no contract {c!r} (missions/{c}.json) or milestone of that name "
+                                   f"(mod.json): it's never done")
 
 
 STEPS = (_apply_text, _apply_deck, _apply_scripts, _apply_objects, _apply_encounters, _apply_missions,
@@ -109,7 +118,12 @@ def build(projects, data_dir, out_dir, name=None, description=None) -> Result:
     data = _Data(data_dir)
     # the mods' new maps (maps/<name>.json), for layers that load with them
     data.new_maps = {f.stem.lower() for p in projects if (p / "maps").is_dir() for f in (p / "maps").glob("*.json")}
+    from .. import milestones
+    data.contract_ids = milestones.contract_ids(projects)
+    data.milestones = milestones.load(projects)
     result = Result()
+    result.changes += [f"milestone {n}: done after {c} of {len(ids)} contracts ({', '.join(ids)})"
+                       for n, (ids, c) in sorted(data.milestones.items())]
     contracts = []
     for step in STEPS:
         if step is _apply_missions:

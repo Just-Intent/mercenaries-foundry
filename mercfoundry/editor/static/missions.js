@@ -96,6 +96,9 @@ export function createMissions(ctx) {
     const others = st.list.filter((x) => !st.current || x.id !== st.current.id);
     $('ms-requires').innerHTML = others.map((x) => `<label class="ms-req"><input type="checkbox" data-req="${x.id}"
         ${(st.requires || []).includes(x.id) ? 'checked' : ''}> ${x.id}: ${esc(x.doc.title || '(untitled)')}</label>`).join('')
+      // a milestone (mod.json) or another map's contract, as the file has it
+      + (st.requires || []).filter((r) => !others.some((x) => x.id === r)).map((r) => `<label class="ms-req"><input type="checkbox"
+        data-req="${esc(r)}" checked> ${esc(r)}</label>`).join('')
       || '<span class="hint">No other missions on this map yet.</span>';
     $('ms-giver-name').value = g.name || '';
     $('ms-giver-prompt').value = g.prompt || '';
@@ -1982,7 +1985,7 @@ export function createMissions(ctx) {
       st.dirty = false;   // (the editor's other unsaved edits stay)
       await load(st.map);
       status(`Deleted ${id}: moved to ${doc.trash}`
-        + (doc.required_by.length ? `. Still listed under "Available after" by ${doc.required_by.join(', ')}` : ''),
+        + (doc.required_by.length ? `. Still named by ${doc.required_by.join(', ')}` : ''),
         doc.required_by.length > 0);
     } catch (e) { status(e.message, true); }
   };

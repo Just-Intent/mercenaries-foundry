@@ -2185,6 +2185,10 @@ class Scene:
         for p in sorted((self.mod / "missions").glob("*.json")):
             if aid in [str(r).lower() for r in json.loads(p.read_text(encoding="utf-8")).get("requires") or []]:
                 required_by.append(p.stem)
+        meta = self.mod / "mod.json"
+        stones = (json.loads(meta.read_text(encoding="utf-8")).get("milestones") or {}) if meta.is_file() else {}
+        required_by += [f"milestone {n}" for n, m in stones.items()
+                        if aid in [str(r).lower() for r in (m or {}).get("any") or []]]
         return {"moved": moved, "trash": trash.relative_to(self.mod).as_posix(), "required_by": required_by}
 
     def check_mission(self, asset_id):

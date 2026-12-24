@@ -436,6 +436,9 @@ def _write_map_cues(data, result):
             raise ValueError(f"{where}: its master script has no ScriptInit for \"voices\"")
         at = text.index("\n", at) + 1
         nl = "\r\n" if "\r\n" in text else "\n"
+        first = "foundry_Milestones()" + nl          # counted before the voices that wait for one
+        if text.startswith(first, at):
+            at += len(first)
         calls = []
 
         def swap(some):

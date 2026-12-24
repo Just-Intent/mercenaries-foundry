@@ -647,7 +647,7 @@ def _apply_contracts(data, contracts, result, insertions=()):
     data.play_layers = {c["id"].lower(): c["play"].lower() for c in contracts if c.get("play")}
     data.interior_contracts = [c for c in contracts if c.get("interior")]
     data.all_contracts = list(contracts)
-    body = missions.contracts_script(contracts, insertions)
+    body = missions.contracts_script(contracts, insertions, getattr(data, "milestones", None))
     key = name_hash(missions.CONTRACTS_SCRIPT)
     if any(r.key == key for _, r in data.records(SCRIPT)):
         raise ValueError(f"the game already has a script named {missions.CONTRACTS_SCRIPT}")

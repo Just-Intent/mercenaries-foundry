@@ -337,7 +337,7 @@ def _saved_at_lua(name, doc):
 
 def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None, inside=None, deck=False, gates=None,
                back=None, back_in=False, challenges=False,
-               tunnels=()):
+               tunnels=(), milestones=None):
     """A new map's master script (run as the map loads): blank's set-up, its
     layers, where the player arrives, a message, and its travel pilots
     (missions.travel_lua) armed. extra: scripts (maps json "scripts") loaded
@@ -373,6 +373,9 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
              "bHudOutput = false",
              "Ui_EnableHud(TRUE)   -- the HUD on (a visit to an HQ room, a load or a death left it off)",
              "Utility_ReadLevelFile('\\\\TEMPLATE\\\\template_vehicles_ch2')   -- vehicle templates, as blank's"]
+    if milestones:
+        # before anything here that waits for a contract (0.625)
+        lines.insert(2, "foundry_Milestones()")
     # 0.484: "music": the map's music set, started first thing as every retail
     # level does (SW's global.lua by faction or 'none', the ace maps'
     # StartAmbientMusic 'ace_general'); a new map never started any, and a
@@ -492,6 +495,9 @@ def map_script(name, doc, layers, pilots=(), contacts=False, extra=(), hqs=None,
         lines.append(f"foundry_{name.lower()}_Medevac()")
     lines += [f"Event_RelativeTimer('{hud_on}', 'b', 1.0)", f"Event_RelativeTimer('{hud_on}', 'b', 3.0)"]
     text = "\n".join(lines + ["end", ""])
+    if milestones:
+        from ..milestones import script as milestones_script
+        text += milestones_script(milestones)
     if med_acts:
         from ..missions import medevac_lua
         text += medevac_lua(name.lower(), med_acts)
@@ -1144,7 +1150,7 @@ def _apply_maps(data, folder, result):
                 source = map_script(name, mdoc, layers, pilots, contacts, extra, hqs, inside, deck=deck,
                                     gates=getattr(data, "layer_gates", {}), tunnels=tunnels, back=back,
                                     back_in=name.lower() in getattr(data, "map_backs_in", set()),
-                                    challenges=bool(chs))
+                                    challenges=bool(chs), milestones=getattr(data, "milestones", None))
                 if back:
                     made.append(f"after a contract here: back to {back[0]}")
                 made.append("script (" + ", ".join(
